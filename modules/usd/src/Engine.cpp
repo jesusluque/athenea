@@ -2571,12 +2571,14 @@ Result<void> Engine::prepareLightImages(std::vector<light::Light>& lamps) {
         if (lamp.texture.empty()) {
             continue;
         }
-        // Area mips, not the lat-long solid-angle mean: the path tracer draws a
-        // dome's directions down this chain and divides by its 1x1 mean as an
-        // area mean (lights_image's domeImagePdf), and a solid-angle mean
-        // there made every dome-lit path traced frame too bright by pi sin
-        // theta / 2 at its sun -- 1.27 for san_giuseppe's (s93). The
-        // prefilter's own lat-long is its residual, mipped the other way.
+        // Area mips, not the lat-long solid-angle mean: the path tracer drew a
+        // dome's directions down this chain and divided by its 1x1 mean as an
+        // area mean, and a solid-angle mean there made every dome-lit path
+        // traced frame too bright by pi sin theta / 2 at its sun -- 1.27 for
+        // san_giuseppe's (s93). The directions are now drawn by the image's
+        // own distribution (dome_cdf.slang), built from a level of this chain
+        // with its own sine, so the levels stay area means. The prefilter's
+        // own lat-long is its residual, mipped the other way.
         lamp.textureId = textures_->request(lamp.texture, lamp.textureColourSpace);
         // Lat-long: around in u, clamped at the poles.
         lamp.sampler = textures_->sampler(material::Wrap::Repeat, material::Wrap::Clamp);
@@ -2637,6 +2639,9 @@ Result<void> Engine::prepareSplatLights(std::vector<light::Light>& lamps,
         lightRadiusMeasured_ = lightRadiusMeasured_ || !inFlight;
         lightSceneRadius_ = std::max(radius, 1.0e-3F);
     }
+    // A dome's image is importance sampled by a distribution built from the
+    // texture table (dome_cdf.slang).
+    lightTable_->setTextures(textures_.get());
     ATHENEA_TRY(lightTable_->set(lamps, lightSceneRadius_));
     return prepareEnvironment(lamps);
 }
@@ -3858,6 +3863,9 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         }
         ATHENEA_TRY(meshLights_->plan(probeFrame, projection, meshLightInputs));
         lightTable_->reserveMesh(meshLights_->wordsNeeded());
+        // A dome's image is importance sampled by a distribution built from
+        // the texture table (dome_cdf.slang).
+        lightTable_->setTextures(textures_.get());
         ATHENEA_TRY(lightTable_->set(lamps, lightSceneRadius_));
         {
             gpu::CommandBatch meshLightBatch(*device_);
