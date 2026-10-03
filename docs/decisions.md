@@ -32222,3 +32222,49 @@ an in-memory stage, the degree and short-array bookkeeping, and on the GPU the
 exported stage's declaration and three frames -- degree unauthored, space
 said only by `UsdColorSpaceAPI`, as written -- that must be the same image
 (max 0), with a control said to be sRGB that must not.
+
+### A material bound to the field, as the standard place for a gaussian's surface
+
+The schema's hook ("a renderer may opt to use the material description
+instead of the locally defined radiance") is read, not invented: the bound
+material's surface (`UsdPreviewSurface`, OpenPBR Surface, Standard Surface)
+input by input (`usd::splatMaterialChannels`, over the `HdMaterialNetwork2`
+the delegate already gets). A primvar reader's primvar is one value a
+particle; an input's value is one for all, which the stream kernel reads as
+the first element (`StreamParams::oneForAll`) rather than the CPU filling an
+array; the base colour replaces the DC, turned back into the coefficient on
+the device (`(c - 0.5) / SH0`) by a kernel of its own after the streams
+(`splatBaseColour` in `scene/splat_hardness.slang`: `streams.slang` binds
+every buffer Metal gives a kernel and has no stream bit left). Which array is which is the
+only thing decided on the CPU. Precedence is the material where it says
+something, then AtheneaSplatLightingAPI, then the defaults; a material that
+says anything relights a field that does not author `relight`. That keeps
+AtheneaSplat*API as the extension -- transmission under UsdPreviewSurface,
+the transfer, `litBody`, `ior`, thin walls, Cryptomatte, the rig -- and the
+material as the place another renderer looks.
+
+**The writer binds nothing.** The branch this came from also made the writer
+bind a `UsdPreviewSurface` to every cloud with PBR, a normal or an emission,
+with the DC's colour as `displayColor` (twelve bytes a gaussian). That half is
+not in: it changes what every conversion writes and how the engine's own files
+are read back (the DC through `displayColor` rather than the harmonics), which
+the slow gates over the converted assets are what would check.
+
+Not done:
+- the layers over the base that came later (`specularWeight` to
+  `coatDarkening`, the Schlick metal, the material's own roughness) are read
+  from the AtheneaSplat primvars only, not from OpenPBR's inputs;
+- a material's network edited in place is seen at the field's next primvar
+  or binding change; the rprim is not dirtied by its material's sprim;
+- OpenPBR's and Standard Surface's emission (a colour times a luminance or a
+  weight) are not read; UsdPreviewSurface's `emissiveColor` is;
+- a texture-connected input is not read (a gaussian has no UV);
+- a constant normal is ignored; a normal primvar is in the field's space,
+  not a tangent frame.
+
+Tests: the network reading and the stream bookkeeping without a device; on
+the GPU a base colour as a value against the same colour as a primvar a
+particle (and against the cloud's own DC, which must differ), and the same
+relit cloud with its arrays under its own names read only through the
+material against the AtheneaSplat primvars, with a control of one roughness
+for all.
