@@ -1151,7 +1151,10 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         if (params.splatView != kSplatViewNone) {
             viewed = splatParameterColour(params.splatView, surface, transfer, shadowBits, baked, posOpacity.w, scale);
         }
-        if (kTransfer >= 2 && slope.sharpOn) {
+        // A frame drawn as a standard viewer draws (`params.displayBlend`)
+        // keeps the centre's reading of the sharp lobes in the colour: its
+        // blend sums encoded values, and a lobe read per pixel is linear light.
+        if (kTransfer >= 2 && slope.sharpOn && params.displayBlend == 0) {
             // THE SHARP LOBE GOES TO THE BLEND (SplatSlope): the centre's
             // reading of it out of the colour, and the mirror's turn across
             // the footprint in octahedral coordinates, a pixel right and a
@@ -1498,10 +1501,12 @@ float3x3 inverseLinear(float3x3 m) {
 
 /// What a gaussian shows towards `omega` (the world, towards the eye), as the
 /// raster shades it for an eye there, as the fit takes it: exposed, and
-/// sRGB-encoded where the file is display-referred, less the 3DGS offset.
+/// sRGB-encoded where the file is display-referred, times `sheetScale` (a
+/// thin sheet of glass's, scaled after the encoding as the display blend
+/// scales it; one otherwise), less the 3DGS offset.
 float3 flatShown<let kTransfer : int>(uint i, uint slot, float4 posOpacity, float3x3 r, float3 scale,
                                       float3x3 toCloud, float3 pWorld, float3 base, uint degree,
-                                      float leastRoughness, EditFate fate, float3 omega) {
+                                      float leastRoughness, EditFate fate, float3 omega, float sheetScale) {
     const float3 omegaCloud = normalize(mul(toCloud, omega));
     const float3 eyeCloud = posOpacity.xyz + omegaCloud;
     float3 colour = cloudLight(base + evaluateRest(sh, i * params.shWords, degree,
@@ -1518,7 +1523,7 @@ float3 flatShown<let kTransfer : int>(uint i, uint slot, float4 posOpacity, floa
         colour = editGrade(params.edit, colour);
     }
     colour = max(colour * flatten.params.exposure, float3(0.0));
-    return (flatten.params.display != 0 ? linearToSrgb(colour) : colour) - 0.5;
+    return (flatten.params.display != 0 ? linearToSrgb(colour) : colour) * sheetScale - 0.5;
 }
 
 /// The point `j` of `m` in the zone: R3, a low-discrepancy sequence, so any
@@ -1561,6 +1566,19 @@ void flattenSplat<let kTransfer : int>(uint i) {
     flatFrame(facing, t, b);
     const bool thin = params.hasPbr != 0 && pbrThinWalled(pbr[i]);
     const uint cls = thin ? 1u : 0u;
+    // A THIN SHEET OF GLASS, AS THE FRAME DRAWS IT (projectSplat's sheet): at
+    // `kSheetAlpha` and what it shows scaled down by as much, which keeps
+    // alpha x colour. Its own coverage, a few thousandths, is below what a
+    // standard viewer's 1/255 cut keeps, and its 1/F0 colour past what an
+    // 8-bit file holds.
+    const bool sheet = kTransfer != kProjectCatcher && thin && pbrTransmission(pbr[i]) > 0.5;
+    float sheetScale = 1.0;
+    if (sheet && opacity > 0.0) {
+        const float own = max(opacity - 1.0 / 255.0, 0.0);
+        const float drawn = max(own, kSheetAlpha);
+        sheetScale = own / drawn;
+        opacity = drawn;
+    }
     const uint n = flatten.params.directions;
     if (flatten.params.facingCull != 0 && !thin &&
         dot(float3(flatten.params.facingX, flatten.params.facingY, flatten.params.facingZ) - pWorld, facing) < 0.0) {
@@ -1594,7 +1612,7 @@ void flattenSplat<let kTransfer : int>(uint i) {
                 const float3 l = fibonacciDirection(k, n);
                 const float3 omega = t * l.x + b * l.y + facing * l.z;   // the world, towards the eye
                 const float3 g = flatShown<kTransfer>(i, slot, posOpacity, r, scale, toCloud, pWorld, base, degree,
-                                                      leastRoughness, fate, omega);
+                                                      leastRoughness, fate, omega, sheetScale);
                 const uint at = (cls * n + k) * 16;
                 [ForceUnroll]
                 for (uint j = 0; j < 16; ++j) {
@@ -1640,7 +1658,7 @@ void flattenSplat<let kTransfer : int>(uint i) {
                 w *= (thin || l.z > 0.0) ? 1.0 : flatten.params.backWeight;
                 const float3 omega = t * l.x + b * l.y + facing * l.z;
                 const float3 g = flatShown<kTransfer>(i, slot, posOpacity, r, scale, toCloud, pWorld, base, degree,
-                                                      leastRoughness, fate, omega);
+                                                      leastRoughness, fate, omega, sheetScale);
                 float y[16];
                 flatBasis(-l, y);
                 uint e = 0;

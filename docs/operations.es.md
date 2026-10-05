@@ -1383,7 +1383,7 @@ receta es §3.1.
 | `--validate-paths` | entero | `512` | caminos por píxel que reúne el GT |
 | `--validate-bounces` | entero | `6` | rebotes de los caminos del GT |
 | `--validate-material` | ruta de prim o nombre | todos los materiales | sólo se mide este (repetible); los fotogramas siguen dejando fuera de la conversión las mallas de los demás materiales, y `flatten` sigue dibujando su fichero con todas las mallas del stage apagadas |
-| `--validate-sky` | `white` o un fichero de imagen | las luces de la escena | cada fotograma bajo otro cielo -- una constante de radiancia uno, o esa imagen en los domos de la escena -- con sus demás luces apagadas; el GT se guarda como `gt_<cielo>.exr` |
+| `--validate-sky` | `white` o un fichero de imagen | las luces de la escena | cada fotograma bajo otro cielo -- una constante de radiancia uno, o esa imagen en los domos de la escena -- con sus demás luces apagadas; una escena sin domo recibe uno; el GT se guarda como `gt_<cielo>.exr` |
 | `--shadow-catcher` | flag | apagado | convertir la sombra que `--prim` arroja sobre su suelo en vez de `--prim`: un parche de gaussianas sobre el suelo bajo él y alrededor, horneado como transfer TX (el objeto y el suelo son lo que encuentran sus rayos), escrito con `primvars:athenea:splat:catcher` y dibujado negro, cubriendo lo que el objeto quita de la luz. Implica `--transfer`, una sola celda en todas partes y `--transfer-cells 32` salvo que se dé (el borde de la sombra de un sol bajo el objeto es más estrecho que 16 x 16 celdas) |
 | `--catcher-ground` | ruta de prim | encontrado | con `--shadow-catcher` o `--light-catcher`: el suelo; se encuentra como la malla plana más grande fuera de `--prim` cuya cara superior está en su base y que llega por debajo de él |
 | `--catcher-margin` | número | `1.5` | con `--shadow-catcher` o `--light-catcher`: hasta dónde pasa el parche de la huella del objeto, en alturas del objeto |
@@ -1449,23 +1449,32 @@ y la escena que los dibuja se escriben así.
 ### 2.8.1 `athenea flatten` — una nube TX como ficheros estándar de Gaussian Splatting
 
 Las nubes TX (`mesh2splat --transfer`) y los receptores de sombra de una
-escena, bajo sus propias luces o bajo otro cielo, escritas como los armónicos
-de grado 3 que lee un visor estándar: sin volver a hornear y sin malla. Cada
-gaussiana se sombrea desde `--directions` direcciones exactamente como la
-sombrea el rasterizador, se ajusta lo que un visor mostraría ahí, y el ajuste
-se escribe en cada formato pedido. La escena se compone con sus mallas
-apagadas (`<output>_flatten_stage.usda`, que se queda junto a los ficheros).
+escena, bajo sus propias luces o bajo cualquier imagen HDR, escritas como los
+armónicos de grado 3 que lee un visor estándar: sin volver a hornear y sin
+malla; una versión congelada para llevarla a otro software. Cada gaussiana se
+sombrea desde `--directions` direcciones exactamente como la sombrea el
+rasterizador, se ajusta lo que un visor mostraría ahí, y el ajuste se escribe
+en cada formato pedido. La escena se compone con sus mallas apagadas y el
+cielo en sus cúpulas (`<output>_flatten_stage.usda`, que se queda junto a los
+ficheros: `athenea stage` la dibuja como el raster TX bajo ese cielo).
+
+```sh
+athenea flatten scene_tx.usda --hdri goegap.hdr --hdri-rotate 90 --exposure 0.5 -o out/car --format ply,spz3,spz4,glb
+```
 
 | Opción | Valor | Por defecto | Notas |
 |---|---|---|---|
-| `stage` | ruta, obligatoria | — | una escena con nubes TX y una cúpula: la propia del bake, o una nube con `--sky` |
-| `-o`, `--output` | ruta | `flat` | sin extensión, cada formato de `--format` uno al lado de otro; con una de ellas, ese formato solo |
-| `--format` | lista separada por comas de `ply`, `spz`, `glb`, `usdc`, `usda` | `ply,spz,glb` | |
-| `--sky` | ruta de imagen \| `white` | las luces de la escena | las cúpulas de la escena toman la imagen y sus demás luces se apagan; una escena sin cúpula recibe una, girada hacia su eje vertical |
+| `stage` | ruta, obligatoria | — | una escena con nubes TX (la propia del bake, o una que referencia las nubes), o el fichero de una nube TX con `--hdri` |
+| `-o`, `--output` | ruta | `flat` | sin extensión, cada formato de `--format` uno al lado de otro; con `.ply`, `.spz`, `.glb`, `.usdc` o `.usda`, ese formato solo |
+| `--format` | lista separada por comas de `ply`, `spz`, `spz3`, `spz4`, `glb`, `usdc`, `usda` | `ply,spz,glb` | `spz` es `<out>.spz` en la versión de `--spz-version`; `spz3` y `spz4` son `<out>.v3.spz` y `<out>.v4.spz`, los dos en una ejecución |
+| `--hdri` | ruta de imagen (`.hdr`, `.exr`) | el cielo propio de la escena | las cúpulas de la escena toman la imagen; sus demás luces siguen encendidas; una escena sin cúpula recibe una, con su parte alta girada hacia el eje vertical de la escena |
+| `--sky` | ruta de imagen \| `white` | el cielo propio de la escena | como `--hdri`, pero las demás luces de la escena se apagan: el cielo solo. No con `--hdri` |
+| `--hdri-rotate` | grados | `0` | las cúpulas giradas en torno al eje vertical de la escena, en sentido antihorario vistas desde arriba, sea cual sea su transformación y la de sus padres |
 | `--hide` | ruta de prim ‹repetible› | ninguna | se deja fuera, como si estuviera inactiva |
 | `--directions` | entero, al menos 16 | `256` | direcciones desde las que se mira cada gaussiana; 1024 para metales más nítidos |
 | `--exposure` | pasos | `0` | sobre la luz, antes de codificarla |
 | `--referred` | `display` \| `scene` | `display` | `display` ajusta el color sRGB que muestra un visor; `scene` ajusta luz lineal, solo para `ply` y USD |
+| `--units` | `auto` \| `m` \| `cm` \| `mm` | `auto` | la unidad de los ficheros (abajo, *Unidades*); una secuencia `--range` se escribe en metros |
 | `--no-roughness-floor` | flag | suelo activo | reflejos tan nítidos como el material; anillos donde el grado 3 no puede sostenerlos |
 | `--roughness-floor-share` | 0..1 | `0.05` | la parte de la energía de un lóbulo de reflexión que el suelo deja por encima de la banda 3 |
 | `--fit-lambda` | número | `1e-4` | la regularización del ajuste, por l²(l+1)² |
@@ -1475,50 +1484,113 @@ apagadas (`<output>_flatten_stage.usda`, que se queda junto a los ficheros).
 | `--view-box` | 6 números, unidades del mundo | ninguno | la zona de la cámara, `MINX MINY MINZ MAXX MAXY MAXZ`: cada gaussiana se ajusta a las direcciones desde las que se ve allí, y el resto de la esfera pesa `--view-box-outside` de ellas |
 | `--view-box-samples` | 16..4096 | `256` | `--view-box`: puntos de la zona desde los que se mira cada gaussiana |
 | `--view-box-outside` | 0..1 | `0.05` | `--view-box`: lo que pesan las `--directions` de la esfera frente a las de la zona |
-| `--spz-version` | `3` \| `4` | `3` | 3 es gzip y lo que lee Spark; 4 es ZSTD y necesita ZSTD en la compilación |
+| `--spz-version` | `3` \| `4` | `3` | la versión que escribe `--format spz`: 3 es gzip y lo que lee Spark; 4 es ZSTD y necesita ZSTD en la compilación |
 | `--spz-sh1-bits`, `--spz-sh-rest-bits` | 1..8 | `8`, `8` | bits que SPZ guarda de la banda 1, y de las bandas 2 y 3 |
 | `--time` | número | `0` | time code de USD |
 | `--range` | `INICIO:FIN[:PASO]` | sin fijar | una secuencia: cada time code aplanado y cortado en páginas SPZ, una época de un stream en vivo por frame (§3.7); fuerza `--format spz` y hace de `-o` un directorio |
 | `--chunk-splats` | entero | `65536` | con `--range`: las gaussianas que caben como mucho en una página; las de un frame se ordenan sobre una curva de Morton de su caja y se cortan en tramos de este tamaño, así que una página es una parte del modelo |
 | `--keep-order` | flag | no | con `--range`: cada frame se corta en páginas en el orden en que el stage lista sus gaussianas, no a lo largo de una curva de Morton: una gaussiana de una nube con esqueleto conserva su índice en todos los frames (lo que necesita `video-encode --order stable`) |
-| `--validate` | directorio | ninguno | medir un fichero escrito contra las mallas trazadas, material a material (§3.1, *Una conversión medida*) |
-| `--validate-stage` | ruta | la de entrada | la escena de mallas desde la que se traza el GT |
-| `--validate-format` | `ply` \| `spz` | `spz` | qué fichero se vuelve a leer y se mide |
+| `--validate` | directorio | ninguno | medir los ficheros escritos contra las mallas trazadas bajo el mismo cielo, su giro y sus luces, material a material y todos a la vez (§3.1, *Una conversión medida*) |
+| `--validate-stage` | ruta | la de entrada | la escena de mallas desde la que se traza el GT; sus cúpulas deben ser las de la escena TX, para que el giro sea el mismo |
+| `--validate-format` | lista separada por comas de `ply`, `spz`, `spz3`, `spz4`, `glb` | `spz` | qué ficheros escritos se vuelven a leer y se miden; cada uno en `<validate>/<formato>/`, un solo GT compartido en `<validate>` |
+| `--validate-skip-material` | ruta de prim o nombre de material ‹repetible› | ninguno | no se mide, y se deja como malla en todos los frames: un suelo que el fichero lleva solo como receptor de sombra |
 | `--validate-camera`, `--validate-size`, `--validate-paths`, `--validate-bounces`, `--validate-material` | | como en `mesh2splat --validate` | |
 | `--path` | directorio ‹repetible› | ninguno | directorios extra de bundles AOFX (el efecto Measure) |
 
-**Los ficheros.** Y arriba, metros, sea cual sea el eje y la unidad de la
-escena: lo que three.js, Spark, SuperSplat y glTF toman tal cual. Las mismas
-coordenadas en todos los formatos. Los colores son lo que muestra un visor,
-codificados en sRGB, `0.5 + SH·C0` en el término constante, y el visor
-recorta los negativos; el ajuste mantiene cada dirección delante de una
-gaussiana de superficie (en toda la esfera para una pared fina) en cero o
-por encima, encogiendo sus bandas altas.
+**Los ficheros.** Y arriba, sea cual sea el eje de la escena: x a la derecha,
+y arriba, z hacia el espectador, el marco que toman glTF y three.js. Las
+mismas coordenadas en todos los formatos: dentro de SPZ eso es el
+right-up-back de Niantic, como lo escribe su empaquetador. Los colores son lo
+que muestra un visor, codificados en sRGB, `0.5 + 0.2820948 f_dc` en el
+término constante, y el visor recorta los negativos; el ajuste mantiene cada
+dirección delante de una gaussiana de superficie (en toda la esfera para una
+pared fina) en cero o por encima, encogiendo sus bandas altas.
 
 - **PLY**: la disposición de 3DGS (la de INRIA): `x y z nx ny nz f_dc_0..2
-  f_rest_0..44 opacity scale_0..2 rot_0..3`, float32, la opacidad como
-  logit, las escalas como ln σ, la rotación w x y z; 248 bytes por gaussiana.
-  Ninguna propiedad más.
+  f_rest_0..44 opacity scale_0..2 rot_0..3`, float32, `f_rest` todo el
+  rojo, luego todo el verde, luego todo el azul (15 cada uno), la opacidad
+  como logit, las escalas como ln σ, la rotación w x y z; 248 bytes por
+  gaussiana. Cómo se hizo va en líneas `comment athenea clave=valor` de la
+  cabecera.
 - **SPZ**: el de Niantic, grado 3, armónicos a 8 bits (5 y 4 es lo que pone
   su empaquetador por defecto; los reflejos aplanados viven en las bandas
   altas), la bandera antialiased puesta, el punto fijo elegido a partir de la
   caja (como mucho 20 bits). Los armónicos que se salen del [-1, 1] de SPZ se
-  escalan enteros, no se recortan.
+  escalan enteros, no se recortan. SPZ no tiene sitio para metadatos: lo
+  dice el sidecar.
 - **glTF** (`.glb`): una primitiva `POINTS` con `KHR_gaussian_splatting`
   (`kernel` `ellipse`, `colorSpace` `srgb_rec709_display`), `POSITION`,
   `ROTATION` (x y z w), `SCALE` lineal, `OPACITY` lineal y
-  `SH_DEGREE_l_COEF_n` en float, solo en `extensionsUsed`. Aún no se ha
-  abierto en un visor.
+  `SH_DEGREE_l_COEF_n` en float, solo en `extensionsUsed`. Un fichero en
+  otra unidad que el metro va bajo un nodo escalado de vuelta a metros. Cómo
+  se hizo va en `extras` del asset. Este motor lo vuelve a leer (su propia
+  disposición, sin aplicar las transformaciones de los nodos); aún no se ha
+  abierto en otro visor.
 - **USD** (`.usdc`, `.usda`): un `ParticleField3DGaussianSplat` como el que
-  escribe `athenea convert`, eje Y arriba, un metro por unidad.
+  escribe `athenea convert`, eje Y arriba, `metersPerUnit` la unidad del
+  fichero; cómo se hizo va en `customData` del prim, bajo `athenea`.
+- **El sidecar** `<out>.flatten.json`: cómo se hizo (la herramienta, su
+  versión y el commit de la compilación -- `-dirty` cuando se compiló con
+  cambios sin confirmar --, el origen, el HDR y si las luces de la escena
+  siguieron encendidas, el giro, la exposición, los parámetros del ajuste, el
+  suelo de rugosidad, la unidad y `metersPerUnit`, el número de gaussianas),
+  lo que perdió el empaquetado (abajo), cada fichero y su tamaño, y con
+  `--validate` las filas de cada formato medido bajo `quality`: `relMSE`,
+  `p99`, `mean` y `meanPT` del fichero contra las mallas trazadas, y
+  `txRelMSE`, `txP99`, `txMean` del raster TX del propio motor bajo el mismo
+  cielo, por material y como `(all)`.
 
-**Suelos.** Ningún eje de un PLY o un glTF baja de ln σ = -12 (el rango de
-Spark); el suelo propio de SPZ es -10. Se imprime la fracción que se lleva al
-suelo, igual que la de gaussianas cuyas bandas se encogieron y la de las que
-SPZ escaló para que cupieran.
+Nada de lo escrito depende de cuándo ni de lo rápido que fue la ejecución:
+las mismas entradas con la misma compilación escriben los mismos bytes. Una
+secuencia `--range` escribe solo sus páginas y `stream.txt`: sin sidecar, y
+en metros.
+
+**Unidades.** Spark guarda ln σ en [-12, 9] y SPZ en [-10, 5.94]. Un objeto
+pequeño en metros tiene ejes por debajo del suelo (el disco de una gaussiana
+de superficie tiene micrómetros de grosor); uno grande en milímetros tiene
+ejes por encima del techo de SPZ (0,38 m). `auto` toma la mayor de metros,
+centímetros y milímetros que no deja más del 1% de los ejes por debajo del
+suelo -- también el de SPZ donde se escribe SPZ -- ni más por encima de un
+techo de los que dejarían los metros; si ninguna cumple, la que menos
+pierde. La unidad va en los metadatos de cada fichero y en el sidecar
+(`metersPerUnit`: 1, 0.01, 0.001); PLY y SPZ no tienen unidad propia, así que
+el lector escala por ella.
+
+**Lo que pierde el empaquetado**, impreso y en el sidecar bajo `lost`: para
+cada unidad, los ejes por debajo de cada suelo (ln σ = -12 para PLY y glTF,
+-10 para SPZ) y por encima de cada techo, y las gaussianas que un suelo
+deforma (un eje subido a más de un décimo del mayor; el eje fino del disco
+de una superficie subido al suelo no cambia nada visto de frente); las
+gaussianas cuyas bandas se encogieron para seguir positivas y las que SPZ
+escaló a [-1, 1]; y para cada banda alta, el clamp de 8 bits de Spark (el
+percentil 95 de |c| sobre la banda, al menos 1), la parte de los
+coeficientes que lo pasan y el mayor por encima de él.
+
+**Qué fichero para qué software.** Lo que se dice que lee cada destino, y
+las convenciones de cada formato. "Comprobado" es lo que comprueban los
+lectores y escritores de este motor (`athenea_render_tests "[flatten]"`
+vuelve a leer PLY, SPZ 3 y 4 y glTF y los dibuja iguales); todo lo demás está
+por verificar.
+
+| Destino | Formato | Comprobado |
+|---|---|---|
+| Spark 2.3.1, los visores web sobre él | `ply`, `spz3` (Spark lee SPZ 1 a 3, no 4) | por verificar |
+| three.js r186 (WebGPU) | `spz4`, `glb`, `ply` | por verificar |
+| Los add-ons de 3DGS de Blender | `ply` | por verificar |
+| Los plug-ins de 3DGS de Unreal y Unity | `ply` | por verificar |
+| USD (`UsdVolParticleField3DGaussianSplat`, OpenUSD 26) | `usdc` | escrito y vuelto a leer por este motor |
+| este motor (`athenea stage`, `view`) | cualquiera | sí |
+
+| Formato | Marco | Unidad | Color | SH |
+|---|---|---|---|---|
+| PLY | Y arriba tal como se escribe | la del fichero (`metersPerUnit` en sus comentarios) | sRGB display-referred, `0.5 + C0 f_dc` | grado 3, `f_rest` por color |
+| SPZ | right-up-back (el de Niantic) | la del fichero (el sidecar) | como PLY, 8 bits | grado 3, 8 bits por coeficiente |
+| glTF | Y arriba, la escala de la unidad en el nodo | metros | `srgb_rec709_display` | grado 3, float |
+| USD | Y arriba | `metersPerUnit` | como PLY | grado 3 |
 
 **Lo que imprime.** Cada nube y su número de gaussianas, el suelo de
-rugosidad encontrado, la caja, las pérdidas de arriba, el tamaño de cada
+rugosidad encontrado, el cielo, su giro y la exposición, las pérdidas de
+arriba para cada unidad y cuál se escribió, la caja, el tamaño de cada
 fichero y los bytes por gaussiana, y lo que tardaron el sombreado y el
 ajuste, y el empaquetado y la escritura.
 
@@ -2268,7 +2340,7 @@ escribe:
 
 | fichero | qué |
 |---|---|
-| `validate.json` | por material: mallas, gaussianas, la parte del fotograma, relMSE, p99, media y media del GT sobre sus píxeles, y el relMSE y la media de la malla rasterizada |
+| `validate.json` | por material: mallas, gaussianas, la parte del fotograma, relMSE, p99, media y media del GT sobre sus píxeles, y el relMSE y la media de la malla rasterizada (`middle` dice qué hay ahí: el raster de la malla, o para `flatten` el raster TX) |
 | `<material>.png`, `.exr` | el GT, la malla rasterizada y la nube, uno junto a otro, sobre la caja del material |
 | `<material>_gs.exr` | el fotograma entero de la nube |
 | `gt.exr`, `mesh.exr` | la escena trazada, y rasterizada como mallas |
@@ -4358,7 +4430,8 @@ imagen de OpenUSD, así que lo que lea esa compilación.
 **Nubes que se escriben.** `athenea flatten` escribe `.ply` de 3DGS, `.spz`
 (versiones 3 y 4; la 4 necesita zstd; cada uno lleva la extensión de sistema de
 coordenadas diciendo right-up-back), `.glb` de glTF con
-`KHR_gaussian_splatting`, y USD (§2.8.1). `athenea vdb2splat` escribe USD (§2.8.3).
+`KHR_gaussian_splatting`, y USD (§2.8.1). Vuelve a leer lo que escribió,
+`.glb` incluido, para medirlo. `athenea vdb2splat` escribe USD (§2.8.3).
 
 **Volúmenes que se escriben.** `athenea vdb2splat --back` y `--make-fixture`
 escriben grids float `.vdb`, volúmenes de niebla, por OpenVDB.
@@ -4656,7 +4729,7 @@ TX con skinning, de surfels y en niveles de detalle es una sola nube.
 | `athenea video-decode` | nada; los tiempos por la salida estándar |
 | `athenea mesh2splat` | una escena USD con la nube |
 | `athenea vdb2splat` | una escena USD con las gaussianas; con `--back`, un `.vdb`; con `--make-fixture`, un `.vdb` y nada más |
-| `athenea flatten` | ficheros `.ply`, `.spz`, `.glb` y USD de las nubes aplanadas, la escena compuesta junto a ellos, y con `--validate` lo que escribe `mesh2splat --validate` |
+| `athenea flatten` | ficheros `.ply`, `.spz`, `.glb` y USD de las nubes aplanadas, `<out>.flatten.json`, la escena compuesta junto a ellos, y con `--validate` lo que escribe `mesh2splat --validate`, un directorio por formato |
 | `athenea lightmap` | `lightmap_<atlas>.exr` (half, lineal, la fila de abajo primero) y `lightmapped.usda`, que pone el original como sublayer; sus materiales van bajo el prim raíz que comparten todas las mallas horneadas (`/<raíz>/AtheneaLightmaps`), así que referenciar ese prim los conserva |
 | `athenea visibility` | el fichero de la nube, editado en el sitio o copiado |
 | `athenea splat-transfer` | la escena aplanada en `--output`, con el transfer en `--prim` |
