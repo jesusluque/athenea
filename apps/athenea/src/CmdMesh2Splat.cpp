@@ -206,6 +206,18 @@ struct Options {
     /// edge of its triangle (open, or folded past kCreaseDegrees) is held to
     /// its distance from it over this (the effect's `edgeReach`; 0: not held).
     double                   edgeReach = 1.5;
+    /// Where no cell fits the budget -- the triangles smaller than a cell
+    /// alone are over it -- a part keeps the first of its gaussians in mesh
+    /// order, instead of thinning its sub-cell triangles across the whole
+    /// part.
+    bool                     budgetInOrder = false;
+    /// FIBRES (proposal 106): linear BasisCurves read as strands, each segment
+    /// a chain of `fibrePerSegment` gaussians along it, with a budget of
+    /// their own (what they count is theirs; the surfaces share the rest).
+    bool                     fibres = false;
+    uint32_t                 fibrePerSegment = 2;
+    double                   fibreAxial = -1.0;   ///< sigma along over the spacing; < 0: 0.5 for one, 0.75 for more
+    double                   fibreOpacity = 1.0;
     bool                     addCamera = true;
     /// Bake the path tracer's answer into the gaussians (the default), or
     /// carry the material and be relit.
@@ -1382,6 +1394,7 @@ public:
         wantedBy_.assign(pieces, 0);
         shareOf_.assign(pieces, 0);
         measures_.assign(pieces * kMeasureWords, 0.0F);
+        floorKeep_.assign(pieces, 1.0F);
         ATHENEA_TRY(deriveCells());
         // Which glass is a sheet or a slab, now that the cell is known.
         ATHENEA_TRY(classifySheets());
@@ -1422,14 +1435,20 @@ public:
                        (path.size() > prim.size() && path.compare(0, prim.size(), prim) == 0 && path[prim.size()] == '/');
             });
         };
+        // FIBRES COUNT ON THEIR OWN: a strand's gaussians do not depend on the
+        // cell, so a coarser cell would not make fewer of them, and the
+        // surfaces would pay for it. What they count is theirs, and the
+        // surfaces share what is left.
+        uint64_t fibreTotal = 0;
+        const auto isFibre = [&](size_t k) { return meshes[pieces_[k].mesh].fibres; };
         for (size_t k = 0; k < pieces; ++k) {
             if (triangles_[k] == 0 || coversNothing(*pieces_[k].material) || skipped(pieces_[k].path)) {
                 continue;
             }
-            auto counted = runOne(effect, meshes[pieces_[k].mesh], k, 1, 0, refining);
+            auto counted = runOne(effect, meshes[pieces_[k].mesh], k, 1, 0, refining && !isFibre(k));
             if (!counted) return std::move(counted).error();
             wantedBy_[k] = static_cast<uint32_t>(std::min<uint64_t>(counted->wanted, 0xFFFFFFFFu));
-            total += wantedBy_[k];
+            (isFibre(k) ? fibreTotal : total) += wantedBy_[k];
             if (refining && counted->measures.size() == kMeasureWords) {
                 std::copy(counted->measures.begin(), counted->measures.end(),
                           measures_.begin() + static_cast<std::ptrdiff_t>(k * kMeasureWords));
@@ -1438,23 +1457,31 @@ public:
         if (refining) {
             ATHENEA_TRY(deriveCells());
             total = 0;
+            fibreTotal = 0;
             for (size_t k = 0; k < pieces; ++k) {
-                if (wantedBy_[k] > 0 && refinedBy(k) > 1.0) {
+                if (wantedBy_[k] > 0 && refinedBy(k) > 1.0 && !isFibre(k)) {
                     auto counted = runOne(effect, meshes[pieces_[k].mesh], k, 1, 0);
                     if (!counted) return std::move(counted).error();
                     wantedBy_[k] = static_cast<uint32_t>(std::min<uint64_t>(counted->wanted, 0xFFFFFFFFu));
                 }
-                total += wantedBy_[k];
+                (isFibre(k) ? fibreTotal : total) += wantedBy_[k];
             }
         }
-        if (total > options_->maxSplats) {
+        if (fibreTotal > 0) {
+            cli::out("mesh2splat: the fibres want %llu gaussians, their own; the surfaces share the %llu left\n",
+                     static_cast<unsigned long long>(fibreTotal),
+                     static_cast<unsigned long long>(options_->maxSplats > fibreTotal
+                                                         ? options_->maxSplats - fibreTotal : 0));
+        }
+        const uint64_t surfaceBudget = options_->maxSplats > fibreTotal ? options_->maxSplats - fibreTotal : 0;
+        if (total > surfaceBudget) {
             // A slot for every piece that wants any, and the rest of the
             // budget in proportion: counts, not values.
             uint64_t wanting = 0;
             for (size_t k = 0; k < pieces; ++k) {
-                wanting += wantedBy_[k] > 0 ? 1 : 0;
+                wanting += wantedBy_[k] > 0 && !isFibre(k) ? 1 : 0;
             }
-            const uint64_t spread = options_->maxSplats > wanting ? options_->maxSplats - wanting : 0;
+            const uint64_t spread = surfaceBudget > wanting ? surfaceBudget - wanting : 0;
             // A PIECE ASKED FOR IN MORE DETAIL (`--detail PRIM=FACTOR`) takes
             // FACTOR^2 times its proportional part, so its cell comes out
             // FACTOR times finer than the others' -- never more than it
@@ -1477,6 +1504,12 @@ public:
                 }
             }
             std::vector<bool> full(pieces, false);
+            for (size_t k = 0; k < pieces; ++k) {
+                if (isFibre(k)) {
+                    full[k] = true;
+                    shareOf_[k] = wantedBy_[k];
+                }
+            }
             uint64_t left = spread;
             for (int round = 0; round < 8; ++round) {
                 double sum = 0.0;
@@ -1540,9 +1573,6 @@ public:
             std::vector<uint32_t>       best;
             uint64_t                    bestSum = 0;
             double                      bestScale = 0.0;
-            double                      fits = 0.0;   // the largest factor seen to fit
-            double                      over = 0.0;   // the smallest seen not to, 0: none yet
-            double                      scale = 1.0;
             double                      evaluated = 1.0;   // the factor the cells now stand at
             const auto shareAt = [&](double factor) -> Result<void> {
                 for (size_t k = 0; k < pieces; ++k) {
@@ -1555,47 +1585,112 @@ public:
                 return deriveCells();
             };
             constexpr int kRounds = 12;
-            for (int round = 0; round < kRounds; ++round) {
-                if (round > 0) {
-                    ATHENEA_TRY(shareAt(scale));
-                    evaluated = scale;
+            const auto search = [&]() -> Result<void> {
+                best.clear();
+                bestSum = 0;
+                bestScale = 0.0;
+                double fits = 0.0;   // the largest factor seen to fit
+                double over = 0.0;   // the smallest seen not to, 0: none yet
+                double scale = 1.0;
+                if (evaluated != 1.0) {
+                    ATHENEA_TRY(shareAt(1.0));
+                    evaluated = 1.0;
                 }
-                uint64_t sum = 0;
+                for (int round = 0; round < kRounds; ++round) {
+                    if (round > 0) {
+                        ATHENEA_TRY(shareAt(scale));
+                        evaluated = scale;
+                    }
+                    uint64_t sum = 0;
+                    for (size_t k = 0; k < pieces; ++k) {
+                        if (wantedBy_[k] == 0) {
+                            continue;
+                        }
+                        auto again = runOne(effect, meshes[pieces_[k].mesh], k, 1, 0);
+                        if (!again) return std::move(again).error();
+                        counted[k] = static_cast<uint32_t>(std::min<uint64_t>(again->wanted, 0xFFFFFFFFu));
+                        sum += counted[k];
+                    }
+                    if (sum <= options_->maxSplats) {
+                        if (best.empty() || sum > bestSum) {
+                            best = counted;
+                            bestSum = sum;
+                            bestScale = scale;
+                        }
+                        fits = std::max(fits, scale);
+                        if (sum * 100 >= options_->maxSplats * 99) {
+                            break;   // within 1% under the budget
+                        }
+                    } else {
+                        over = over > 0.0 ? std::min(over, scale) : scale;
+                    }
+                    const double step =
+                        static_cast<double>(options_->maxSplats) / static_cast<double>(std::max<uint64_t>(sum, 1));
+                    const double next = fits > 0.0 && over > 0.0 ? 0.5 * (fits + over) : scale * step;
+                    if (over > 0.0 && fits > 0.0 && over - fits < 1.0e-4 * over) {
+                        break;   // nothing between the two to find
+                    }
+                    scale = next;
+                }
+                return ok();
+            };
+            ATHENEA_TRY(search());
+            // WHERE NO CELL FITS, A PART IS THINNED ACROSS ITSELF, NOT CUT.
+            //
+            // A triangle smaller than a cell is one gaussian at any cell, so
+            // a stage of thin triangles -- a hair tube is three faces 0.16 mm
+            // across -- counts nearly the same however coarse the cell, and
+            // where those alone are over the budget no factor fits. The
+            // conversion's cut then kept the first triangles in the mesh's
+            // order: Einar's beard wrote 0.36 M of the 0.97 M it counted, the
+            // first 37 % of its strands whole and the rest not at all. So,
+            // back at the proportional shares, each piece over its share is
+            // counted once more with none of its sub-cell triangles: what
+            // they add is what can be thinned, and the share of them kept is
+            // what the piece's share leaves. Counts, which is the host's
+            // business; which triangles is a hash in the effect
+            // (m2sFloorKept). The search then runs again over the thinned
+            // counts. `--budget-in-order` leaves the cut as it was.
+            if (best.empty() && !options_->budgetInOrder) {
+                ATHENEA_TRY(shareAt(1.0));
+                evaluated = 1.0;
+                size_t thinned = 0;
                 for (size_t k = 0; k < pieces; ++k) {
-                    if (wantedBy_[k] == 0) {
+                    if (wantedBy_[k] == 0 || isFibre(k)) {
                         continue;
                     }
-                    auto again = runOne(effect, meshes[pieces_[k].mesh], k, 1, 0);
-                    if (!again) return std::move(again).error();
-                    counted[k] = static_cast<uint32_t>(std::min<uint64_t>(again->wanted, 0xFFFFFFFFu));
-                    sum += counted[k];
-                }
-                if (sum <= options_->maxSplats) {
-                    if (best.empty() || sum > bestSum) {
-                        best = counted;
-                        bestSum = sum;
-                        bestScale = scale;
+                    auto coarse = runOne(effect, meshes[pieces_[k].mesh], k, 1, 0);
+                    if (!coarse) return std::move(coarse).error();
+                    if (coarse->wanted <= proportional[k]) {
+                        continue;
                     }
-                    fits = std::max(fits, scale);
-                    if (sum * 100 >= options_->maxSplats * 99) {
-                        break;   // within 1% under the budget
+                    floorKeep_[k] = 0.0F;
+                    auto cells = runOne(effect, meshes[pieces_[k].mesh], k, 1, 0);
+                    if (!cells) return std::move(cells).error();
+                    const uint64_t floors = coarse->wanted - std::min(coarse->wanted, cells->wanted);
+                    const uint64_t room = proportional[k] > cells->wanted ? proportional[k] - cells->wanted : 0;
+                    floorKeep_[k] = floors > 0 ? static_cast<float>(std::min(1.0, static_cast<double>(room) /
+                                                                                       static_cast<double>(floors)))
+                                               : 1.0F;
+                    if (floorKeep_[k] < 1.0F) {
+                        ++thinned;
+                        cli::out("mesh2splat: %s counts %llu at its cell for a share of %llu: %llu of them are "
+                                 "sub-cell triangles, %.1f%% of those kept\n",
+                                 pieces_[k].path.c_str(), static_cast<unsigned long long>(coarse->wanted),
+                                 static_cast<unsigned long long>(proportional[k]),
+                                 static_cast<unsigned long long>(floors),
+                                 100.0 * static_cast<double>(floorKeep_[k]));
                     }
-                } else {
-                    over = over > 0.0 ? std::min(over, scale) : scale;
                 }
-                const double step =
-                    static_cast<double>(options_->maxSplats) / static_cast<double>(std::max<uint64_t>(sum, 1));
-                const double next = fits > 0.0 && over > 0.0 ? 0.5 * (fits + over) : scale * step;
-                if (over > 0.0 && fits > 0.0 && over - fits < 1.0e-4 * over) {
-                    break;   // nothing between the two to find
+                if (thinned > 0) {
+                    ATHENEA_TRY(search());
                 }
-                scale = next;
             }
             uint64_t sum = bestSum;
             if (best.empty()) {
-                // Never seen to fit (not met on any stage so far): the last
-                // count stands, and the conversion's own cut keeps the first
-                // triangles, as it did before.
+                // Never seen to fit, thinned or not: the last count stands,
+                // and the conversion's own cut keeps the first triangles, as
+                // it did before.
                 best = counted;
                 sum = 0;
                 for (size_t k = 0; k < pieces; ++k) sum += counted[k];
@@ -1754,9 +1849,11 @@ public:
                 schlickMetal_.insert(schlickMetal_.end(), out->written,
                                      material.schlickMetal ? int32_t{1} : int32_t{0});
                 // And whether its mesh is closed (markEdges): where its back
-                // is hidden by its own front.
+                // is hidden by its own front. Never a fibre's: its segments
+                // (a, b, b) share every edge, and a strand has no back.
                 closedOf_.insert(closedOf_.end(), out->written,
-                                 k < closed_.size() && closed_[k] != 0 ? int32_t{1} : int32_t{0});
+                                 k < closed_.size() && closed_[k] != 0 && !owner.fibres ? int32_t{1}
+                                                                                         : int32_t{0});
                 // And the material's own roughness, before --specular-filter
                 // widens the stored one: what says whether a frame's field
                 // answers the polish (splat_relight's kPolishFieldRoughness).
@@ -2048,6 +2145,15 @@ private:
                                                                : (options_->transfer ? 1.0 : 0.0));
         number("simplify", options_->simplify);
         number("edgeReach", options_->edgeReach);
+        number("floorKeep", at < floorKeep_.size() ? static_cast<double>(floorKeep_[at]) : 1.0);
+        if (mesh.fibres) {
+            number("fibre", 1.0);
+            number("fibrePerSegment", static_cast<double>(options_->fibrePerSegment));
+            number("fibreAxial", options_->fibreAxial >= 0.0 ? options_->fibreAxial
+                                 : options_->fibrePerSegment > 1 ? 0.75 : 0.5);
+            number("fibreOpacity", options_->fibreOpacity);
+            number("fibreScale", static_cast<double>(mesh.displacementUnit));
+        }
         number("simplifyLevels", static_cast<double>(options_->simplifyLevels));
         if (cutMap) {
             const char channel = material.opacityMap.channel;
@@ -2675,6 +2781,7 @@ private:
     std::vector<float>                       measures_;     ///< kMeasureWords a piece (m2sMeasure)
     std::vector<uint32_t>                    wantedBy_;     ///< what each piece wants, counted
     std::vector<uint32_t>                    shareOf_;      ///< what the budget gives it
+    std::vector<float>                       floorKeep_;    ///< the share of its sub-cell triangles kept
     std::vector<float>                       cellValues_;   ///< mesh2splat_cells' answer
     std::optional<usd::StageCamera>          camera_;
     uint32_t                                 cameraPixels_ = 1920;
@@ -3507,6 +3614,23 @@ void addMesh2Splat(CLI::App& app) {
     cmd->add_flag("--no-textures", o->noTextures, "ignore the maps; materials keep their constant values");
     cmd->add_flag("--normal-map-turns", o->normalMapTurns,
                   "orient each gaussian by the normal map rather than the surface");
+    cmd->add_flag("--fibres", o->fibres,
+                  "read linear BasisCurves as strands: each segment a chain of gaussians along it, with a "
+                  "budget of its own (the surfaces share what --max-splats leaves)");
+    cmd->add_option("--fibre-per-segment", o->fibrePerSegment, "--fibres: gaussians a segment (2)")
+        ->check(CLI::Range(1, 8));
+    cmd->add_option("--fibre-axial", o->fibreAxial,
+                    "--fibres: a gaussian's deviation along the strand over the spacing between them "
+                    "(default 0.5 for one a segment, 0.75 for more)")
+        ->check(CLI::Range(0.05, 4.0));
+    cmd->add_option("--fibre-opacity", o->fibreOpacity,
+                    "--fibres: a gaussian's peak opacity; its deviation across is width / (this sqrt(2 pi)), "
+                    "so what it covers is the strand's width (1)")
+        ->check(CLI::Range(0.01, 1.0));
+    cmd->add_flag("--budget-in-order", o->budgetInOrder,
+                  "where no cell fits --max-splats (the triangles smaller than a cell alone are over it), a "
+                  "part keeps its first gaussians in mesh order instead of thinning its sub-cell triangles "
+                  "across the whole part");
     cmd->add_option("--edge-reach", o->edgeReach,
                     "how far a gaussian may reach across an edge where its surface stops or folds, in its "
                     "sizes: held to its distance from the edge over this (0: not held)")
@@ -3883,6 +4007,7 @@ void addMesh2Splat(CLI::App& app) {
             read.skinned = o->skinned;
             read.hidden = o->hidden;
             read.thinGlass = o->thinGlass;
+            read.fibres = o->fibres;
             if (o->transfer) {
                 // The two are different answers to the same question and the file
                 // has room for one: a transfer keeps the geometry, a radiance
