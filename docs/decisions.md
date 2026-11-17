@@ -26396,7 +26396,9 @@ the commands' in-process runner, not by the program): the shot pawn at 640×360 
 centimetre apart, 1818 ms, then 56 and 64 ms (Metal, M5 Pro; release build, the same process).
 
 On Windows (ixwin: MSVC, Vulkan on the RTX 3070 Laptop) the branch builds (17 min from nothing, 7 min after), the
-`[formats]` tests pass (48 assertions), and Natron 2.5.0's `NatronRenderer` draws through the node a `.athz` and the
+`[formats]` tests pass (48 assertions; the whole MCP binary 284, one case skipped), `athenea_lod_tests "[athz]"` (4680)
+and `athenea_aofx_tests` pass, the node against `athenea stage` passes rasterised and path traced
+(`ofx_node_against_stage_*`, 8-bit p99 at most 2), and Natron 2.5.0's `NatronRenderer` draws through the node a `.athz` and the
 BMW27 Blender scene path traced through its stage camera (32 paths), each written by a Write node -- with the DLL
 folders on the `PATH` (§6.1 of the operations manual).
 The Blender flavour builds there against Blender 5.3.0 (the release, OpenUSD 26.08) and packages
@@ -26413,6 +26415,9 @@ runs the AOFX effects. Its first run there found a cloud on another drive (C: ag
   it is kept): 10 s for frame 10 of the 150k sparrow, the first call with the decoder opened, 5 s for frame 20 after.
   So a frame not yet made is decoded with the 23 after it (`video-decode --through`): played forward, a sequence
   decodes the video once every 24 frames. A decoder kept between calls, stepping forward, would be once in all.
+  On ixwin (NVDEC): `video-decode --frame 10 --through 14` writes the five frames in 16.1 s; through the node, frame
+  10 takes 17.8 s (the 24 decoded, the server started) and frames 11 and 12 2.3 s each (a test host started anew
+  each frame, the stages already made).
 - The Nuke menu is untested (no Nuke on the machines).
 
 ### Blender: neural scenes, every cloud in, the effects
