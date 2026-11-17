@@ -3585,6 +3585,7 @@ busque: en macOS `/Library/OFX/Plugins`, o un directorio de `OFX_PLUGIN_PATH`.
 | `denoise` | sí/no | no | los frames de un render, sin ruido (OIDN) una vez completos; nunca los del visor |
 | `stage_camera` | ruta de prim | vacío | una cámara de la escena en lugar de la del nodo; P no se hace a través de ella |
 | `motion_blur` | frames, 0–4 | `0` | el obturador, centrado en el frame: el movimiento de una nube animada integrado en él |
+| `eye_separation` | unidades de la escena | `0` | estéreo: en un proyecto con vistas, la vista 0 (izquierda) es la cámara movida la mitad de esto por su propio eje x hacia la izquierda y la vista 1 (derecha) hacia la derecha; una cámara de la escena no se mueve |
 | `reload` | botón | | el servidor arrancado otra vez: todos los ficheros leídos de nuevo |
 | `groups` | texto | vacío | página *Neural scene*. Los grupos de luces de un `.aths`, `NAME=LEVEL` o `NAME=R,G,B`, separados por `;`; `*` nombra cada grupo no nombrado |
 | `glass` | sí/no | no | el vidrio sólido de un `.aths` muestra lo que dobla y refleja desde esta vista |

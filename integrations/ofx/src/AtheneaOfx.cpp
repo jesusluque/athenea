@@ -70,6 +70,7 @@ constexpr const char* kLod = "lod";
 constexpr const char* kShootTo = "shoot_to";
 constexpr const char* kShoot = "shoot";
 constexpr const char* kReload = "reload";
+constexpr const char* kEyeSeparation = "eye_separation";
 
 /// "a=1; b=0.5 ,c=1,2,3" into its entries, each trimmed: a neural scene's
 /// groups of lights as one knob holds them. A comma inside an entry belongs
@@ -223,6 +224,7 @@ public:
         glass_ = fetchBooleanParam(kGlass);
         lod_ = fetchDoubleParam(kLod);
         shootTo_ = fetchStringParam(kShootTo);
+        eyeSeparation_ = fetchDoubleParam(kEyeSeparation);
         if (getContext() == OFX::eContextGeneral || getContext() == OFX::eContextGenerator) {
             background_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
         }
@@ -356,6 +358,17 @@ public:
         const bool interactive = args.interactiveRenderStatus || args.renderQualityDraft;
         athenea::ofx::FrameRequest request =
             requestAt(args.time, static_cast<uint32_t>(width), static_cast<uint32_t>(height), aspect, interactive);
+        // STEREO. A host's views 0 and 1 (Nuke's left and right) are the
+        // camera moved half the eye separation along its own x, either way;
+        // a stage camera is the stage's and is not moved.
+        const double separation = eyeSeparation_->getValueAtTime(args.time);
+        if (separation > 0.0 && request.stageCamera.empty() && (args.renderView == 0 || args.renderView == 1)) {
+            const double shift = (args.renderView == 0 ? -0.5 : 0.5) * separation;
+            auto& m = request.camera.cameraToWorld;
+            m[3] += shift * m[0];
+            m[7] += shift * m[4];
+            m[11] += shift * m[8];
+        }
         for (const Target& target : targets) {
             const std::string server = kLayers[target.layer].server;
             // P is made from the node's own camera; a stage camera's
@@ -519,6 +532,7 @@ private:
     OFX::BooleanParam* glass_ = nullptr;
     OFX::DoubleParam*  lod_ = nullptr;
     OFX::StringParam*  shootTo_ = nullptr;
+    OFX::DoubleParam*  eyeSeparation_ = nullptr;
     OFX::Clip*         background_ = nullptr;
 };
 
@@ -556,6 +570,8 @@ void SplatEffectFactory::describe(OFX::ImageEffectDescriptor& desc) {
     desc.setSupportsTiles(false);   // a whole frame a render: the server draws whole frames
     desc.setTemporalClipAccess(false);
     desc.setRenderThreadSafety(OFX::eRenderInstanceSafe);
+    // A view a render (stereo): the eye separation knob moves the camera.
+    desc.setIsViewAware(true);
     // Every layer at once where the host takes planes: one draw makes them all.
     if (OFX::getImageEffectHostDescription()->isMultiPlanar) {
         desc.setIsMultiPlanar(true);
@@ -697,6 +713,16 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     blur->setDisplayRange(0.0, 1.0);
     blur->setAnimates(true);
     renderPage->addChild(*blur);
+    OFX::DoubleParamDescriptor* eyes = desc.defineDoubleParam(kEyeSeparation);
+    eyes->setLabels("Eye separation", "Eye separation", "Eye separation");
+    eyes->setScriptName(kEyeSeparation);
+    eyes->setHint("Stereo: in a project with views, view 0 (left) is the node's camera moved half this along its own x "
+                  "to the left and view 1 (right) to the right, in scene units. 0: every view the same camera.");
+    eyes->setDefault(0.0);
+    eyes->setRange(0.0, 1000.0);
+    eyes->setDisplayRange(0.0, 1.0);
+    eyes->setAnimates(true);
+    renderPage->addChild(*eyes);
     OFX::PushButtonParamDescriptor* reload = desc.definePushButtonParam(kReload);
     reload->setLabels("Reload", "Reload", "Reload");
     reload->setScriptName(kReload);

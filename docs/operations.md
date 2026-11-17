@@ -3465,6 +3465,7 @@ macOS `/Library/OFX/Plugins`, or a directory in `OFX_PLUGIN_PATH`.
 | `denoise` | on/off | off | a render's frames denoised (OIDN) once whole; never the viewer's |
 | `stage_camera` | prim path | empty | a camera of the stage's in place of the node's; P is not made through it |
 | `motion_blur` | frames, 0–4 | `0` | the shutter, centred on the frame: an animated cloud's motion integrated over it |
+| `eye_separation` | scene units | `0` | stereo: in a project with views, view 0 (left) is the camera moved half this along its own x to the left and view 1 (right) to the right; a stage camera is not moved |
 | `reload` | button | | the server started again: every file read anew |
 | `groups` | text | empty | page *Neural scene*. A `.aths`'s groups of lights, `NAME=LEVEL` or `NAME=R,G,B`, separated by `;`; `*` names every group not named |
 | `glass` | on/off | off | a `.aths`'s solid glass shows what it bends and mirrors from this view |
