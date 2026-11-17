@@ -26399,6 +26399,11 @@ On Windows (ixwin: MSVC, Vulkan on the RTX 3070 Laptop) the branch builds (17 mi
 `[formats]` tests pass (48 assertions), and Natron 2.5.0's `NatronRenderer` draws through the node a `.athz` and the
 BMW27 Blender scene path traced through its stage camera (32 paths), each written by a Write node -- with the DLL
 folders on the `PATH` (§6.1 of the operations manual).
+The Blender flavour builds there against Blender 5.3.0 (the release, OpenUSD 26.08) and packages
+(`athenea_hydra-…-windows-x64.zip`, 253 MB); installed in a clean Blender profile it shoots the factory cube into a
+`.aths` (30 s), renders it (1.9 s), brings it in (1.0 s) and draws it alone by F12, imports a PLY capture, and lists and
+runs the AOFX effects. Its first run there found a cloud on another drive (C: against the `.blend`'s D:) refused by
+`bpy.path.relpath`; such a path is now kept absolute.
 
 ### Not done
 
