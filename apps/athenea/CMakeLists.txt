@@ -96,11 +96,18 @@ if(ATHENEA_HYDRA_COMMANDS AND TARGET hdAthenea)
     # beside the delegate's sources and hdAthenea compiles itself.
     set(_usd_src "${ATHENEA_ROOT}/modules/usd/src")
     target_sources(hdAthenea PRIVATE
-        src/Embedded.cpp src/RunCommand.cpp src/CommandGpu.cpp src/Output.cpp src/CmdMesh2Splat.cpp src/CmdNeuralScene.cpp src/CmdAofx.cpp src/CmdStage.cpp src/Mesh2SplatValidate.cpp src/CmdFlatten.cpp src/CmdLightmap.cpp src/CmdCompare.cpp
+        src/Embedded.cpp src/RunCommand.cpp src/CommandGpu.cpp src/Output.cpp src/CmdMesh2Splat.cpp src/CmdNeuralScene.cpp src/CmdAofx.cpp src/CmdStage.cpp src/CmdAthz.cpp src/Mesh2SplatValidate.cpp src/CmdFlatten.cpp src/CmdLightmap.cpp src/CmdCompare.cpp
         ${_usd_src}/StageRenderer.cpp ${_usd_src}/BindingPurposes.cpp ${_usd_src}/Export.cpp
         ${_usd_src}/MeshStage.cpp ${_usd_src}/ShadowCatcher.cpp ${_usd_src}/LightGroups.cpp)
     target_include_directories(hdAthenea PRIVATE src)
     target_link_libraries(hdAthenea PRIVATE athenea::aofx_host CLI11::CLI11)
+    # zlib: convert's .athz writer (CmdAthz.cpp) and its census.
+    if(APPLE)
+        target_link_libraries(hdAthenea PRIVATE z)
+    else()
+        find_package(ZLIB REQUIRED)
+        target_link_libraries(hdAthenea PRIVATE ZLIB::ZLIB)
+    endif()
     target_compile_definitions(hdAthenea PRIVATE ATHENEA_AOFX_BUNDLE_DIR="${AOFX_BUNDLE_DIR}")
     if(TARGET athenea_aofx_mesh2splat)
         add_dependencies(hdAthenea athenea_aofx_mesh2splat athenea_aofx_splatbakefilter athenea_aofx_measure
