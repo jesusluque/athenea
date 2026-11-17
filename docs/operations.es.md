@@ -1040,7 +1040,8 @@ cronometra un kernel `ATHENEA_STAGES`.
 | `input` | `.athv`, obligatorio | — | |
 | `--frames` | imágenes | todas | |
 | `--frame` | frame de origen, desde 0 | `0` | con `--dump-compare`, `--dump-state` o `-o` |
-| `-o`, `--output` | `.usda`, `.usdc` | ninguno | las gaussianas de `--frame` escritas como un ParticleField de USD: se decodifican las imágenes hasta él, luego se lee su nube y se escribe, sin cronometrar nada. Así dibujan el frame de un vídeo el servidor MCP y el nodo OpenFX |
+| `-o`, `--output` | `.usda`, `.usdc` | ninguno | las gaussianas de `--frame` escritas como un ParticleField de USD: se decodifican las imágenes hasta él, luego se lee su nube y se escribe, sin cronometrar nada. Con `--through`, `{frame}` en la ruta es el número de cada frame. Así dibujan el frame de un vídeo el servidor MCP y el nodo OpenFX |
+| `--through` | frame de origen | `--frame` | con `-o`: cada frame de `--frame` a este escrito en una sola decodificación |
 | `--dump-compare` | ruta CSV | ninguna | las gaussianas de `--frame` según otro decodificador, una fila por gaussiana en el orden del frame (`i,x,y,z,opacity,lnsx,lnsy,lnsz,r,g,b,...`, con una línea de cabecera): la mayor diferencia y la media de cada grupo respecto a esta decodificación y las filas que pasan una tolerancia (1 mm, 0,02, 0,1, 0,02), y la opacidad y la mayor escala logarítmica de esta decodificación |
 | `--dump-state` | ruta | ninguna | el estado de la capa de geometría en `--frame` tal como lo tiene este decodificador (el stream decodificado desde el frame 0): cuatro u32 little-endian por gaussiana en el orden del frame (las palabras de §8c), sin cabecera. Las palabras de otro decodificador (un reproductor web) se comparan con estas palabra por palabra. Un fichero sin capa de geometría se rechaza |
 | `--luma-histogram` | flag | no | el plano 0 de cada imagen tal como lo dejó el decodificador: la muestra más baja y la más alta, y la proporción en 128, por debajo de 16 y por encima de 235 (una imagen de rango completo cubre 0-255) |
@@ -3443,7 +3444,7 @@ así que un fichero cambiado en disco se vuelve a hacer):
 | `.usd`, `.usda`, `.usdc`, `.usdz` | sí mismo |
 | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | un ParticleField `.usdc` escrito por `athenea convert` en el proceso del servidor |
 | `.athc`, `.athz` | un ParticleField que lo hace streaming (`AtheneaStreamedAssetAPI`): sus niveles de detalle y su presupuesto son los del delegate (las páginas de un `.athz`, decodificadas en el dispositivo) |
-| `.athv` | el frame al que redondea el `time` de la petición (desde 0), un `.usdc` escrito una vez por frame por `athenea video-decode --frame N -o` |
+| `.athv` | el frame al que redondea el `time` de la petición (desde 0), un `.usdc` escrito por `athenea video-decode`; un frame aún no hecho se decodifica con los 23 siguientes (`--through`), así que una secuencia reproducida hacia delante decodifica el vídeo una vez cada 24 frames |
 | `.vdb` | un `Volume` cuyo campo `density` es la grid `density` del fichero, que dispersa (`athenea:albedo` 0.8, `athenea:densityScale` 1) bajo el cielo y el sol por defecto |
 | `.aths` (un directorio) | no es una escena: cada `render` es `athenea neural-scene render` a través de la cámara pedida (`xform` y la lente, `eye`/`target`/`up`, o una `camera` de la escena), con los `groups` de la escena (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` y `snapshot`. Un frame `raw` lleva su color y su profundidad (la escena no tiene P ni Cryptomatte: esas capas vuelven vacías). Las demás herramientas de escena rechazan una escena neural |
 
@@ -3562,6 +3563,12 @@ así que una nube se carga una vez.
 
 Para instalarlo, se copia o enlaza el bundle en un directorio que el host
 busque: en macOS `/Library/OFX/Plugins`, o un directorio de `OFX_PLUGIN_PATH`.
+En Windows el servidor necesita las DLL de athenea (OpenUSD y su `plugInfo`,
+Slang, OIDN, OpenColorIO) a su lado o en el `PATH`: se apunta `ATHENEA_MCP` al
+`bin\athenea-mcp.exe` de un release (`scripts\package.ps1`), donde están; el
+servidor del propio bundle, ejecutado desde un árbol de build, quiere esas
+carpetas en el `PATH` del host (si falta una, el servidor cae al momento:
+"the render server stopped listening").
 
 | Parámetro | Valor | Por defecto | Notas |
 |---|---|---|---|

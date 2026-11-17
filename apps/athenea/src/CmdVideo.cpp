@@ -1921,7 +1921,7 @@ void addVideo(CLI::App& app) {
 
     struct DecodeOptions {
         std::string input, dump, state, output;
-        uint32_t frames = 0, frame = 0;
+        uint32_t frames = 0, frame = 0, through = 0;
         bool histogram = false;
     };
     auto d = std::make_shared<DecodeOptions>();
@@ -1932,7 +1932,10 @@ void addVideo(CLI::App& app) {
     dec->add_option("--frames", d->frames, "at most this many pictures (default: all)");
     dec->add_option("-o,--output", d->output,
                     "the gaussians of --frame written as a USD ParticleField (.usda, .usdc): the pictures up to it "
-                    "decoded, then that one's cloud, and nothing timed");
+                    "decoded, then that one's cloud, and nothing timed. With --through, '{frame}' in the path is "
+                    "each frame's number");
+    dec->add_option("--through", d->through,
+                    "with -o: every frame from --frame to this one (the video's last at most) written, one decode");
     dec->add_option("--dump-compare", d->dump,
                     "a CSV of another decoder's gaussians of --frame (i,x,y,z,opacity,lnsx,lnsy,lnsz,r,g,b,...): "
                     "compared, splat by splat, with this decode");
@@ -1968,7 +1971,8 @@ void addVideo(CLI::App& app) {
                 cli::err("video-decode: --frame %u, and the video holds %u\n", d->frame, (*reader)->frames());
                 throw CLI::RuntimeError(1);
             }
-            count = d->frame + 1;
+            d->through = std::min(std::max(d->through, d->frame), (*reader)->frames() - 1);
+            count = d->through + 1;
         }
         std::vector<double> readMs, decodeMs, kernelMs;
         std::optional<gpu::ComputeKernel> histogramKernel;
@@ -2039,7 +2043,7 @@ void addVideo(CLI::App& app) {
             }
             if (auto s = batch.submit(true); !s) cli::fail(s.error());
             kernelMs.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t).count());
-            if (!d->output.empty() && k == d->frame) {
+            if (!d->output.empty() && k >= d->frame && k <= d->through) {
                 auto loader = scene::CloudLoader::create(library);
                 if (!loader) cli::fail(loader.error());
                 scene::GpuSplats shown = store;
@@ -2047,9 +2051,14 @@ void addVideo(CLI::App& app) {
                 shown.declared = f->splats;
                 auto raw = loader->records(shown);
                 if (!raw) cli::fail(raw.error());
-                if (auto w = usd::writeParticleFieldStage(library, *raw, d->output); !w) cli::fail(w.error());
-                cli::out("video-decode: frame %u, %u gaussians, wrote %s\n", d->frame, f->splats, d->output.c_str());
-                return;
+                std::string path = d->output;
+                if (const size_t at = path.find("{frame}"); at != std::string::npos) {
+                    path.replace(at, 7, std::to_string(k));
+                }
+                if (auto w = usd::writeParticleFieldStage(library, *raw, path); !w) cli::fail(w.error());
+                cli::out("video-decode: frame %u, %u gaussians, wrote %s\n", k, f->splats, path.c_str());
+                if (k == d->through) return;
+                continue;
             }
             if (histogramKernel) {
                 const uint32_t w = (*frame)->width(), hgt = (*frame)->height();

@@ -26401,7 +26401,8 @@ centimetre apart, 1818 ms, then 56 and 64 ms (Metal, M5 Pro; release build, the 
   library are what the server keeps.
 - A `.athv` frame is decoded from the video's first picture each time a new frame is asked for (the stage made of
   it is kept): 10 s for frame 10 of the 150k sparrow, the first call with the decoder opened, 5 s for frame 20 after.
-  A decoder kept between frames, stepping forward, is what scrubbing a video wants.
+  So a frame not yet made is decoded with the 23 after it (`video-decode --through`): played forward, a sequence
+  decodes the video once every 24 frames. A decoder kept between calls, stepping forward, would be once in all.
 - The Nuke menu is untested (no Nuke on the machines).
 
 ### Blender: neural scenes, every cloud in, the effects

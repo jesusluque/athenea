@@ -1013,7 +1013,8 @@ hardware decode (and its p95) and the kernel, submitted and waited for as
 | `input` | `.athv`, required | — | |
 | `--frames` | pictures | all | |
 | `--frame` | source frame, from 0 | `0` | with `--dump-compare`, `--dump-state` or `-o` |
-| `-o`, `--output` | `.usda`, `.usdc` | none | `--frame`'s gaussians written as a USD ParticleField: the pictures up to it decoded, then its cloud read back and written, nothing timed. How the MCP server and the OpenFX node draw a video's frame |
+| `-o`, `--output` | `.usda`, `.usdc` | none | `--frame`'s gaussians written as a USD ParticleField: the pictures up to it decoded, then its cloud read back and written, nothing timed. With `--through`, `{frame}` in the path is each frame's number. How the MCP server and the OpenFX node draw a video's frame |
+| `--through` | source frame | `--frame` | with `-o`: every frame from `--frame` to this one written in one decode |
 | `--dump-compare` | CSV path | none | another decoder's gaussians of `--frame`, a row a splat in the frame's order (`i,x,y,z,opacity,lnsx,lnsy,lnsz,r,g,b,...`, a header line first): each group's largest and mean difference from this decode and the rows past a tolerance (1 mm, 0.02, 0.1, 0.02), and this decode's opacity and widest log scale |
 | `--dump-state` | path | none | the geometry layer's state of `--frame` as this decoder holds it (the stream decoded from frame 0): four little-endian u32 a splat in the frame's order (§8c's words), no header. Another decoder's words (a web player's) are compared with these word for word. A file with no geometry layer is refused |
 | `--luma-histogram` | flag | off | each picture's plane 0 as the decoder left it: lowest and highest sample, and the share at 128, under 16 and over 235 (a full-range picture spans 0-255) |
@@ -3333,7 +3334,7 @@ the file's path, size and time, so a file changed on disk is made again):
 | `.usd`, `.usda`, `.usdc`, `.usdz` | itself |
 | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | a `.usdc` ParticleField written by `athenea convert` in the server's process |
 | `.athc`, `.athz` | a ParticleField streaming it (`AtheneaStreamedAssetAPI`): its levels of detail and budget are the delegate's (a `.athz`'s pages decoded on the device) |
-| `.athv` | the frame the request's `time` rounds to (from 0), a `.usdc` written by `athenea video-decode --frame N -o` once a frame |
+| `.athv` | the frame the request's `time` rounds to (from 0), a `.usdc` written by `athenea video-decode`; a frame not yet made is decoded with the 23 after it (`--through`), so a sequence played forward decodes the video once every 24 frames |
 | `.vdb` | a `Volume` whose `density` field is the file's `density` grid, scattering (`athenea:albedo` 0.8, `athenea:densityScale` 1) under the default sky and sun |
 | `.aths` (a directory) | not a stage: each `render` is `athenea neural-scene render` through the camera asked for (`xform` and the lens, `eye`/`target`/`up`, or one of the scene's `camera`s), with the scene's `groups` (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` and `snapshot`. A `raw` frame carries its colour and depth (the scene has no P and no Cryptomatte: those layers come back empty). The other stage tools refuse a scene |
 
@@ -3441,7 +3442,13 @@ whatever number of instances of the node the host makes (Natron makes one per
 render thread), so a cloud is loaded once.
 
 To install it, copy or link the bundle into a directory the host searches: on
-macOS `/Library/OFX/Plugins`, or a directory in `OFX_PLUGIN_PATH`.
+macOS `/Library/OFX/Plugins`, or a directory in `OFX_PLUGIN_PATH`. On Windows
+the server needs athenea's DLLs (OpenUSD and its `plugInfo`, Slang, OIDN,
+OpenColorIO) beside it or on the `PATH`: point `ATHENEA_MCP` at a release's
+`bin\athenea-mcp.exe` (`scripts\package.ps1`), where they are; the bundle's
+own server, run from a build tree, wants those folders on the host's `PATH`
+(a missing one is the server failing at once: "the render server stopped
+listening").
 
 | Parameter | Value | Default | Notes |
 |---|---|---|---|

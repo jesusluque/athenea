@@ -159,9 +159,15 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
             return Error::make(ErrorCode::Unsupported, "'{}': a video is drawn through `athenea video-decode`, which "
                                "this server was made without", file.string());
         }
+        // The frame and the 23 after it in one decode (a picture is coded
+        // against the ones before it): a sequence played forward decodes the
+        // video from its start once every 24 frames, not once a frame.
+        std::string pattern = made.string();
+        pattern.replace(pattern.rfind("-f" + std::to_string(frame) + ".usdc"),
+                        3 + std::to_string(frame).size() + 4, "-f{frame}.usdc");
         std::string lines;
-        const int code = session.runCommand(
-            {"video-decode", absolute, "--frame", std::to_string(frame), "-o", made.string()}, lines);
+        const int code = session.runCommand({"video-decode", absolute, "--frame", std::to_string(frame), "--through",
+                                             std::to_string(frame + 23), "-o", pattern}, lines);
         if (code != 0) {
             return Error::make(ErrorCode::IoFailure, "'{}' frame {}: {}", file.string(), frame, lines);
         }
