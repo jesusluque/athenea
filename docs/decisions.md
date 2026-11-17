@@ -26395,6 +26395,11 @@ call. Run inside the server, a command now keeps its device and shader library f
 the commands' in-process runner, not by the program): the shot pawn at 640×360 through the server, three frames a
 centimetre apart, 1818 ms, then 56 and 64 ms (Metal, M5 Pro; release build, the same process).
 
+On Windows (ixwin: MSVC, Vulkan on the RTX 3070 Laptop) the branch builds (17 min from nothing, 7 min after), the
+`[formats]` tests pass (48 assertions), and Natron 2.5.0's `NatronRenderer` draws through the node a `.athz` and the
+BMW27 Blender scene path traced through its stage camera (32 paths), each written by a Write node -- with the DLL
+folders on the `PATH` (§6.1 of the operations manual).
+
 ### Not done
 
 - A `.aths` frame reads the scene's pieces from disk each call (what the view meets); the device and the shader
