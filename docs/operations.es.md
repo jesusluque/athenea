@@ -3444,7 +3444,7 @@ así que un fichero cambiado en disco se vuelve a hacer):
 | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | un ParticleField `.usdc` escrito por `athenea convert` en el proceso del servidor |
 | `.athc`, `.athz` | un ParticleField que lo hace streaming (`AtheneaStreamedAssetAPI`): sus niveles de detalle y su presupuesto son los del delegate (las páginas de un `.athz`, decodificadas en el dispositivo) |
 | `.athv` | el frame al que redondea el `time` de la petición (desde 0), un `.usdc` escrito una vez por frame por `athenea video-decode --frame N -o` |
-| `.vdb` | un `Volume` cuyo campo `density` es la grid `density` del fichero |
+| `.vdb` | un `Volume` cuyo campo `density` es la grid `density` del fichero, que dispersa (`athenea:albedo` 0.8, `athenea:densityScale` 1) bajo el cielo y el sol por defecto |
 | `.aths` (un directorio) | no es una escena: cada `render` es `athenea neural-scene render` a través de la cámara pedida (`xform` y la lente, `eye`/`target`/`up`, o una `camera` de la escena), con los `groups` de la escena (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` y `snapshot`. Un frame `raw` lleva su color y su profundidad (la escena no tiene P ni Cryptomatte: esas capas vuelven vacías). Las demás herramientas de escena rechazan una escena neural |
 
 **Un stream en vivo desde otro proceso.** Una escena nombra el stream en un
