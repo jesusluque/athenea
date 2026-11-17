@@ -59,6 +59,17 @@ QUALITY = {
 
 
 
+def blend_relative(path):
+    """`path` relative to the .blend where it can be ("//..."), absolute
+    otherwise: on Windows a file on another drive has no relative path."""
+    if not bpy.data.filepath:
+        return path
+    try:
+        return bpy.path.relpath(path)
+    except ValueError:
+        return path
+
+
 def draw_clouds_with_usd(scene):
     """A cloud under an Empty reaches hdAthenea only through the USD export
     method (Blender's Hydra method hands no Empty's reference to a delegate):
@@ -309,7 +320,7 @@ class Conversion:
             empty = bpy.data.objects.new(f"{self.name}_{'catcher' if catcher else 'splats'}", None)
             empty.empty_display_type = 'CUBE'
             empty.empty_display_size = 0.25
-            empty[CLOUD_PROPERTY] = bpy.path.relpath(path)
+            empty[CLOUD_PROPERTY] = blend_relative(path)
             if catcher:
                 empty[CATCHER_PROPERTY] = True
             collection.objects.link(empty)
@@ -467,7 +478,7 @@ class ATHENEA_OT_mesh_to_splats(bpy.types.Operator):
         settings.progress = 1.0
         seconds = time.monotonic() - conversion.started
         catcher = " and its shadow catcher" if any(c for _, c in conversion.clouds()) else ""
-        settings.status = f"wrote {bpy.path.relpath(conversion.output)}{catcher} in {seconds:.1f} s"
+        settings.status = f"wrote {blend_relative(conversion.output)}{catcher} in {seconds:.1f} s"
         for warning in conversion.job.warnings + conversion.notes:
             self.report({'WARNING'}, warning)
         self.report({'INFO'}, f"Gaussian splats: {settings.status}")

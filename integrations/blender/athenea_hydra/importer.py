@@ -76,7 +76,7 @@ class ATHENEA_OT_import_splats(bpy.types.Operator, ImportHelper):
                 return {'CANCELLED'}
         empty = bpy.data.objects.new(name, None)
         empty.empty_display_type = 'CUBE'
-        empty[convert.CLOUD_PROPERTY] = bpy.path.relpath(cloud) if bpy.data.filepath else cloud
+        empty[convert.CLOUD_PROPERTY] = convert.blend_relative(cloud)
         context.scene.collection.objects.link(empty)
         if convert.draw_clouds_with_usd(context.scene):
             self.report({'INFO'}, "Hydra's export method set to USD, which draws a cloud under an Empty")

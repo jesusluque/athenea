@@ -218,7 +218,7 @@ class ATHENEA_OT_neural_shoot(_JobOperator, bpy.types.Operator):
 
     def finished(self, context, seconds):
         settings = context.scene.athenea_neural
-        settings.status = f"shot {bpy.path.relpath(self._aths)} in {seconds:.1f} s"
+        settings.status = f"shot {convert.blend_relative(self._aths)} in {seconds:.1f} s"
         self.report({'INFO'}, f"Neural scene: {settings.status}")
         return {'FINISHED'}
 
@@ -303,7 +303,7 @@ class ATHENEA_OT_neural_bring_in(_JobOperator, bpy.types.Operator):
         name = os.path.basename(self._athc)[:-5]
         empty = bpy.data.objects.new(name, None)
         empty.empty_display_type = 'CUBE'
-        empty[convert.CLOUD_PROPERTY] = bpy.path.relpath(self._athc) if bpy.data.filepath else self._athc
+        empty[convert.CLOUD_PROPERTY] = convert.blend_relative(self._athc)
         context.scene.collection.objects.link(empty)
         if convert.draw_clouds_with_usd(context.scene):
             self.report({'INFO'}, "Hydra's export method set to USD, which draws a cloud under an Empty")
