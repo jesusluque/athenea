@@ -26387,12 +26387,15 @@ eye and target (p99 0, max 0); the same capture as a `.athz` draws as its `.athc
 `athenea_lod_tests "[athz]"` (4683 assertions) pass. Through `athenea_ofx_host` (a host without planes, as Nuke)
 at 640×360: the glass pawn rasterised and path traced (64 paths, 4 bounces), a loose `.spz` and a `.aths`
 (`d_chrome`) each write their frame; through JSON-RPC a `.spz` is made into a stage once (19 s with the conversion, 84
-ms a frame after) and a `.aths` renders in 1.3–4.3 s a frame (the scene read each call).
+ms a frame after) and a `.aths` rendered in 1.3–4.3 s a frame with a device opened and its kernels compiled each
+call. Run inside the server, a command now keeps its device and shader library for the next (`CommandGpu.h`, held by
+the commands' in-process runner, not by the program): the shot pawn at 640×360 through the server, three frames a
+centimetre apart, 1818 ms, then 56 and 64 ms (Metal, M5 Pro; release build, the same process).
 
 ### Not done
 
-- A `.aths` frame reads the scene from disk each call; a scene kept open between frames, as a stage is, is the next
-  step.
+- A `.aths` frame reads the scene's pieces from disk each call (what the view meets); the device and the shader
+  library are what the server keeps.
 - `.athv` as a node's input; the Nuke menu is untested (no Nuke on the machines).
 
 ### Blender: neural scenes, every cloud in, the effects

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 jesus luque.
 //
 // The commands athenea-mcp runs in its own process, by name.
+#include "CommandGpu.h"
 #include "Commands.h"
 #include "RunCommand.h"
 
@@ -33,6 +34,8 @@ int runEmbedded(const std::vector<std::string>& args, std::string& lines) {
         argv.push_back(args[i].c_str());
     }
     lines.clear();
+    // The process stays: what a command opens on the device stays for the next.
+    holdCommandGpu(true);
     const LineSink gather = [](int, const char* text, void* user) { static_cast<std::string*>(user)->append(text); };
     return runSubcommand(args.front().c_str(), add, static_cast<int>(argv.size()), argv.data(), gather, &lines);
 }
