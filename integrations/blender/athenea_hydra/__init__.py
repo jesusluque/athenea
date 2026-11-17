@@ -545,7 +545,7 @@ def _reference_cloud(stage, xform, file):
         print(f"athenea_hydra: {xform.GetPath()}: the cloud {path} is not there; not referenced")
         return
     at = xform.GetPath().AppendChild("cloud")
-    if path.endswith(".athc"):
+    if path.endswith((".athc", ".athz")):
         prim = stage.DefinePrim(at, "ParticleField3DGaussianSplat")
         prim.AddAppliedSchema("AtheneaStreamedAssetAPI")
         primvar = UsdGeom.PrimvarsAPI(prim).CreatePrimvar(

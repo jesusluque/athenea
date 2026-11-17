@@ -110,8 +110,9 @@ Result<void> writeLayer(const std::filesystem::path& path, const std::string& te
 /// reads is made into one, once, and that stage is what is opened:
 ///   - a capture (.ply, .splat, .spz, .sog, meta.json): `athenea convert`, run
 ///     in this process, into a .usdc ParticleField (the GPU decodes it);
-///   - a .athc: a ParticleField that streams it (AtheneaStreamedAssetAPI), so
-///     its levels of detail and its budget are the delegate's;
+///   - a .athc or a .athz: a ParticleField that streams it
+///     (AtheneaStreamedAssetAPI), so its levels of detail and its budget are
+///     the delegate's (a .athz's pages decoded on the device);
 ///   - a .vdb: a Volume whose density field is the file's `density` grid.
 /// A .aths is not a stage: it is drawn by `neural-scene render` (renderScene).
 Result<std::filesystem::path> resolveStage(Session& session, const std::filesystem::path& file) {
@@ -135,7 +136,7 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
         }
         return made;
     }
-    if (kind == ".athc") {
+    if (kind == ".athc" || kind == ".athz") {
         const std::filesystem::path made = madeStagePath(file, ".usda");
         if (!std::filesystem::exists(made)) {
             ATHENEA_TRY(writeLayer(made, "#usda 1.0\n(\n    defaultPrim = \"World\"\n)\n\ndef Xform \"World\"\n{\n"
@@ -159,7 +160,7 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
         return made;
     }
     return Error::make(ErrorCode::InvalidArgument,
-                       "'{}': athenea draws USD stages (.usd/.usda/.usdc), captures (.ply/.splat/.spz/.sog), .athc, "
+                       "'{}': athenea draws USD stages (.usd/.usda/.usdc), captures (.ply/.splat/.spz/.sog), .athc, .athz, "
                        ".vdb and neural scenes (.aths)", file.string());
 }
 
@@ -1123,7 +1124,7 @@ const std::vector<ToolEntry>& toolTable() {
         tools.push_back({"open_stage",
                          "Open a USD stage and keep it open. Answers with its cameras, up axis and time range.",
                          object({{"stage", field("string", "a .usd/.usda/.usdc stage, or a file athenea makes one of: a capture "
-                                                            "(.ply/.splat/.spz/.sog), a .athc, a .vdb; or a neural "
+                                                            "(.ply/.splat/.spz/.sog), a .athc or .athz, a .vdb; or a neural "
                                                             "scene (.aths)")}}, {"stage"}),
                          openStage});
         tools.push_back({"stage_tree", "What is under a prim path ('/' for the root): name, type, whether it has children.",

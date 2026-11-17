@@ -584,7 +584,7 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     cloud->setLabels("Cloud", "Cloud", "Cloud");
     cloud->setScriptName(kCloud);
     cloud->setHint("What is drawn: a USD stage (.usd/.usda/.usdc: meshes, lights, gaussians), a capture (.ply, "
-                   ".splat, .spz, .sog), a .athc, a .vdb, or a neural scene (a .aths directory).");
+                   ".splat, .spz, .sog), a .athc or .athz, a .vdb, or a neural scene (a .aths directory).");
     cloud->setStringType(OFX::eStringTypeFilePath);
     cloud->setFilePathExists(false);   // a .aths is a directory
     cloud->setAnimates(false);

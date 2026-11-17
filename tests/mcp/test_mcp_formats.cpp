@@ -131,7 +131,7 @@ TEST_CASE("a capture is drawn as the stage athenea convert makes of it, made onc
     CHECK(after == before);
 }
 
-TEST_CASE("a .athc is drawn as a stage that streams it", "[mcp][gpu][formats]") {
+TEST_CASE("a .athc and a .athz are drawn as a stage that streams them", "[mcp][gpu][formats]") {
     ATHENEA_REQUIRE_GPU(gpu);
     if (!gpu->device->caps().rasterization) SKIP("no rasterisation on this device");
     mcp::Server server;
@@ -154,6 +154,18 @@ TEST_CASE("a .athc is drawn as a stage that streams it", "[mcp][gpu][formats]") 
     // from close up the cut draws them.
     const auto [p99, max] = compared(server, streamed, direct);
     CHECK(p99 <= 2);
+    // The same cloud coded in pages the device decodes: drawn as the .athc.
+    const fs::path athz = scratch("grid.athz");
+    const json coded = call(server, "athenea", json{{"args", {"convert", capture.string(), athz.string()}}});
+    INFO(textOf(coded));
+    REQUIRE_FALSE(coded["result"].value("isError", false));
+    const fs::path decoded = scratch("athz.exr");
+    const json fromPages = call(server, "render", json{{"stage", athz.string()}, {"width", 160}, {"height", 120},
+                                                       {"xform", kIdentity}, {"output", decoded.string()}});
+    INFO(textOf(fromPages));
+    REQUIRE_FALSE(fromPages["result"].value("isError", false));
+    const auto [p99z, maxz] = compared(server, decoded, streamed);
+    CHECK(p99z == 0);
 }
 
 TEST_CASE("a neural scene is shot through the server and drawn as neural-scene render draws it",

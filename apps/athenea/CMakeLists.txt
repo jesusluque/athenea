@@ -13,6 +13,7 @@ add_library(athenea_commands STATIC
     src/CmdWallFit.cpp
     src/CmdNeuralScene.cpp
     src/CmdStage.cpp
+    src/CmdAthz.cpp
     src/CmdDecimate.cpp
     src/CmdMigrate.cpp
     src/CmdAofx.cpp
@@ -25,6 +26,13 @@ add_library(athenea_commands STATIC
     src/CmdLights.cpp
     src/Output.cpp)
 target_link_libraries(athenea_commands PUBLIC athenea::usd athenea::lod athenea::video athenea::technique athenea::aofx_host CLI11::CLI11)
+# zlib: the census's gzip baselines (CmdAthz.cpp).
+if(APPLE)
+    target_link_libraries(athenea_commands PUBLIC z)
+else()
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(athenea_commands PUBLIC ZLIB::ZLIB)
+endif()
 target_include_directories(athenea_commands PUBLIC src)
 target_compile_definitions(athenea_commands PRIVATE ATHENEA_AOFX_BUNDLE_DIR="${AOFX_BUNDLE_DIR}"
                            ATHENEA_VERSION="${athenea_VERSION}")

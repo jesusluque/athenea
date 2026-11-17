@@ -200,6 +200,14 @@ void releaseMetalBuffer(void* mtlBuffer);
 /// The loader is opened by name and nothing links it. False where there is no
 /// loader, no extension, or no handle.
 [[nodiscard]] bool vulkanDeviceLocalMemory(void* instance, void* physical, uint64_t& budget, uint64_t& usage);
+/// The device time a completed MTLCommandBuffer took -- its GPUEndTime less
+/// its GPUStartTime, the GPU's own clock -- in milliseconds. Negative off
+/// macOS, for a null buffer, or for one that has not run.
+[[nodiscard]] double metalCommandBufferMilliseconds(void* mtlCommandBuffer);
+/// An Objective-C object kept alive (retain) and let go (release); nothing
+/// off macOS.
+void retainObject(void* object);
+void releaseObject(void* object);
 
 /// Physical memory the system could hand out now without swapping, in
 /// bytes: free, inactive and purgeable pages (Mach's vm statistics) on

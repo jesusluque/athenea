@@ -22,17 +22,17 @@ from bpy_extras.io_utils import ImportHelper
 from . import commands, convert
 
 _CAPTURES = (".ply", ".splat", ".spz", ".sog")
-_DIRECT = (".usd", ".usda", ".usdc", ".usdz", ".athc")
+_DIRECT = (".usd", ".usda", ".usdc", ".usdz", ".athc", ".athz")
 
 
 class ATHENEA_OT_import_splats(bpy.types.Operator, ImportHelper):
-    """Import a Gaussian-splat cloud athenea reads (.ply, .splat, .spz, .sog, .usd, .athc, or a .aths's scene.json)"""
+    """Import a Gaussian-splat cloud athenea reads (.ply, .splat, .spz, .sog, .usd, .athc, .athz, or a .aths's scene.json)"""
     bl_idname = "athenea.import_splats"
     bl_label = "Import Gaussian Splats (Athenea)"
     bl_options = {'REGISTER', 'UNDO'}
 
     filter_glob: bpy.props.StringProperty(
-        default="*.ply;*.splat;*.spz;*.sog;*.usd;*.usda;*.usdc;*.usdz;*.athc;scene.json", options={'HIDDEN'})
+        default="*.ply;*.splat;*.spz;*.sog;*.usd;*.usda;*.usdc;*.usdz;*.athc;*.athz;scene.json", options={'HIDDEN'})
 
     def execute(self, context):
         path = os.path.normpath(self.filepath)
