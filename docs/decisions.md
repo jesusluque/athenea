@@ -26376,6 +26376,9 @@ since: a `.athz` streams through its own `AthzSource` store, the other streamed 
   the compositor makes the neural scene it then draws.
 - **A plate.** The optional input is laid under the render in the colour layer (premultiplied over); the format stays
   the project's.
+- **A video of splats.** A `.athv` is drawn at the frame the request's time rounds to: `video-decode --frame N -o`
+  decodes the pictures up to it and writes that frame's cloud as a `.usdc`, which is the stage that frame is drawn
+  through.
 
 ### How it is checked
 
@@ -26396,7 +26399,10 @@ centimetre apart, 1818 ms, then 56 and 64 ms (Metal, M5 Pro; release build, the 
 
 - A `.aths` frame reads the scene's pieces from disk each call (what the view meets); the device and the shader
   library are what the server keeps.
-- `.athv` as a node's input; the Nuke menu is untested (no Nuke on the machines).
+- A `.athv` frame is decoded from the video's first picture each time a new frame is asked for (the stage made of
+  it is kept): 10 s for frame 10 of the 150k sparrow, the first call with the decoder opened, 5 s for frame 20 after.
+  A decoder kept between frames, stepping forward, is what scrubbing a video wants.
+- The Nuke menu is untested (no Nuke on the machines).
 
 ### Blender: neural scenes, every cloud in, the effects
 

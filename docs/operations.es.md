@@ -1039,7 +1039,8 @@ cronometra un kernel `ATHENEA_STAGES`.
 |---|---|---|---|
 | `input` | `.athv`, obligatorio | — | |
 | `--frames` | imágenes | todas | |
-| `--frame` | frame de origen, desde 0 | `0` | con `--dump-compare` o `--dump-state` |
+| `--frame` | frame de origen, desde 0 | `0` | con `--dump-compare`, `--dump-state` o `-o` |
+| `-o`, `--output` | `.usda`, `.usdc` | ninguno | las gaussianas de `--frame` escritas como un ParticleField de USD: se decodifican las imágenes hasta él, luego se lee su nube y se escribe, sin cronometrar nada. Así dibujan el frame de un vídeo el servidor MCP y el nodo OpenFX |
 | `--dump-compare` | ruta CSV | ninguna | las gaussianas de `--frame` según otro decodificador, una fila por gaussiana en el orden del frame (`i,x,y,z,opacity,lnsx,lnsy,lnsz,r,g,b,...`, con una línea de cabecera): la mayor diferencia y la media de cada grupo respecto a esta decodificación y las filas que pasan una tolerancia (1 mm, 0,02, 0,1, 0,02), y la opacidad y la mayor escala logarítmica de esta decodificación |
 | `--dump-state` | ruta | ninguna | el estado de la capa de geometría en `--frame` tal como lo tiene este decodificador (el stream decodificado desde el frame 0): cuatro u32 little-endian por gaussiana en el orden del frame (las palabras de §8c), sin cabecera. Las palabras de otro decodificador (un reproductor web) se comparan con estas palabra por palabra. Un fichero sin capa de geometría se rechaza |
 | `--luma-histogram` | flag | no | el plano 0 de cada imagen tal como lo dejó el decodificador: la muestra más baja y la más alta, y la proporción en 128, por debajo de 16 y por encima de 235 (una imagen de rango completo cubre 0-255) |
@@ -3442,6 +3443,7 @@ así que un fichero cambiado en disco se vuelve a hacer):
 | `.usd`, `.usda`, `.usdc`, `.usdz` | sí mismo |
 | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | un ParticleField `.usdc` escrito por `athenea convert` en el proceso del servidor |
 | `.athc`, `.athz` | un ParticleField que lo hace streaming (`AtheneaStreamedAssetAPI`): sus niveles de detalle y su presupuesto son los del delegate (las páginas de un `.athz`, decodificadas en el dispositivo) |
+| `.athv` | el frame al que redondea el `time` de la petición (desde 0), un `.usdc` escrito una vez por frame por `athenea video-decode --frame N -o` |
 | `.vdb` | un `Volume` cuyo campo `density` es la grid `density` del fichero |
 | `.aths` (un directorio) | no es una escena: cada `render` es `athenea neural-scene render` a través de la cámara pedida (`xform` y la lente, `eye`/`target`/`up`, o una `camera` de la escena), con los `groups` de la escena (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` y `snapshot`. Un frame `raw` lleva su color y su profundidad (la escena no tiene P ni Cryptomatte: esas capas vuelven vacías). Las demás herramientas de escena rechazan una escena neural |
 
@@ -3563,7 +3565,7 @@ busque: en macOS `/Library/OFX/Plugins`, o un directorio de `OFX_PLUGIN_PATH`.
 
 | Parámetro | Valor | Por defecto | Notas |
 |---|---|---|---|
-| `cloud` | fichero o directorio | ninguno | lo que se dibuja: una escena USD, una captura (`.ply`, `.splat`, `.spz`, `.sog`), un `.athc` o un `.athz`, un `.vdb`, o una escena neural (un directorio `.aths`). Vacío no dibuja nada |
+| `cloud` | fichero o directorio | ninguno | lo que se dibuja: una escena USD, una captura (`.ply`, `.splat`, `.spz`, `.sog`), un `.athc` o un `.athz`, un vídeo `.athv`, un `.vdb`, o una escena neural (un directorio `.aths`). Vacío no dibuja nada |
 | `translate` | 3 números | `0 0 5` | dónde está la cámara, en las unidades de la nube |
 | `rotate` | 3 números, grados | `0 0 0` | alrededor de x, y y z |
 | `rot_order` | `XYZ` … `ZYX` | `ZXY` | el orden en que se aplican las rotaciones, la primera letra primero; ZXY es el de Nuke por defecto |
@@ -4048,7 +4050,7 @@ TX con skinning, de surfels y en niveles de detalle es una sola nube.
 | `athenea live` | un EXR por frame, numerado, cada uno con su timecode |
 | `athenea stream` | nada, o con `-o` un EXR por frame mostrado |
 | `athenea video-encode` | un `.athv`, y con `--hevc` el vídeo solo como Annex B |
-| `athenea video-decode` | nada; los tiempos por la salida estándar |
+| `athenea video-decode` | nada; los tiempos por la salida estándar; con `-o`, una escena USD |
 | `athenea mesh2splat` | una escena USD con la nube |
 | `athenea vdb2splat` | una escena USD con las gaussianas; con `--back`, un `.vdb`; con `--make-fixture`, un `.vdb` y nada más |
 | `athenea flatten` | ficheros `.ply`, `.spz`, `.glb` y USD de las nubes aplanadas, la escena compuesta junto a ellos, y con `--validate` lo que escribe `mesh2splat --validate` |

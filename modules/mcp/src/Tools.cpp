@@ -113,9 +113,11 @@ Result<void> writeLayer(const std::filesystem::path& path, const std::string& te
 ///   - a .athc or a .athz: a ParticleField that streams it
 ///     (AtheneaStreamedAssetAPI), so its levels of detail and its budget are
 ///     the delegate's (a .athz's pages decoded on the device);
-///   - a .vdb: a Volume whose density field is the file's `density` grid.
+///   - a .vdb: a Volume whose density field is the file's `density` grid;
+///   - a .athv (a video of splats): the frame `time` rounds to, from 0,
+///     decoded by `athenea video-decode` into a .usdc, one a frame asked for.
 /// A .aths is not a stage: it is drawn by `neural-scene render` (renderScene).
-Result<std::filesystem::path> resolveStage(Session& session, const std::filesystem::path& file) {
+Result<std::filesystem::path> resolveStage(Session& session, const std::filesystem::path& file, double time = 0.0) {
     const std::string kind = kindOf(file);
     if (isUsd(kind) || kind == ".aths") return file;
     if (!std::filesystem::exists(file)) {
@@ -147,6 +149,22 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
         }
         return made;
     }
+    if (kind == ".athv") {
+        const long frame = std::max(0L, std::lround(time));
+        const std::filesystem::path made = madeStagePath(file, ("-f" + std::to_string(frame) + ".usdc").c_str());
+        if (std::filesystem::exists(made)) return made;
+        if (!session.runCommand) {
+            return Error::make(ErrorCode::Unsupported, "'{}': a video is drawn through `athenea video-decode`, which "
+                               "this server was made without", file.string());
+        }
+        std::string lines;
+        const int code = session.runCommand(
+            {"video-decode", absolute, "--frame", std::to_string(frame), "-o", made.string()}, lines);
+        if (code != 0) {
+            return Error::make(ErrorCode::IoFailure, "'{}' frame {}: {}", file.string(), frame, lines);
+        }
+        return made;
+    }
     if (kind == ".vdb") {
         const std::filesystem::path made = madeStagePath(file, ".usda");
         if (!std::filesystem::exists(made)) {
@@ -160,7 +178,7 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
         return made;
     }
     return Error::make(ErrorCode::InvalidArgument,
-                       "'{}': athenea draws USD stages (.usd/.usda/.usdc), captures (.ply/.splat/.spz/.sog), .athc, .athz, "
+                       "'{}': athenea draws USD stages (.usd/.usda/.usdc), captures (.ply/.splat/.spz/.sog), .athc, .athz, .athv, "
                        ".vdb and neural scenes (.aths)", file.string());
 }
 
@@ -169,9 +187,11 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
 /// that is not a stage is drawn through the stage made for it (resolveStage);
 /// a .aths opens nothing here.
 Result<void> ensureStage(Session& session, const json& args, bool sceneToo = false) {
-    const std::string path = args.value("stage", std::string{});
-    if (!path.empty() && session.asked != std::filesystem::path(path)) {
-        auto resolved = resolveStage(session, path);
+    std::string path = args.value("stage", std::string{});
+    // A video's stage is its frame's: asked again at another time, made again.
+    if (path.empty() && kindOf(session.asked) == ".athv") path = session.asked.string();
+    if (!path.empty() && (session.asked != std::filesystem::path(path) || kindOf(path) == ".athv")) {
+        auto resolved = resolveStage(session, path, args.value("time", 0.0));
         if (!resolved) return std::move(resolved).error();
         if (kindOf(*resolved) == ".aths") {
             session.renderer.reset();
@@ -1124,7 +1144,7 @@ const std::vector<ToolEntry>& toolTable() {
         tools.push_back({"open_stage",
                          "Open a USD stage and keep it open. Answers with its cameras, up axis and time range.",
                          object({{"stage", field("string", "a .usd/.usda/.usdc stage, or a file athenea makes one of: a capture "
-                                                            "(.ply/.splat/.spz/.sog), a .athc or .athz, a .vdb; or a neural "
+                                                            "(.ply/.splat/.spz/.sog), a .athc or .athz, a .athv video, a .vdb; or a neural "
                                                             "scene (.aths)")}}, {"stage"}),
                          openStage});
         tools.push_back({"stage_tree", "What is under a prim path ('/' for the root): name, type, whether it has children.",

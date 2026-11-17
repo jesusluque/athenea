@@ -15,6 +15,7 @@ AddCommand embeddableCommand(const std::string& name) {
     if (name == "mesh2splat") return addMesh2Splat;
     if (name == "vdb2splat") return addVdb2Splat;
     if (name == "compare") return addCompare;
+    if (name == "video-decode") return addVideo;
     return nullptr;
 }
 

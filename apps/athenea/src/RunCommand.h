@@ -28,7 +28,7 @@ int runSubcommand(const char* name, void (*add)(CLI::App&), int argc, const char
 
 /// The subcommand registered under `name` among those a host may run in its
 /// own process (neural-scene, aofx, convert, flatten, mesh2splat, vdb2splat,
-/// compare, render, stage); null for another name.
+/// compare, video-decode); null for another name.
 using AddCommand = void (*)(CLI::App&);
 [[nodiscard]] AddCommand embeddableCommand(const std::string& name);
 

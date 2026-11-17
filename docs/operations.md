@@ -1012,7 +1012,8 @@ hardware decode (and its p95) and the kernel, submitted and waited for as
 |---|---|---|---|
 | `input` | `.athv`, required | — | |
 | `--frames` | pictures | all | |
-| `--frame` | source frame, from 0 | `0` | with `--dump-compare` or `--dump-state` |
+| `--frame` | source frame, from 0 | `0` | with `--dump-compare`, `--dump-state` or `-o` |
+| `-o`, `--output` | `.usda`, `.usdc` | none | `--frame`'s gaussians written as a USD ParticleField: the pictures up to it decoded, then its cloud read back and written, nothing timed. How the MCP server and the OpenFX node draw a video's frame |
 | `--dump-compare` | CSV path | none | another decoder's gaussians of `--frame`, a row a splat in the frame's order (`i,x,y,z,opacity,lnsx,lnsy,lnsz,r,g,b,...`, a header line first): each group's largest and mean difference from this decode and the rows past a tolerance (1 mm, 0.02, 0.1, 0.02), and this decode's opacity and widest log scale |
 | `--dump-state` | path | none | the geometry layer's state of `--frame` as this decoder holds it (the stream decoded from frame 0): four little-endian u32 a splat in the frame's order (§8c's words), no header. Another decoder's words (a web player's) are compared with these word for word. A file with no geometry layer is refused |
 | `--luma-histogram` | flag | off | each picture's plane 0 as the decoder left it: lowest and highest sample, and the share at 128, under 16 and over 235 (a full-range picture spans 0-255) |
@@ -3332,6 +3333,7 @@ the file's path, size and time, so a file changed on disk is made again):
 | `.usd`, `.usda`, `.usdc`, `.usdz` | itself |
 | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | a `.usdc` ParticleField written by `athenea convert` in the server's process |
 | `.athc`, `.athz` | a ParticleField streaming it (`AtheneaStreamedAssetAPI`): its levels of detail and budget are the delegate's (a `.athz`'s pages decoded on the device) |
+| `.athv` | the frame the request's `time` rounds to (from 0), a `.usdc` written by `athenea video-decode --frame N -o` once a frame |
 | `.vdb` | a `Volume` whose `density` field is the file's `density` grid |
 | `.aths` (a directory) | not a stage: each `render` is `athenea neural-scene render` through the camera asked for (`xform` and the lens, `eye`/`target`/`up`, or one of the scene's `camera`s), with the scene's `groups` (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` and `snapshot`. A `raw` frame carries its colour and depth (the scene has no P and no Cryptomatte: those layers come back empty). The other stage tools refuse a scene |
 
@@ -3443,7 +3445,7 @@ macOS `/Library/OFX/Plugins`, or a directory in `OFX_PLUGIN_PATH`.
 
 | Parameter | Value | Default | Notes |
 |---|---|---|---|
-| `cloud` | file or directory | none | what is drawn: a USD stage, a capture (`.ply`, `.splat`, `.spz`, `.sog`), a `.athc` or `.athz`, a `.vdb`, or a neural scene (a `.aths` directory). Empty draws nothing |
+| `cloud` | file or directory | none | what is drawn: a USD stage, a capture (`.ply`, `.splat`, `.spz`, `.sog`), a `.athc` or `.athz`, a `.athv` video, a `.vdb`, or a neural scene (a `.aths` directory). Empty draws nothing |
 | `translate` | 3 numbers | `0 0 5` | where the camera stands, in the cloud's units |
 | `rotate` | 3 numbers, degrees | `0 0 0` | about x, y and z |
 | `rot_order` | `XYZ` … `ZYX` | `ZXY` | the order the rotations apply in, the first letter first; ZXY is Nuke's default |
@@ -3917,7 +3919,7 @@ surfels in levels of detail is one cloud.
 | `athenea live` | one EXR a frame, numbered, each with its timecode |
 | `athenea stream` | nothing, or with `-o` one EXR a frame shown |
 | `athenea video-encode` | a `.athv`, and with `--hevc` the video alone as Annex B |
-| `athenea video-decode` | nothing; timings on standard output |
+| `athenea video-decode` | nothing; timings on standard output; with `-o`, a USD stage |
 | `athenea mesh2splat` | a USD stage holding the cloud |
 | `athenea vdb2splat` | a USD stage holding the gaussians; with `--back`, a `.vdb`; with `--make-fixture`, a `.vdb` and nothing else |
 | `athenea flatten` | `.ply`, `.spz`, `.glb` and USD files of the flattened clouds, the composed stage beside them, and with `--validate` what `mesh2splat --validate` writes |

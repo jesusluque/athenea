@@ -31,6 +31,7 @@
 
 #include "AthvFrames.h"
 #include "Commands.h"
+#include "athenea/usd/Export.h"
 #include "athenea/gpu/Buffer.h"
 #include "athenea/gpu/CommandBatch.h"
 #include "athenea/gpu/Device.h"
@@ -1919,7 +1920,7 @@ void addVideo(CLI::App& app) {
     });
 
     struct DecodeOptions {
-        std::string input, dump, state;
+        std::string input, dump, state, output;
         uint32_t frames = 0, frame = 0;
         bool histogram = false;
     };
@@ -1929,6 +1930,9 @@ void addVideo(CLI::App& app) {
                                    "kernel, timed");
     dec->add_option("input", d->input, "the .athv")->required();
     dec->add_option("--frames", d->frames, "at most this many pictures (default: all)");
+    dec->add_option("-o,--output", d->output,
+                    "the gaussians of --frame written as a USD ParticleField (.usda, .usdc): the pictures up to it "
+                    "decoded, then that one's cloud, and nothing timed");
     dec->add_option("--dump-compare", d->dump,
                     "a CSV of another decoder's gaussians of --frame (i,x,y,z,opacity,lnsx,lnsy,lnsz,r,g,b,...): "
                     "compared, splat by splat, with this decode");
@@ -1956,7 +1960,16 @@ void addVideo(CLI::App& app) {
             dumpCompare(**device, library, *codec, **reader, **decoder, **textures, d->frame, d->dump, d->state);
             return;
         }
-        const uint32_t count = d->frames != 0 ? std::min(d->frames, (*reader)->frames()) : (*reader)->frames();
+        uint32_t count = d->frames != 0 ? std::min(d->frames, (*reader)->frames()) : (*reader)->frames();
+        if (!d->output.empty()) {
+            // One frame's cloud, as a stage: every picture before it decoded
+            // (a picture is coded against the ones before it), then its own.
+            if (d->frame >= (*reader)->frames()) {
+                cli::err("video-decode: --frame %u, and the video holds %u\n", d->frame, (*reader)->frames());
+                throw CLI::RuntimeError(1);
+            }
+            count = d->frame + 1;
+        }
         std::vector<double> readMs, decodeMs, kernelMs;
         std::optional<gpu::ComputeKernel> histogramKernel;
         gpu::Buffer geometryState;
@@ -2026,6 +2039,18 @@ void addVideo(CLI::App& app) {
             }
             if (auto s = batch.submit(true); !s) cli::fail(s.error());
             kernelMs.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t).count());
+            if (!d->output.empty() && k == d->frame) {
+                auto loader = scene::CloudLoader::create(library);
+                if (!loader) cli::fail(loader.error());
+                scene::GpuSplats shown = store;
+                shown.count = f->splats;
+                shown.declared = f->splats;
+                auto raw = loader->records(shown);
+                if (!raw) cli::fail(raw.error());
+                if (auto w = usd::writeParticleFieldStage(library, *raw, d->output); !w) cli::fail(w.error());
+                cli::out("video-decode: frame %u, %u gaussians, wrote %s\n", d->frame, f->splats, d->output.c_str());
+                return;
+            }
             if (histogramKernel) {
                 const uint32_t w = (*frame)->width(), hgt = (*frame)->height();
                 gpu::CommandBatch hb(**device);
