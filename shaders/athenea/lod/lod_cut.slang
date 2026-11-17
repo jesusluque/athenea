@@ -10,22 +10,16 @@ StructuredBuffer<uint>    pbr;        // per group, where params.pbrs: its mater
 RWStructuredBuffer<uint>  selected;
 ConstantBuffer<LodParams> params;     // count; level (of `cells`); threshold; eye; coarsest
 
-/// The pixels a level-`level` cell `cell` spans at its nearest point to the eye.
 float projectedEdge(uint cell, uint level) {
-    const float edge = params.extent / float(1u << level);
-    if (params.orthographic != 0) {
-        return edge * params.pixelsPerUnit;
-    }
-    const float3 lo = float3(params.boundsLoX, params.boundsLoY, params.boundsLoZ) + float3(cellIndex(cell)) * edge;
-    const float3 eye = float3(params.eyeX, params.eyeY, params.eyeZ);
-    const float3 nearest = clamp(eye, lo, lo + edge);
-    // Inside the cell: as near as it gets, so as big as it gets.
-    const float distance = max(length(nearest - eye), 1e-6);
-    return edge * params.pixelsPerUnit / distance;
+    return lodProjectedEdge(params, cell, level);
+}
+
+float thresholdOf(uint cell, uint level) {
+    return lodThresholdOf(params, cell, level);
 }
 
 bool small(uint cell, uint level) {
-    return params.threshold > 0.0 && projectedEdge(cell, level) <= params.threshold;
+    return params.threshold > 0.0 && projectedEdge(cell, level) <= thresholdOf(cell, level);
 }
 
 [shader("compute")]
@@ -41,7 +35,7 @@ void lodCutGroups(uint3 tid: SV_DispatchThreadID) {
     const bool kept = params.pbrs != 0 && lodKeptApart(pbr[g]);
     const bool here = !kept && small(cell, params.level);
     const bool above = !kept && params.coarsest == 0 && small(cell >> 3, params.level - 1);
-    selected[g] = (here && !above) ? 1u : 0u;
+    selected[g] = (here && !above && lodVisible(params, cell, params.level)) ? 1u : 0u;
 }
 
 // The finest merged level decides for the splats under it. Its per-group
@@ -50,6 +44,11 @@ void lodCutGroups(uint3 tid: SV_DispatchThreadID) {
 StructuredBuffer<uint>   starts;           // finest level: each group's first splat
 StructuredBuffer<uint>   residentChunks;   // per chunk: 1 when on the device
 RWStructuredBuffer<uint> state;            // finest level, per group
+RWStructuredBuffer<uint> splatCounts;      // per group: the splats it draws, 0 where it draws none (params.countSplats)
+// Per chunk: 0 when no finest-level group with splats in it wants them, else
+// how badly -- the largest cell edge among those that do, in 1/16 pixels.
+// Each group raises the chunks its splats lie in: zeroed before the cut.
+RWStructuredBuffer<uint> needs;
 StructuredBuffer<uint>   groups;           // per splat in the store: its finest-level group
 
 static const uint kWanted = 1;
@@ -80,8 +79,40 @@ void lodCutFinest(uint3 tid: SV_DispatchThreadID) {
     // Glass and sheets not on the device yet draw nothing, not their merge:
     // a merge of a glass's splats is no glass (lodKeptApart), and the Corvette's
     // windscreen drew black blocks over the cabin until its chunks came.
-    selected[g] = ((here && !above) || (!here && !resident && !kept)) ? 1u : 0u;
-    state[g] = (here ? 0u : kWanted) | ((!here && resident) ? kDrawn : 0u) | (kept ? kKept : 0u);
+    // Out of the view (a budgeted cut): neither it nor its splats, which are
+    // not asked for either.
+    const bool seen = lodVisible(params, cell, params.level);
+    selected[g] = (seen && ((here && !above) || (!here && !resident && !kept))) ? 1u : 0u;
+    state[g] = ((here || !seen) ? 0u : kWanted) | ((!here && resident && seen) ? kDrawn : 0u) | (kept ? kKept : 0u);
+    if (!here && seen && params.chunks > 0) {
+        // Glass draws nothing until it comes: it is wanted as a cell four
+        // times the threshold is, ahead of what a merge stands in for, where
+        // it is not wanted more by its own size.
+        const float edge = projectedEdge(cell, params.level);
+        const float wanted = kept ? max(edge, 4.0 * params.threshold) : edge;
+        const uint want = uint(clamp(wanted * 16.0, 1.0, 4294967040.0));
+        const uint lastSplat = (g + 1 < params.count ? starts[g + 1] : params.splats) - 1;
+        const uint lastChunk = min(lastSplat / params.chunkSplats, params.chunks - 1);
+        for (uint c = starts[g] / params.chunkSplats; c <= lastChunk; ++c) {
+            InterlockedMax(needs[c], want);
+        }
+    }
+    if (params.countSplats != 0) {
+        const uint last = g + 1 < params.count ? starts[g + 1] : params.splats;
+        uint drawn = 0u;
+        if (!here && resident && seen) {
+            // Glass and sheets are drawn whole; the rest thinned (lod_common).
+            const float fraction = kept ? 1.0 : lodThinFraction(params, cell, params.level);
+            drawn = last - starts[g];
+            if (fraction < 1.0) {
+                drawn = 0u;
+                for (uint m = starts[g]; m < last; ++m) {
+                    drawn += lodThinKeeps(m, starts[g], fraction) ? 1u : 0u;
+                }
+            }
+        }
+        splatCounts[g] = drawn;
+    }
 }
 
 /// Splats of a run of the store, from `offset`: drawn when their group says.

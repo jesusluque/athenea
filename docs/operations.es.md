@@ -78,10 +78,12 @@ máquina las descarga ella misma (`include\` de github.com/NVIDIA/optix-dev, tag
 | `AOFX_PLUGIN_PATH` | directorios extra de bundles AOFX, buscados antes que la ruta del sistema y antes que `--path`. Después van `aofx/` junto a la carpeta del ejecutable (la disposición de una release) y los bundles del árbol de compilación. |
 | `ATHENEA_MCP` | el servidor que arranca el plugin OpenFX (§6.1), en lugar del `athenea-mcp` que lleva su bundle en `Contents/Resources/bin` y del que haya en el `PATH`. |
 | `ATHENEA_OFX_DEBUG` | con cualquier valor: el plugin OpenFX escribe en la salida de error la petición de cada frame y la respuesta del servidor (su tiempo). |
+| `ATHENEA_SPLAT_QUADS` | con cualquier valor: un frame de gaussianas sin más se dibuja con el rasterizador del dispositivo, un quad por splat visible y el más cercano primero, en lugar de los pares, la ordenación por tile y el blend (`RenderSettings::quads`). Solo donde el frame es eso: sin mallas ni puntos bajo los splats, sin Cryptomatte, con profundidad media y sin ninguna nube relit, catcher, medio o con transfer; lo demás lo dibujan los tiles como antes. No en CUDA, que no tiene rasterizador. La imagen es la de los tiles salvo el redondeo del blend (un píxel se detiene al 0,996 de cobertura, no al 0,9999). |
 | `ATHENEA_STREAM_TRACE` | con cualquier valor: cada pool en vivo registra, en cada actualización, la época mostrada, las páginas colocadas, las épocas que esperan y las que se construyen (páginas que faltan), las cargas en cola y en curso, el staging libre y los contadores de su fuente. |
+| `ATHENEA_LOD_TIMES` | con cualquier valor: una línea cada 30 cortes con los milisegundos que un corte gasta en elegir, en comparar con el corte anterior y en reunir (gather; esperando a que acabe, cosa que un frame no hace). |
 | `ATHENEA_BACKEND` | qué dispositivo abrir, como un orden separado por comas: `metal,cuda,vulkan,d3d12`. Las palabras desconocidas avisan y se saltan. |
 | `ATHENEA_GPU_VALIDATION` | cualquier valor: las capas de validación y depuración de la API gráfica (la de D3D12 necesita las Graphics Tools de Windows), para un fallo del que el driver no da motivo, como un pipeline que no puede crear. Lento. |
-| `ATHENEA_GPU_BUDGET` | la memoria del dispositivo que puede ocupar esta ejecución, en MiB. Sin ella el presupuesto es el working set recomendado de Metal (`recommendedMaxWorkingSetSize`); en CUDA y Vulkan no hay ninguno salvo que esta lo ponga. El dispositivo imprime el que usa (`GPU memory budget: N MiB`). Una reserva que lo pase falla como `OutOfMemory` antes de hacerse, los presupuestos de streaming y las sombras de splats se dimensionan con lo que deja (§3.3, §9), y es como se mantiene una ejecución por debajo de lo que dejan otros trabajos en la misma GPU. En Apple silicon una reserva además debe caber en la memoria física que el sistema tiene libre menos 1,5 GiB guardados para el resto de la máquina -- contando como libre lo que devuelve cuando se le pide (páginas inactivas, purgables y especulativas, y la caché de ficheros) -- diga lo que diga el presupuesto: pasado eso la máquina manda a swap la memoria de la GPU y deja de dibujar sus ventanas. |
+| `ATHENEA_GPU_BUDGET` | la memoria del dispositivo que puede ocupar esta ejecución, en MiB. Sin ella el presupuesto es el working set recomendado de Metal (`recommendedMaxWorkingSetSize`) o, en Vulkan, el presupuesto de los heaps locales del dispositivo que da el driver (`VK_EXT_memory_budget`, descontado lo que usan otros procesos); en CUDA no hay ninguno salvo que esta lo ponga (en Windows CUDA pagina a la memoria del host lo que no cabe en la tarjeta). El dispositivo imprime el que usa (`GPU memory budget: N MiB`). Una reserva que lo pase falla como `OutOfMemory` antes de hacerse, los presupuestos de streaming y las sombras de splats se dimensionan con lo que deja (§3.3, §9), y es como se mantiene una ejecución por debajo de lo que dejan otros trabajos en la misma GPU. En Apple silicon una reserva además debe caber en la memoria física que el sistema tiene libre menos 1,5 GiB guardados para el resto de la máquina -- contando como libre lo que devuelve cuando se le pide (páginas inactivas, purgables y especulativas, y la caché de ficheros) -- diga lo que diga el presupuesto: pasado eso la máquina manda a swap la memoria de la GPU y deja de dibujar sus ventanas. |
 | `ATHENEA_VOLUME_PLY` | una ruta: cada frame que dibuja un medio de gaussianas (los medios de §3.3, `primvars:athenea:splat:volume`) escribe además ese medio como un PLY de 3DGS con la luz que el frame horneó para él: la radiancia de cada gaussiana (emisión, el single scattering de las luces a través del cloud shadow map, el domo) pasada por Reinhard (x / (1 + x) por canal) y la curva sRGB como su color base, ln sigma y la temperatura en `f_rest_0` y `f_rest_1`, las posiciones en el espacio propio de la nube (sin la transformación del prim), un registro por cada registro del stage, uno muerto o descartado una mota en el origen con ln sigma -10 -- la disposición de `vdb2splat --cloud`, así que `video-encode --volume` lo toma. Un segundo medio se escribe como `<stem>_1.ply`, y así sucesivamente. Se sobrescribe en cada frame: pensado para un frame por ejecución (`athenea stage`). |
 | `ATHENEA_VOLUME_PLY_EXPOSURE` | pasos de exposición sobre la radiancia antes de la curva, para `ATHENEA_VOLUME_PLY`; por defecto 0. |
 | `ATHENEA_SHADER_CACHE` | dónde se cachean los shaders compilados entre ejecuciones. Por defecto, un directorio bajo el de caché de la plataforma. Borrarla cuesta un primer frame lento. |
@@ -98,19 +100,28 @@ lo que ve.
 |---|---|
 | OpenColorIO | el view transform de OCIO. AgX y ACES 2.0 siguen funcionando, y `--ocio-*` se rechaza. |
 | Open Image Denoise | `--denoise` y `athenea:denoise` no hacen nada; un frame trazado se queda como lo reunió. |
-| libwebp | las nubes `.sog` se rechazan al leerlas. |
+| libwebp | Nada por defecto: donde el sistema no la tiene se descarga y se compila como biblioteca estática (1.5.0, `ATHENEA_FETCH_CODECS`, activa por defecto). Con la opción apagada, las nubes `.sog` se rechazan al leerlas. |
 | OpenVDB | los campos de volumen `.vdb` se rechazan al leerlos. El path tracer sigue necesitando `nanovdb/PNanoVDB.h` de NanoVDB, solo cabecera: un prefijo de USD que no la tiene nombra un directorio que la contiene con `-DATHENEA_NANOVDB_INCLUDE=<dir>`, o el configure avisa de que los kernels del path tracer no compilarán. |
 | Cabeceras de OptiX (CUDA) | el ray tracing por pipeline en CUDA; los ray queries en línea siguen, así que casi todo el motor también. |
-| zstd | las nubes `.spz` se rechazan, con `this build reads no .spz`. |
+| zstd | Nada por defecto: se descarga y se compila como libwebp (1.5.7). Con `ATHENEA_FETCH_CODECS=OFF`, las nubes `.spz` se rechazan, con `this build reads no .spz`. |
 
 ### 1.4 Metal y CUDA
 
 El motor abre un dispositivo y lo conserva. En macOS es Metal; en Linux es
-CUDA donde hay un dispositivo CUDA, y Vulkan si no (y en Windows CUDA, luego
-D3D12, luego Vulkan). Un build cuyo gpe es el de Vulkan
-(`GPE_BACKEND_WANTED=Vulkan`) prueba Vulkan primero, porque los efectos AOFX
--- `mesh2splat` entre ellos -- sólo corren en el dispositivo que gpe comparte.
-`ATHENEA_BACKEND` manda sobre ese orden.
+CUDA donde hay un dispositivo CUDA, y Vulkan si no. En Windows un comando que
+dibuja -- `render`, `bench`, `stage`, `view`, `lights`, el delegado de Hydra
+en Blender y en usdview -- abre Vulkan, luego CUDA, luego D3D12: CUDA no tiene
+ray queries en línea, y el path tracer toma en él la ruta más lenta del
+pipeline de OptiX (`docs/decisions.md`, "Vulkan first on Windows"). Un comando
+cuyo dispositivo comparten gpe o los códecs de NVIDIA -- `aofx`, `compare`,
+`mesh2splat`, `vdb2splat`, `flatten`, `lightmap`, `video-*`, `stream` -- abre
+CUDA, luego Vulkan, luego D3D12, porque los efectos AOFX sólo corren en el
+dispositivo que gpe comparte y NVENC y NVDEC toman el de CUDA. Un build cuyo
+gpe es el de Vulkan (`GPE_BACKEND_WANTED=Vulkan`) prueba Vulkan primero en los
+dos casos. `ATHENEA_BACKEND`, o `athenea --backend` antes del subcomando, manda
+sobre ese orden en todos los dispositivos que abre la ejecución: en Windows,
+`--backend cuda` es el ajuste de compatibilidad que dibuja en CUDA como hacía
+la 0.5.0.
 
 Lo que cambia entre ellos, en la práctica:
 
@@ -145,11 +156,12 @@ mitad de su presupuesto), hasta cuatro. Cada paso es un aviso que nombra a qué
 renunció. Solo un frame que sigue fallando es el error del comando.
 
 `-v` (o `--verbose`) antes del subcomando enciende el log de depuración, que
-también va a stderr.
+también va a stderr. `--backend <orden>` antes del subcomando fija
+`ATHENEA_BACKEND` para la ejecución (§1.4).
 
 ## 2. La línea de comandos
 
-Una invocación es `athenea [-v] <subcomando> [opciones]`. Cada subcomando está
+Una invocación es `athenea [-v] [--backend <orden>] <subcomando> [opciones]`. Cada subcomando está
 abajo con su tabla completa.
 
 ### 2.1 `athenea info` — el dispositivo, y qué sabe hacer
@@ -160,7 +172,7 @@ versión publicada (`CHANGELOG.md`).
 
 | Opción | Valor | Por defecto | Notas |
 |---|---|---|---|
-| `--backend` | `metal` \| `cuda` \| `vulkan` | la preferencia de la plataforma | un backend, no una lista |
+| `--backend` | `metal` \| `cuda` \| `vulkan` \| `d3d12` | la preferencia de la plataforma | un backend, no una lista |
 
 Imprime el backend y la tarjeta, si rasteriza, si traza rayos por pipeline y
 por ray query, si tiene timestamps, medias y memoria unificada, la versión de
@@ -186,7 +198,7 @@ athenea info
 | `--edl` | número | `0` | fuerza del eye-dome lighting, ruta raster |
 | `--surface` | número | `0` | holgura en profundidad del surface splatting, ruta raster |
 | `--eye` | 3 números | el target más 1.2 de la extensión de la escena en z | |
-| `--target` | 3 números | el centro de la caja de todas las nubes | |
+| `--target` | 3 números | el centro de las cajas de todas las nubes; el de su núcleo -- el 96 % central de los splats en cada eje -- donde la caja entera mide más de cuatro veces él (los outliers lejanos de una captura) | el plano lejano llega más allá de toda la caja desde el ojo en ambos casos |
 | `--up` | 3 números | `0 1 0` | |
 | `--rotate-x` | 1 número | ninguno | grados, a todas las nubes; las de COLMAP quieren `180` |
 | `--scale` | 3 números | ninguno | a todas las nubes |
@@ -195,6 +207,10 @@ athenea info
 | `--near` | número | `0.01` | unidades de escena |
 | `--degree` | 0..3 | `3` | tope de armónicos evaluados |
 | `--lod` | número | `0` | píxeles que puede abarcar una celda fundida; 0 dibuja todos los splats |
+| `--lod-dissolve` | 1..16 | `1` | el corte escalonado: cada celda fundida cambia a `--lod` × esto^(h − ½), h un hash de la celda; 1 es un solo umbral |
+| `--lod-budget` | entero | `0` | el máximo de gaussianas que dibuja el corte de un frame; por encima, el corte se hace más grueso hasta caber, y lo que la vista no muestra se deja fuera. 0 es sin límite |
+| `--lod-thin` | 0..64 | `0` | con `--lod-budget`: los splats de una celda del nivel más fino se dibujan en parte mientras abarca menos de este número de umbrales, hasta un treintaidosavo donde se dibuja fusionada; hasta 1 son todos los splats |
+| `--lod-morph` | 0..16 | `0` | el corte con morph: una gaussiana se dibuja hacia su padre desde este número de umbrales del padre, del todo en uno; hasta 1 no hay morph |
 | `--stream-budget` | entero | `0` | `.athc`: splats que se quedan en el dispositivo; 0 lee el fichero entero |
 | `--no-antialias` | flag | apagado | quita la compensación de filtro 2D de Mip-Splatting a todas las nubes, por encima de lo que diga un `.spz` |
 | `--neural` | ruta | — | un `.athn` (§2.3.2, §8.2): los colores de la nube desde sus latentes y su red en vez de desde sus armónicos. Un solo fichero en `--splats`, aquel al que se ajustó el `.athn`, y sin `--lod`; solo raster |
@@ -685,6 +701,7 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--light-level` | `GRUPO=NIVEL` ‹repetible› | ninguno | el nivel de un grupo de lámparas sobre el del estado (`athenea:lightLevel:GRUPO`): 0 apagado, 1 su radiancia, más para una lámpara que comparten dos funciones (un freno a 4 veces su piloto). Falla con un grupo que la escena no lleva |
 | `--refine` | entero | `0` | niveles de subdivisión; 0 dibuja la malla de control |
 | `--light-samples` | entero | `1` | muestras por luz y píxel |
+| `--lod-budget` | entero | `0` | el máximo de gaussianas que dibujan los niveles de detalle de un frame (`athenea:lodBudget`); 0 es sin límite |
 | `--mesh-light-samples` | 0..64 | `0` | raster: muestras por píxel de las luces de malla; 0 ilumina por ellas en forma cerrada (`athenea:meshLightSamples`) |
 | `--volume-filter` | `trilinear`, `nearest`, `stochastic` | `trilinear` | rt: la densidad de un volumen entre vóxeles (`athenea:volumeFilter`) |
 | `--no-mesh-lights` | flag | luces de malla encendidas | las mallas emisoras no se agrupan en luces (`athenea:meshLights` apagado) |
@@ -1992,6 +2009,68 @@ En una escena, esos dos son `primvars:athenea:lod:threshold` y
 `primvars:athenea:stream:budget` en el prim que nombra el asset con
 `primvars:athenea:asset`.
 
+**El corte escalonado.** Con un solo umbral, todas las celdas a la misma
+distancia cambian de nivel a la vez, y el borde entre dos niveles se desliza
+por la escena como un anillo al moverse el ojo; donde un nivel grueso es más
+oscuro que sus splats (una fusión promedia el interior en sombra de una copa
+con su parte alta iluminada), el anillo se ve. `--lod-dissolve`
+(`primvars:athenea:lod:dissolve` en una escena) da a cada celda un umbral
+propio, el umbral por el dissolve elevado a h − ½, con h un hash del código y
+el nivel de la celda: un grupo pregunta a su padre con el umbral del padre,
+así que el corte sigue siendo un corte (nada dos veces, nada falta) y el
+detalle medio es el del umbral, pero el borde se reparte en la banda de
+distancias que abarca el dissolve. 2 lo reparte en una octava. El árbol
+paginado de un fichero de versión 3 se corta con un solo umbral.
+
+**El presupuesto del corte.** `--lod-budget N` (`athenea:lodBudget`) limita
+los cortes de un frame a N gaussianas entre todos. Un corte que dibujaría más
+se repite con todos los umbrales subidos, por la raíz del exceso sobre el 85 %
+del presupuesto (las gaussianas de un corte van como el inverso del cuadrado
+de su umbral), hasta que cabe; sin llegar a eso el factor se mueve un 1 % por
+frame, hacia arriba por encima de nueve décimas del presupuesto y hacia abajo
+por debajo de tres cuartos. El detalle lejano se hace más grueso y no se descarta nada.
+Un corte con presupuesto además deja fuera las celdas que la vista no muestra
+(sus cuatro planos laterales, una décima más anchos que la imagen), así que
+el presupuesto se gasta en la imagen; y donde la nube no lleva nada además de
+sus gaussianas, sus splats se añaden (append) en una sola pasada, que es como
+menos cuesta un corte hecho en cada frame de un ojo en movimiento. Se usa con
+el corte escalonado: con un solo umbral un nivel entero cambia a la vez y la
+cuenta cae lo que vale un nivel. Una nube leída entera y cortada sin
+presupuesto puede pedir más gaussianas de las que caben en un dispositivo.
+
+**Los splats aclarados.** El último paso del corte es el mayor: una gaussiana
+fusionada por las decenas de splats de una celda del nivel más fino, una línea
+sobre el suelo donde ocurre y un pop en el turno de cada celda. `--lod-thin`
+(`primvars:athenea:lod:thin`) aclara antes los splats de la celda: mientras
+abarca menos de ese número de umbrales se dibuja una fracción de ellos, que se
+reduce a la mitad con cada paso igual del logaritmo hasta un treintaidosavo.
+Cuáles, lo decide el lugar del splat en el run de su celda en el orden de la
+nube, el mismo en cada frame: un splat que deja de dibujarse sigue sin
+dibujarse más lejos, y el primer splat de una celda nunca se quita.
+Los que se dibujan llevan la masa de los que no (algo más anchos, más opacos
+hasta 1 y nunca por encima), y en la última mitad de la banda se dibujan hacia la gaussiana
+fusionada de la celda, que es lo que son cuando esta ocupa su lugar. Un splat
+no se apaga de golpe: se desvanece en el último 30 % de la fracción antes de
+su turno. Es de un
+corte con presupuesto (`--lod-budget`), cuyos splats se añaden; el cristal y
+las láminas se dibujan enteros.
+
+**El corte con morph.** El corte cambia un padre por sus hijos en un umbral,
+una gaussiana por muchas. `--lod-morph` (`primvars:athenea:lod:morph` en una
+escena) dibuja cada gaussiana una fracción t del camino hacia su padre,
+t = (morph − r) / (morph − 1), con r los píxeles que abarca la celda del padre
+entre el umbral propio del padre: 0 donde al padre le faltan `morph` umbrales
+o más para dibujarse, 1 donde el corte cambia a él. La posición, los
+log-escalas, la rotación, el color y los armónicos, la normal y la emisión van
+hacia los del padre; la opacidad conserva la masa de la gaussiana (opacidad ×
+el área de sus dos ejes más largos), que es con lo que se fundió su padre. El
+corte es el mismo: se dibujan las mismas gaussianas. Una gaussiana a medio
+camino de su padre es más ancha y más tenue que antes, así que una banda
+ancha suaviza la imagen: 1.15 solo mueve lo que está a menos de un 15 % de su
+cambio. Un corte con morph se reúne (gather) en cada frame en que el ojo se
+mueve. Se aplica a los niveles de un fichero de versión 1 o 2; el árbol
+paginado de uno de versión 3, no.
+
 Una gaussiana fundida conserva la masa de sus miembros: donde cubrían su celda
 más de una vez, su opacidad pasa de 1 y se dibuja con el núcleo más duro, tan
 sólida como ellos hasta el borde de la celda. Una región cuyos chunks aún no
@@ -2362,6 +2441,7 @@ en un panel; el segundo se lee donde se encuentre y no sale.
 | `athenea:visibility` | token | `automatic` | cómo se ven las mallas: `automatic`, `raster`, `rays`, `bvh` |
 | `athenea:settleStreams` | bool | `false` | esperar a los assets en streaming antes de dibujar; una imagen fija lo pone |
 | `athenea:lightSamples` | int | `1` | muestras por luz |
+| `athenea:lodBudget` | int | `0` | el máximo de gaussianas que dibujan los niveles de detalle de un frame; 0 es sin límite |
 | `athenea:chooseLights` | bool | `false` | una luz por muestra, elegida por potencia |
 | `athenea:pathSamples` | int | `1` | rt: caminos por píxel y pasada |
 | `athenea:pathBounces` | int | `1` | rt: rebotes tras el primer impacto; hasta 8 cruces de un vidrio por camino no cuentan |
@@ -2656,6 +2736,9 @@ captura graduada aquí no coincide con los mismos números aplicados a su sRGB.
 |---|---|---|
 | `primvars:athenea:asset` | asset | — |
 | `primvars:athenea:lod:threshold` | float | `1` |
+| `primvars:athenea:lod:dissolve` | float | `1`, un solo umbral |
+| `primvars:athenea:lod:morph` | float | `0`, sin morph |
+| `primvars:athenea:lod:thin` | float | `0`, todos los splats |
 | `primvars:athenea:stream:budget` | int64 | `0`, lee entero |
 
 **`AtheneaLiveSourceAPI`** — una nube dibujada desde un stream en vivo de
@@ -3487,6 +3570,10 @@ de quien lo ejecuta: están en
 
 ### 8.2 Formatos
 
+La disposición en bytes de los formatos propios de athenea -- `.athc`,
+`.athz` y `.athv`, y los mensajes que lleva un stream de `.athv` -- se
+especifica en `docs/formats.es.md`.
+
 **Nubes que se leen.** `.ply` (3DGS), `.splat`, `.spz` (Niantic, necesita
 zstd), `.sog` o un `meta.json` suelto (PlayCanvas, necesita libwebp), `.asg`
 (anchored surfel gaussians, el bitstream v1 de 3Dspace, §2.4), `.athc` (el
@@ -3543,7 +3630,7 @@ deflate (zlib: las cajas de los bloques de cada chunk y después sus partes
 altas de la posición), los conjuntos de parámetros HEVC en una imagen
 clave y la unidad de acceso como unidades NAL precedidas de su longitud.
 Little endian; los ficheros de la versión 1 se siguen leyendo.
-`modules/video/include/athenea/video/Athv.h` es su especificación.
+`docs/formats.es.md` §5 es su especificación.
 
 **Vídeo enviado como stream.** `scripts/examples/athv_stream.py` (biblioteca
 estándar de Python) lee un `.athv` por rendición -- los mismos frames a otros
