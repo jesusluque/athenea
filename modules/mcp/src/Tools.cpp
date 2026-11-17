@@ -113,7 +113,9 @@ Result<void> writeLayer(const std::filesystem::path& path, const std::string& te
 ///   - a .athc or a .athz: a ParticleField that streams it
 ///     (AtheneaStreamedAssetAPI), so its levels of detail and its budget are
 ///     the delegate's (a .athz's pages decoded on the device);
-///   - a .vdb: a Volume whose density field is the file's `density` grid;
+///   - a .vdb: a Volume whose density field is the file's `density` grid,
+///     scattering (albedo 0.8, density as the grid says) under the default
+///     sky and sun a stage without lights is given;
 ///   - a .athv (a video of splats): the frame `time` rounds to, from 0,
 ///     decoded by `athenea video-decode` into a .usdc, one a frame asked for.
 /// A .aths is not a stage: it is drawn by `neural-scene render` (renderScene).
@@ -171,6 +173,8 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
             ATHENEA_TRY(writeLayer(made, "#usda 1.0\n(\n    defaultPrim = \"World\"\n)\n\ndef Xform \"World\"\n{\n"
                                          "    def Volume \"Volume\"\n    {\n"
                                          "        rel field:density = </World/Volume/density>\n"
+                                         "        float primvars:athenea:densityScale = 1\n"
+                                         "        color3f primvars:athenea:albedo = (0.8, 0.8, 0.8)\n"
                                          "        def OpenVDBAsset \"density\"\n        {\n"
                                          "            asset filePath = @" + absolute + "@\n"
                                          "            token fieldName = \"density\"\n        }\n    }\n}\n"));
