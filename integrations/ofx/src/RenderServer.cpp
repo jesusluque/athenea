@@ -499,4 +499,14 @@ bool RenderServer::command(const std::vector<std::string>& args, std::string& li
 
 void RenderServer::restart() { impl_->stop(); }
 
+std::mutex& serverLock() {
+    static std::mutex lock;
+    return lock;
+}
+
+RenderServer& sharedServer() {
+    static RenderServer server;
+    return server;
+}
+
 }   // namespace athenea::ofx

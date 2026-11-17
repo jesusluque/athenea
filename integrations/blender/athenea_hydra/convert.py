@@ -58,6 +58,17 @@ QUALITY = {
 }
 
 
+
+def draw_clouds_with_usd(scene):
+    """A cloud under an Empty reaches hdAthenea only through the USD export
+    method (Blender's Hydra method hands no Empty's reference to a delegate):
+    set it where a cloud is brought in. Returns whether it changed."""
+    hydra = getattr(scene, "hydra", None)
+    if hydra is None or hydra.export_method == 'USD':
+        return False
+    hydra.export_method = 'USD'
+    return True
+
 class AtheneaConvertSettings(bpy.types.PropertyGroup):
     quality: bpy.props.EnumProperty(
         name="Quality",

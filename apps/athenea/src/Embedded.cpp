@@ -46,7 +46,7 @@ int runCommand(const char* name, void (*add)(CLI::App&), int argc, const char* c
 extern "C" {
 
 /// What the entry points below take; raised when one changes. 2: flatten,
-/// compare and the cancel request. 3: neural-scene and aofx.
+/// compare and the cancel request. 3: neural-scene, aofx and convert.
 ATHENEA_EMBEDDED_ENTRY int athenea_embedded_abi() { return 3; }
 
 /// Asks the running command to stop, from any thread. mesh2splat looks
@@ -84,6 +84,13 @@ ATHENEA_EMBEDDED_ENTRY int athenea_compare(int argc, const char* const* argv,
 ATHENEA_EMBEDDED_ENTRY int athenea_neural_scene(int argc, const char* const* argv,
                                                 athenea::cli::LineSink sink, void* user) {
     return runCommand("neural-scene", athenea::cli::addNeuralScene, argc, argv, sink, user);
+}
+
+/// Runs `athenea convert <argv...>`: a capture (.ply, .splat, .spz, .sog) into
+/// a USD ParticleField or a .athc. The same contract.
+ATHENEA_EMBEDDED_ENTRY int athenea_convert(int argc, const char* const* argv, athenea::cli::LineSink sink,
+                                           void* user) {
+    return runCommand("convert", athenea::cli::addConvert, argc, argv, sink, user);
 }
 
 /// Runs `athenea aofx <argv...>`: the AOFX effects found (`list`) and one run

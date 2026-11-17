@@ -2356,6 +2356,33 @@ with `athenea flatten` (2.8.1) inside Blender (`athenea_flatten`): SPZ
 reads is Blender's USD export of the Empties, the visible lights and the
 world, `<file>_flatten_stage.usdc` beside the file.
 
+**Gaussians in.** *File > Import > Gaussian Splats (Athenea)* takes any cloud
+athenea reads and puts an Empty in the scene that stands for it, which the
+USD export hook references and hdAthenea draws: a USD cloud or a `.athc` as
+it is; a capture (`.ply`, `.splat`, `.spz`, `.sog`) converted first by
+`athenea convert` inside Blender (`athenea_convert`) into a `.usdc` beside it
+(again only when the capture is newer); a neural scene picked by its
+`scene.json`, frozen first into a `.athc` beside the `.aths`
+(`neural-scene bake`). A cloud under an Empty reaches the delegate only
+through the USD export method, so bringing one in sets *Render Properties >
+Hydra > Export Method* to USD and says so.
+
+**Neural scenes.** The sidebar's *Neural Scene* panel (tab *Athenea*) works
+on a `.aths` (2.3.4) through `athenea_neural_scene`:
+
+| Control | What it does |
+|---|---|
+| *Neural Scene* | the `.aths` directory (default `//splats/scene.aths`) |
+| *Shoot to Neural Scene* | the scene exported whole (`<name>_stage.usdc` beside the `.aths`) and path traced from the scene camera into the `.aths`: `neural-scene shoot` with *Samples*, *Bounces*, *Denoise*, the render's size, the camera's lens over 24.576 mm, and the current frame (`--time`) or, with *Frame Range*, every frame of the range (`--times`, the camera and the scene both moving). A second shoot adds to the scene. Esc stops it |
+| *Render Neural Scene* | the `.aths` from the scene camera into the image *Athenea Neural Scene* (`neural-scene render`, `<name>_render.exr`), with *Light Groups* (`NAME=LEVEL;...`), *Glass* and *Level of Detail* |
+| *Bring In Neural Scene* | the `.aths` frozen into `<name>.athc` (`neural-scene bake`) under an Empty the engine streams, so it renders with the rest of the scene |
+
+**AOFX effects.** The *AOFX Effects* panel lists the effects found into the
+text *Athenea AOFX* (`aofx list`) and runs one (*Effect*, its *Parameters* as
+`name=value;...`) over the last render into the image *Athenea Effect*
+(`aofx run` through `athenea_aofx`, the render saved as
+`//splats/effects/source.exr`).
+
 ### 4.2 Render settings
 
 These are authored in the `athenea:` namespace on a `UsdRenderSettings` prim, or
@@ -3381,6 +3408,20 @@ its own paths only.
 **A plate.** The node's one input is optional; wired, the render is laid over
 it (premultiplied: `out = render + (1 − alpha) · plate`) in the colour layer,
 and the format stays the project's.
+
+**Athenea Effect.** The bundle's second node (`uk.co.lucab.athenea.aofx`,
+group *Athenea*) is an AOFX effect (§7) as a filter: `effect` names it
+(default `rt.sparrow.aofx.measure`), `params` gives its parameters as `aofx
+run --param` takes them (`name=value;...`), *List effects* shows what the
+server found. Its `Source` and optional `Reference` are written as EXRs, the
+server runs `athenea aofx run` on the device and the node reads the result
+back. The bundle carries the effects in `Contents/Resources/aofx`.
+
+**Nuke's camera.** `integrations/ofx/nuke/menu.py` (in `NUKE_PATH`) adds
+*Nodes > Athenea > Athenea 3DGS (camera)*: the node beside the selected Camera
+(or a new one) with its `translate`, `rotate`, `rot_order`, `focal`,
+`haperture`, `near` and `far` linked to the Camera's by expression; *Link to
+selected Camera* links nodes already made.
 
 The camera is built as Nuke builds a Camera node's: the rotations in the
 order chosen, then the translation, looking down −z with +y up. A Camera

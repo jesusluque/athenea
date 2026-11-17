@@ -232,8 +232,8 @@ public:
     /// started again (every file read anew).
     void changedParam(const OFX::InstanceChangedArgs& args, const std::string& name) override {
         if (name == kReload) {
-            std::lock_guard<std::mutex> hold(serverLock());
-            if (sharedServer()) sharedServer()->restart();
+            std::lock_guard<std::mutex> hold(athenea::ofx::serverLock());
+            athenea::ofx::sharedServer().restart();
             return;
         }
         if (name != kShoot) return;
@@ -272,9 +272,8 @@ public:
         std::string error;
         bool done = false;
         {
-            std::lock_guard<std::mutex> hold(serverLock());
-            if (!sharedServer()) sharedServer() = std::make_unique<athenea::ofx::RenderServer>();
-            done = sharedServer()->command(command, lines, error);
+            std::lock_guard<std::mutex> hold(athenea::ofx::serverLock());
+            done = athenea::ofx::sharedServer().command(command, lines, error);
         }
         if (!done) {
             sendMessage(OFX::Message::eMessageError, "", "Athenea 3DGS: the shoot failed: " + error);
@@ -375,9 +374,8 @@ public:
             // each (Natron does), and a server per instance is one more copy
             // of the cloud loaded and on the device. The server answers one
             // call at once, and keeps the stage open between them.
-            std::lock_guard<std::mutex> hold(serverLock());
-            if (!sharedServer()) sharedServer() = std::make_unique<athenea::ofx::RenderServer>();
-            if (!sharedServer()->render(request, frame, error)) {
+            std::lock_guard<std::mutex> hold(athenea::ofx::serverLock());
+            if (!athenea::ofx::sharedServer().render(request, frame, error)) {
                 sendMessage(OFX::Message::eMessageError, "", "Athenea 3DGS: " + error);
                 OFX::throwSuiteStatusException(kOfxStatFailed);
             }
@@ -522,14 +520,6 @@ private:
     OFX::DoubleParam*  lod_ = nullptr;
     OFX::StringParam*  shootTo_ = nullptr;
     OFX::Clip*         background_ = nullptr;
-    static std::mutex& serverLock() {
-        static std::mutex lock;
-        return lock;
-    }
-    static std::unique_ptr<athenea::ofx::RenderServer>& sharedServer() {
-        static std::unique_ptr<athenea::ofx::RenderServer> server;
-        return server;
-    }
 };
 
 OFX::DoubleParamDescriptor* number(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor& page,

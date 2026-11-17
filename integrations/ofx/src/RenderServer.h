@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -107,5 +108,11 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+/// The one server of the host's process, for every node of the bundle (a
+/// host makes an instance a render thread): taken under `serverLock()`, made
+/// the first time it is asked for.
+std::mutex& serverLock();
+RenderServer& sharedServer();
 
 }   // namespace athenea::ofx

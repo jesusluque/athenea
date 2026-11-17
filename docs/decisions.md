@@ -26387,3 +26387,19 @@ ms a frame after) and a `.aths` renders in 1.3–4.3 s a frame (the scene read e
 - A `.aths` frame reads the scene from disk each call; a scene kept open between frames, as a stage is, is the next
   step.
 - `.athv` and `.athz` as a node's input; the Nuke gizmo is untested (no Nuke on the machines).
+
+### Blender: neural scenes, every cloud in, the effects
+
+The add-on reaches the same commands the node does, inside Blender's process through hdAthenea's entry points (ABI 3:
+`athenea_neural_scene`, `athenea_aofx`, `athenea_convert`; an add-on still loads a plug-in of ABI 2 and greys out what
+it lacks). *Shoot to Neural Scene* exports the scene with Blender's USD writer and runs `neural-scene shoot` from the
+scene camera; *Render* draws the `.aths` into an image; *Bring In* bakes it into a `.athc` under an Empty, which the
+engine streams with the rest of the scene. *File > Import > Gaussian Splats (Athenea)* takes any cloud athenea reads,
+converting a capture or baking a `.aths` first. A cloud under an Empty reaches hdAthenea only by the USD export method
+(Blender's Hydra method passes no Empty's reference), so bringing one in sets it: drawn by the Hydra method the brought
+cloud rendered nothing, by the USD method it renders.
+
+Checked with Blender 5.3 alpha (4 Oct, USD 26.08) in the background, Metal: the factory cube shot into a `.aths` (16
+paths, 2 bounces, 480×270; 72 s the first time with its kernels compiled, 4.7 s after), rendered from the camera (2.2
+s), brought in (1.1 s) and drawn alone by F12 as gaussians; `tx_module.spz` imported (converted inside Blender) and
+drawn; `aofx list` and the Invert effect over the render.

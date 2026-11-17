@@ -31,8 +31,8 @@ set_target_properties(athenea_ofx_support PROPERTIES POSITION_INDEPENDENT_CODE O
 # The support library is OpenFX's, not this project's: its warnings are not ours to fix.
 target_compile_options(athenea_ofx_support PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
 
-add_library(athenea_ofx MODULE src/AtheneaOfx.cpp src/RenderServer.cpp)
-target_link_libraries(athenea_ofx PRIVATE athenea_ofx_support nlohmann_json::nlohmann_json)
+add_library(athenea_ofx MODULE src/AtheneaOfx.cpp src/AofxEffect.cpp src/RenderServer.cpp)
+target_link_libraries(athenea_ofx PRIVATE athenea_ofx_support nlohmann_json::nlohmann_json athenea_tinyexr)
 target_compile_features(athenea_ofx PRIVATE cxx_std_20)
 # Only OfxGetNumberOfPlugins and OfxGetPlugin are the host's business.
 set_target_properties(athenea_ofx PROPERTIES
@@ -76,5 +76,19 @@ if(TARGET athenea_shaders_copy)
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${ATHENEA_SHADER_OUTPUT_DIR}"
                 "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders"
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders/athenea/test"
+        VERBATIM)
+endif()
+# And the AOFX effects the server runs for the "Athenea Effect" node, where
+# `athenea aofx` looks beside its executable (../aofx): Contents/Resources/aofx.
+if(AOFX_BUNDLE_DIR)
+    foreach(_effect athenea_aofx_invert athenea_aofx_measure athenea_aofx_splatbakefilter athenea_aofx_mesh2splat
+                    athenea_aofx_vdb2splat athenea_aofx_splattransferzonal)
+        if(TARGET ${_effect})
+            add_dependencies(athenea_ofx ${_effect})
+        endif()
+    endforeach()
+    add_custom_command(TARGET athenea_ofx POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${AOFX_BUNDLE_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${AOFX_BUNDLE_DIR}" "${ATHENEA_OFX_BUNDLE}/Contents/Resources/aofx"
         VERBATIM)
 endif()
