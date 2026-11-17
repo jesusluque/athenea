@@ -1,6 +1,10 @@
 # Copyright (c) 2026 jesus luque.
-add_executable(athenea
-    src/main.cpp
+# The commands as a library: the `athenea` program is its main.cpp over it,
+# and `athenea-mcp` runs a command of it in its own process (the `athenea`
+# tool, and the .aths frames its `render` draws) with no second program.
+add_library(athenea_commands STATIC
+    src/RunCommand.cpp
+    src/CommandTable.cpp
     src/CmdInfo.cpp
     src/CmdCompare.cpp
     src/CmdRender.cpp
@@ -20,7 +24,19 @@ add_executable(athenea
     src/CmdSplatTransfer.cpp
     src/CmdLights.cpp
     src/Output.cpp)
-target_link_libraries(athenea PRIVATE athenea::usd athenea::lod athenea::video athenea::technique athenea::aofx_host CLI11::CLI11)
+target_link_libraries(athenea_commands PUBLIC athenea::usd athenea::lod athenea::video athenea::technique athenea::aofx_host CLI11::CLI11)
+target_include_directories(athenea_commands PUBLIC src)
+target_compile_definitions(athenea_commands PRIVATE ATHENEA_AOFX_BUNDLE_DIR="${AOFX_BUNDLE_DIR}"
+                           ATHENEA_VERSION="${athenea_VERSION}")
+if(TARGET MaterialXCore)
+    target_link_libraries(athenea_commands PUBLIC MaterialXCore)
+    target_compile_definitions(athenea_commands PUBLIC ATHENEA_HAVE_MATERIALX=1)
+endif()
+athenea_set_target_defaults(athenea_commands)
+add_library(athenea::commands ALIAS athenea_commands)
+
+add_executable(athenea src/main.cpp)
+target_link_libraries(athenea PRIVATE athenea::commands)
 if(ATHENEA_WITH_GENLOCK)
     target_sources(athenea PRIVATE src/CmdLive.cpp)
     target_link_libraries(athenea PRIVATE athenea::sched)
@@ -34,10 +50,6 @@ if(ATHENEA_BUILD_VIEW)
     target_compile_definitions(athenea PRIVATE ATHENEA_HAVE_VIEW=1)
 else()
     target_compile_definitions(athenea PRIVATE ATHENEA_HAVE_VIEW=0)
-endif()
-if(TARGET MaterialXCore)
-    target_link_libraries(athenea PRIVATE MaterialXCore)
-    target_compile_definitions(athenea PRIVATE ATHENEA_HAVE_MATERIALX=1)
 endif()
 # Bundles built in this tree are found without a --path.
 target_compile_definitions(athenea PRIVATE ATHENEA_AOFX_BUNDLE_DIR="${AOFX_BUNDLE_DIR}")
@@ -68,14 +80,14 @@ if(ATHENEA_BLENDER_LIB)
 else()
     set(_hydra_commands_default OFF)
 endif()
-option(ATHENEA_HYDRA_COMMANDS "athenea mesh2splat, flatten and compare built into hdAthenea, called by a host in process"
+option(ATHENEA_HYDRA_COMMANDS "athenea mesh2splat, flatten, compare, neural-scene and aofx built into hdAthenea, called by a host in process"
        ${_hydra_commands_default})
 if(ATHENEA_HYDRA_COMMANDS AND TARGET hdAthenea)
     # The stage reading and writing the command uses, which athenea_usd has
     # beside the delegate's sources and hdAthenea compiles itself.
     set(_usd_src "${ATHENEA_ROOT}/modules/usd/src")
     target_sources(hdAthenea PRIVATE
-        src/Embedded.cpp src/Output.cpp src/CmdMesh2Splat.cpp src/Mesh2SplatValidate.cpp src/CmdFlatten.cpp src/CmdLightmap.cpp src/CmdCompare.cpp
+        src/Embedded.cpp src/RunCommand.cpp src/Output.cpp src/CmdMesh2Splat.cpp src/CmdNeuralScene.cpp src/CmdAofx.cpp src/Mesh2SplatValidate.cpp src/CmdFlatten.cpp src/CmdLightmap.cpp src/CmdCompare.cpp
         ${_usd_src}/StageRenderer.cpp ${_usd_src}/BindingPurposes.cpp ${_usd_src}/Export.cpp
         ${_usd_src}/MeshStage.cpp ${_usd_src}/ShadowCatcher.cpp ${_usd_src}/LightGroups.cpp)
     target_include_directories(hdAthenea PRIVATE src)

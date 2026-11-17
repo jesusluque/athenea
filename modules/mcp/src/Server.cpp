@@ -70,6 +70,8 @@ struct Server::Impl {
 Server::Server() : impl_(std::make_unique<Impl>()) {}
 Server::~Server() = default;
 
+void Server::setCommandRunner(CommandRunner runner) { impl_->session.runCommand = std::move(runner); }
+
 bool Server::isInitialised() const noexcept {
     return impl_->initialised;
 }

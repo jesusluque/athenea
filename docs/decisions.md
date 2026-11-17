@@ -26351,3 +26351,39 @@ again. UsdLux makes a normalized DistantLight's intensity the illuminance in
 lux, which is how athenea reads it, so a Blender sun reaches athenea at a
 quarter of what Cycles draws. Whether the add-on should undo Blender's factor
 is the user's decision, open.
+
+## Inside Nuke, Natron and Blender: a renderer, every format, the neural scenes (17 Nov)
+
+Branch `dcc-render`: `neural` (which holds `blender` and nearly all of `lod-stagger`) with the 13 Nov QA fixes of
+`lod-stagger` merged. `athz` is not merged: its six commits are from 25 Oct and meet the streaming store
+(`StreamingShare`) and the exporter where both changed since; it waits for a merge of its own.
+
+- **One way in for every host.** The OpenFX node already drove `athenea-mcp`; the server now opens any file athenea
+  reads, not only USD: a capture is made into a `.usdc` by `athenea convert` once (kept by path, size and time), a
+  `.athc` into a stage that streams it, a `.vdb` into a `Volume`, and a neural scene (`.aths`) is drawn by
+  `neural-scene render` through the caller's camera. So the node, and any MCP client, draws what the CLI draws.
+- **The commands as a library.** `apps/athenea` builds `athenea_commands` (every `Cmd*.cpp`) and the program is its
+  `main.cpp`; `athenea-mcp` links the library and runs a command in its own process through the `athenea` tool
+  (`RunCommand.h`, the runner hdAthenea's entry points use too). A command prints through `cli::out` -- the two that
+  still called `std::printf` (`aofx`, `convert`) now do -- since the server's standard output is the
+  protocol.
+- **Path traced in the compositor.** The server already path traced (`technique: rt`, `pathTotal`); the node now asks
+  for it. A viewer's frame takes `viewer_paths` and a render's `render_paths`, as OpenFX's interactive status and draft
+  quality say: Natron and Nuke show no progressive frame from a plugin, so the viewer's cost is what a user sets.
+- **Shoot from the node.** *Shoot to .aths* runs `neural-scene shoot` from the frame's camera through the same server:
+  the compositor makes the neural scene it then draws.
+- **A plate.** The optional input is laid under the render in the colour layer (premultiplied over); the format stays
+  the project's.
+
+### How it is checked
+
+`athenea_mcp_tests` pass (230 assertions, Metal, M5 Pro). Through `athenea_ofx_host` (a host without planes, as Nuke)
+at 640×360: the glass pawn rasterised and path traced (64 paths, 4 bounces), a loose `.spz` and a `.aths`
+(`d_chrome`) each write their frame; through JSON-RPC a `.spz` is made into a stage once (19 s with the conversion, 84
+ms a frame after) and a `.aths` renders in 1.3–4.3 s a frame (the scene read each call).
+
+### Not done
+
+- A `.aths` frame reads the scene from disk each call; a scene kept open between frames, as a stage is, is the next
+  step.
+- `.athv` and `.athz` as a node's input; the Nuke gizmo is untested (no Nuke on the machines).

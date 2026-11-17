@@ -13,6 +13,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cstring>
+#include <filesystem>
+#include <functional>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -58,18 +62,137 @@ std::string errorText(const Error& error) {
     return error.toString();
 }
 
+/// The lower-case extension of `path` (".usdc"), or "meta.json" for a SOG's
+/// unpacked directory file.
+std::string kindOf(const std::filesystem::path& path) {
+    if (path.filename() == "meta.json") return "meta.json";
+    std::string ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
+}
+
+bool isUsd(const std::string& kind) { return kind == ".usd" || kind == ".usda" || kind == ".usdc" || kind == ".usdz"; }
+bool isCapture(const std::string& kind) {
+    return kind == ".ply" || kind == ".splat" || kind == ".spz" || kind == ".sog" || kind == "meta.json";
+}
+
+/// Where a stage made for a file that is not one is kept: beside the server's
+/// other temporary files, named by the file's path, size and time, so a
+/// capture changed on disk is made again and one that is not is made once.
+std::filesystem::path madeStagePath(const std::filesystem::path& file, const char* extension) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(file, error);
+    const auto written = std::filesystem::last_write_time(file, error).time_since_epoch().count();
+    const std::string key = std::filesystem::absolute(file).string() + "|" + std::to_string(size) + "|" +
+                            std::to_string(static_cast<long long>(written));
+    char name[64];
+    std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(std::hash<std::string>{}(key)));
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "athenea-mcp-stages";
+    std::filesystem::create_directories(directory, error);
+    return directory / (file.stem().string() + "-" + name + extension);
+}
+
+/// A USD layer as text, written whole and renamed into place.
+Result<void> writeLayer(const std::filesystem::path& path, const std::string& text) {
+    const std::filesystem::path partial = path.string() + ".partial";
+    {
+        std::ofstream file(partial, std::ios::binary | std::ios::trunc);
+        file << text;
+        if (!file) return Error::make(ErrorCode::IoFailure, "cannot write '{}'", partial.string());
+    }
+    std::error_code error;
+    std::filesystem::rename(partial, path, error);
+    if (error) return Error::make(ErrorCode::IoFailure, "cannot write '{}': {}", path.string(), error.message());
+    return ok();
+}
+
+/// THE STAGE A FILE IS DRAWN AS. A USD stage is itself. Anything else athenea
+/// reads is made into one, once, and that stage is what is opened:
+///   - a capture (.ply, .splat, .spz, .sog, meta.json): `athenea convert`, run
+///     in this process, into a .usdc ParticleField (the GPU decodes it);
+///   - a .athc: a ParticleField that streams it (AtheneaStreamedAssetAPI), so
+///     its levels of detail and its budget are the delegate's;
+///   - a .vdb: a Volume whose density field is the file's `density` grid.
+/// A .aths is not a stage: it is drawn by `neural-scene render` (renderScene).
+Result<std::filesystem::path> resolveStage(Session& session, const std::filesystem::path& file) {
+    const std::string kind = kindOf(file);
+    if (isUsd(kind) || kind == ".aths") return file;
+    if (!std::filesystem::exists(file)) {
+        return Error::make(ErrorCode::IoFailure, "no file '{}'", file.string());
+    }
+    const std::string absolute = std::filesystem::absolute(file).generic_string();
+    if (isCapture(kind)) {
+        const std::filesystem::path made = madeStagePath(file, ".usdc");
+        if (std::filesystem::exists(made)) return made;
+        if (!session.runCommand) {
+            return Error::make(ErrorCode::Unsupported, "'{}': a capture is drawn through `athenea convert`, which "
+                               "this server was made without", file.string());
+        }
+        std::string lines;
+        const int code = session.runCommand({"convert", absolute, made.string()}, lines);
+        if (code != 0) {
+            return Error::make(ErrorCode::IoFailure, "'{}' could not be made into a stage: {}", file.string(), lines);
+        }
+        return made;
+    }
+    if (kind == ".athc") {
+        const std::filesystem::path made = madeStagePath(file, ".usda");
+        if (!std::filesystem::exists(made)) {
+            ATHENEA_TRY(writeLayer(made, "#usda 1.0\n(\n    defaultPrim = \"World\"\n)\n\ndef Xform \"World\"\n{\n"
+                                         "    def ParticleField3DGaussianSplat \"Cloud\" (\n"
+                                         "        prepend apiSchemas = [\"AtheneaStreamedAssetAPI\"]\n    )\n    {\n"
+                                         "        asset primvars:athenea:asset = @" + absolute +
+                                         "@ ( interpolation = \"constant\" )\n    }\n}\n"));
+        }
+        return made;
+    }
+    if (kind == ".vdb") {
+        const std::filesystem::path made = madeStagePath(file, ".usda");
+        if (!std::filesystem::exists(made)) {
+            ATHENEA_TRY(writeLayer(made, "#usda 1.0\n(\n    defaultPrim = \"World\"\n)\n\ndef Xform \"World\"\n{\n"
+                                         "    def Volume \"Volume\"\n    {\n"
+                                         "        rel field:density = </World/Volume/density>\n"
+                                         "        def OpenVDBAsset \"density\"\n        {\n"
+                                         "            asset filePath = @" + absolute + "@\n"
+                                         "            token fieldName = \"density\"\n        }\n    }\n}\n"));
+        }
+        return made;
+    }
+    return Error::make(ErrorCode::InvalidArgument,
+                       "'{}': athenea draws USD stages (.usd/.usda/.usdc), captures (.ply/.splat/.spz/.sog), .athc, "
+                       ".vdb and neural scenes (.aths)", file.string());
+}
+
 /// Opens the stage if a path is given and none is open, or if a different one
-/// is asked for. The renderer is what costs: keeping it is the point.
-Result<void> ensureStage(Session& session, const json& args) {
+/// is asked for. The renderer is what costs: keeping it is the point. A file
+/// that is not a stage is drawn through the stage made for it (resolveStage);
+/// a .aths opens nothing here.
+Result<void> ensureStage(Session& session, const json& args, bool sceneToo = false) {
     const std::string path = args.value("stage", std::string{});
-    if (!path.empty() && (session.stage != std::filesystem::path(path) || !session.open())) {
-        auto opened = usd::StageRenderer::open(path);
-        if (!opened) return std::move(opened).error();
-        session.renderer = std::move(*opened);
-        session.stage = path;
+    if (!path.empty() && session.asked != std::filesystem::path(path)) {
+        auto resolved = resolveStage(session, path);
+        if (!resolved) return std::move(resolved).error();
+        if (kindOf(*resolved) == ".aths") {
+            session.renderer.reset();
+            session.stage = *resolved;
+            session.asked = path;
+            return ok();
+        }
+        if (session.stage != *resolved || !session.open()) {
+            auto opened = usd::StageRenderer::open(*resolved);
+            if (!opened) return std::move(opened).error();
+            session.renderer = std::move(*opened);
+            session.stage = *resolved;
+        }
+        session.asked = path;
         return ok();
     }
     if (!session.open()) {
+        if (kindOf(session.stage) == ".aths") {
+            return sceneToo ? ok()
+                            : Error(ErrorCode::Unsupported, "a neural scene (.aths) is drawn by 'render' and "
+                                                            "worked on by the 'athenea' tool (neural-scene ...)");
+        }
         return Error(ErrorCode::InvalidArgument, "no stage is open: call open_stage, or pass 'stage'");
     }
     return ok();
@@ -235,12 +358,24 @@ json openStage(Session& session, const json& args) {
     if (path.empty()) {
         return textAnswer("open_stage wants 'stage': a .usd, .usda or .usdc path.", true);
     }
-    auto opened = usd::StageRenderer::open(path);
+    auto resolved = resolveStage(session, path);
+    if (!resolved) return textAnswer(errorText(resolved.error()), true);
+    if (kindOf(*resolved) == ".aths") {
+        session.renderer.reset();
+        session.stage = *resolved;
+        session.asked = path;
+        std::string lines;
+        if (session.runCommand) (void)session.runCommand({"neural-scene", "info", resolved->string()}, lines);
+        return textAnswer("Opened the neural scene " + path + "\n" + lines);
+    }
+    auto opened = usd::StageRenderer::open(*resolved);
     if (!opened) return textAnswer(errorText(opened.error()), true);
     session.renderer = std::move(*opened);
-    session.stage = path;
+    session.stage = *resolved;
+    session.asked = path;
     std::ostringstream out;
-    out << "Opened " << path << "\n";
+    out << "Opened " << path << (*resolved != std::filesystem::path(path) ? " as " + resolved->string() : std::string())
+        << "\n";
     const std::pair<double, double> range = session.renderer->animationRange();
     out << "up axis: " << session.renderer->upAxis() << ", time codes to " << session.renderer->endTimeCode()
         << ", animated over " << range.first << ".." << range.second << "\n";
@@ -333,8 +468,152 @@ json deviceInfo(Session& session, const json& args) {
     return textAnswer(out.str());
 }
 
+/// A NEURAL SCENE'S FRAME (.aths): `athenea neural-scene render`, run in this
+/// process, through the caller's camera (`xform` and the lens, as a
+/// compositor holds one; `eye`/`target`/`up`; or one of the scene's own by
+/// `camera`), into an EXR read back as a `raw` frame or kept as `output`.
+/// What a scene is drawn as rides on its own keys: `groups` ("NAME=LEVEL"
+/// each), `glass`, `lod`, `budget`, `at`, `snapshot`, `frame`. The scene is
+/// read from its directory each call: its pieces are what a view reads, and a
+/// view loads only the pieces it meets.
+json renderScene(Session& session, const json& args) {
+    if (!session.runCommand) {
+        return textAnswer("a neural scene is drawn by `athenea neural-scene render`, which this server was made "
+                          "without", true);
+    }
+    const uint32_t width = args.value("width", 640u);
+    const uint32_t height = args.value("height", 360u);
+    std::vector<std::string> command{"neural-scene", "render", session.stage.string(),
+                                     "--size", std::to_string(width) + "x" + std::to_string(height)};
+    const auto number = [](double value) {
+        char text[48];
+        std::snprintf(text, sizeof text, "%.9g", value);
+        return std::string(text);
+    };
+    if (args.contains("xform")) {
+        // The camera looks down its -z with +y up (the engine's matrices:
+        // column vectors, translation in the last column, row by row here).
+        const std::vector<double> m = args["xform"].get<std::vector<double>>();
+        if (m.size() != 16) {
+            return textAnswer("'xform' wants sixteen numbers, the camera to world matrix row by row.", true);
+        }
+        const double eye[3] = {m[3], m[7], m[11]};
+        const double ahead[3] = {-m[2], -m[6], -m[10]};
+        const double up[3] = {m[1], m[5], m[9]};
+        command.insert(command.end(), {"--eye", number(eye[0]), number(eye[1]), number(eye[2]),
+                                       "--target", number(eye[0] + ahead[0]), number(eye[1] + ahead[1]),
+                                       number(eye[2] + ahead[2]), "--up", number(up[0]), number(up[1]), number(up[2])});
+        // The scene's views are over a 24.576 mm aperture: the same field of
+        // view from the caller's lens.
+        const double focal = args.value("focal", 50.0) * 24.576 / args.value("haperture", 24.576);
+        command.insert(command.end(), {"--focal", number(focal)});
+    } else if (args.contains("eye") && args.contains("target")) {
+        const std::vector<double> eye = args["eye"].get<std::vector<double>>();
+        const std::vector<double> at = args["target"].get<std::vector<double>>();
+        if (eye.size() != 3 || at.size() != 3) return textAnswer("'eye' and 'target' want three numbers each.", true);
+        command.insert(command.end(), {"--eye", number(eye[0]), number(eye[1]), number(eye[2]),
+                                       "--target", number(at[0]), number(at[1]), number(at[2])});
+        if (args.contains("up")) {
+            const std::vector<double> up = args["up"].get<std::vector<double>>();
+            if (up.size() == 3) command.insert(command.end(), {"--up", number(up[0]), number(up[1]), number(up[2])});
+        }
+        command.insert(command.end(), {"--focal", number(args.value("focal", 35.0))});
+    } else if (args.contains("camera") && !args["camera"].get<std::string>().empty()) {
+        command.insert(command.end(), {"--camera", args["camera"].get<std::string>()});
+    }
+    if (args.contains("groups")) {
+        for (const json& group : args["groups"]) {
+            command.insert(command.end(), {"--group", group.get<std::string>()});
+        }
+    }
+    if (args.value("glass", false)) command.push_back("--glass");
+    if (args.contains("lod")) command.insert(command.end(), {"--lod", number(args["lod"].get<double>())});
+    if (args.contains("budget")) command.insert(command.end(), {"--budget", std::to_string(args["budget"].get<uint64_t>())});
+    if (args.contains("at")) command.insert(command.end(), {"--at", number(args["at"].get<double>())});
+    if (args.contains("snapshot")) {
+        command.insert(command.end(), {"--snapshot", std::to_string(args["snapshot"].get<uint32_t>())});
+    }
+    const std::string raw = args.value("raw", std::string{});
+    std::string exr = args.value("output", std::string{});
+    if (exr.empty() || kindOf(exr) == ".png") {
+        exr = (std::filesystem::temp_directory_path() /
+               ("athenea-mcp-scene-" + std::to_string(platform::processId()) + ".exr")).string();
+    }
+    command.insert(command.end(), {"-o", exr});
+    const auto start = std::chrono::steady_clock::now();
+    std::string lines;
+    if (const int code = session.runCommand(command, lines); code != 0) {
+        return textAnswer("neural-scene render failed (" + std::to_string(code) + "): " + lines, true);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::ostringstream out;
+    out << "Rendered " << session.stage.filename().string() << " at " << width << "x" << height
+        << ", neural scene in " << std::fixed << ms << " ms\n" << lines;
+    if (!raw.empty()) {
+        // The frame for a compositor, as a stage's: colour, then depth, then P
+        // and the Cryptomatte's layers asked for (the scene has neither: P is
+        // left to the caller's own camera, the mattes are `--matte`'s).
+        auto read = io::readExrChannels(exr);
+        if (!read) return textAnswer(errorText(read.error()), true);
+        if (read->width != width || read->height != height) {
+            return textAnswer("the scene's frame is " + std::to_string(read->width) + "x" +
+                              std::to_string(read->height) + ", not the size asked for", true);
+        }
+        const size_t pixels = size_t{width} * height;
+        const auto channel = [&](const char* name) -> const std::vector<uint32_t>* {
+            for (const io::ExrChannelData& data : read->channels) {
+                if (data.name == name && data.words.size() == pixels) return &data.words;
+            }
+            return nullptr;
+        };
+        std::vector<float> rgba(pixels * 4, 0.0F);
+        std::vector<float> depth(pixels, 0.0F);
+        const char* names[4] = {"R", "G", "B", "A"};
+        for (int c = 0; c < 4; ++c) {
+            if (const auto* words = channel(names[c])) {
+                for (size_t i = 0; i < pixels; ++i) std::memcpy(&rgba[i * 4 + c], &(*words)[i], 4);
+            }
+        }
+        if (const auto* words = channel("Z")) {
+            std::memcpy(depth.data(), words->data(), pixels * 4);
+        }
+        std::ofstream file(raw, std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char*>(rgba.data()), static_cast<std::streamsize>(rgba.size() * 4));
+        file.write(reinterpret_cast<const char*>(depth.data()), static_cast<std::streamsize>(depth.size() * 4));
+        if (args.contains("layers")) {
+            const std::vector<float> empty(pixels * 4, 0.0F);
+            for (size_t k = 0; k < args["layers"].size(); ++k) {
+                file.write(reinterpret_cast<const char*>(empty.data()), static_cast<std::streamsize>(empty.size() * 4));
+            }
+        }
+        if (!file) return textAnswer("could not write the frame to " + raw, true);
+        out << "raw " << raw;
+    }
+    return textAnswer(out.str());
+}
+
+/// `athenea <command> ...` in this process: the commands a host runs without
+/// a program of its own (neural-scene, aofx, convert, flatten, mesh2splat,
+/// vdb2splat, compare). Answers what the command printed and its exit code.
+json commandTool(Session& session, const json& args) {
+    if (!session.runCommand) return textAnswer("this server was made without the athenea commands", true);
+    if (!args.contains("args") || !args["args"].is_array() || args["args"].empty()) {
+        return textAnswer("'args' wants the command and its arguments, as `athenea` takes them", true);
+    }
+    std::vector<std::string> command;
+    for (const json& one : args["args"]) command.push_back(one.is_string() ? one.get<std::string>() : one.dump());
+    std::string lines;
+    const auto start = std::chrono::steady_clock::now();
+    const int code = session.runCommand(command, lines);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::ostringstream out;
+    out << "athenea " << command.front() << ": exit " << code << " in " << std::fixed << seconds << " s\n" << lines;
+    return textAnswer(out.str(), code != 0);
+}
+
 json renderTool(Session& session, const json& args) {
-    if (auto ready = ensureStage(session, args); !ready) return textAnswer(errorText(ready.error()), true);
+    if (auto ready = ensureStage(session, args, true); !ready) return textAnswer(errorText(ready.error()), true);
+    if (!session.open()) return renderScene(session, args);
     applySettings(session, args);
     usd::StageRenderer& renderer = *session.renderer;
     const uint32_t width = args.value("width", 640u);
@@ -843,7 +1122,9 @@ const std::vector<ToolEntry>& toolTable() {
         std::vector<ToolEntry> tools;
         tools.push_back({"open_stage",
                          "Open a USD stage and keep it open. Answers with its cameras, up axis and time range.",
-                         object({{"stage", field("string", "path to a .usd, .usda or .usdc")}}, {"stage"}),
+                         object({{"stage", field("string", "a .usd/.usda/.usdc stage, or a file athenea makes one of: a capture "
+                                                            "(.ply/.splat/.spz/.sog), a .athc, a .vdb; or a neural "
+                                                            "scene (.aths)")}}, {"stage"}),
                          openStage});
         tools.push_back({"stage_tree", "What is under a prim path ('/' for the root): name, type, whether it has children.",
                          object({{"path", field("string", "prim path, '/' by default")},
@@ -860,6 +1141,14 @@ const std::vector<ToolEntry>& toolTable() {
                          variantsTool});
         tools.push_back({"device_info", "The GPU the engine opened and what it can do: rasterisation, inline rays, ray tracing pipelines, OptiX, the denoiser, OCIO.",
                          object({}), deviceInfo});
+        tools.push_back({"athenea",
+                         "Run an athenea command in the server's process, as `athenea <args...>` would: neural-scene "
+                         "(shoot a stage into a .aths, render, info, export), aofx (list, run), convert, flatten, "
+                         "mesh2splat, vdb2splat, compare. Answers its lines and exit code.",
+                         object({{"args", json{{"type", "array"}, {"items", {{"type", "string"}}},
+                                               {"description", "the command and its arguments, without 'athenea'"}}}},
+                                {"args"}),
+                         commandTool});
         tools.push_back(
             {"render",
              "Render the open stage and answer with the image and its timing. 'technique' is raster or rt (path "
@@ -899,6 +1188,14 @@ const std::vector<ToolEntry>& toolTable() {
                                                    "(the default), albedo, roughness, metallic, transmission, ior, "
                                                    "normal, opacity, size, skyVisibility, bounce, openCells, "
                                                    "emission, field, baked, materialRoughness")},
+                     {"groups", json{{"type", "array"}, {"items", {{"type", "string"}}},
+                                     {"description", "a neural scene's groups of lights, NAME=LEVEL or NAME=R,G,B "
+                                                     "each (neural-scene render --group)"}}},
+                     {"glass", field("boolean", "a neural scene: solid glass shows what it bends and mirrors")},
+                     {"lod", field("number", "a neural scene: levels of detail, in pixels")},
+                     {"budget", field("integer", "a neural scene: levels of detail by a count of gaussians")},
+                     {"at", field("number", "a neural scene as it stood at this time")},
+                     {"snapshot", field("integer", "a neural scene as it stood at this snapshot, from one")},
                      {"layers", json{{"type", "array"}, {"items", {{"type", "string"}}},
                                      {"description", "with 'raw': layers written after the depth, four floats a "
                                                      "pixel each, in this order: P (world position, from the "

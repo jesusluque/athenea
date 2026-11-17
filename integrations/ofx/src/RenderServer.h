@@ -46,6 +46,25 @@ struct FrameRequest {
     std::string           sky;
     double                skyRotation = 0.0;   ///< degrees about the stage's up axis
     bool                  skyVisible = true;   ///< false: a transparent background, the sky still lighting
+    /// How the frame is drawn: "raster", or "rt" path traced until each pixel
+    /// holds `pathTotal` paths of `pathBounces` bounces, denoised if asked.
+    std::string           technique = "raster";
+    uint32_t              pathTotal = 64;
+    uint32_t              pathBounces = 4;
+    bool                  denoise = false;
+    /// A camera prim of the stage's to look through in place of `camera`
+    /// (empty: the node's own).
+    std::string           stageCamera;
+    /// Motion blur: the shutter in frames about the frame's time, open and
+    /// close; equal values, none.
+    double                shutterOpen = 0.0;
+    double                shutterClose = 0.0;
+    /// A neural scene's (.aths): its groups of lights ("NAME=LEVEL" each),
+    /// glass that bends what is behind it, levels of detail in pixels (0:
+    /// the finest).
+    std::vector<std::string> groups;
+    bool                  glass = false;
+    double                lod = 0.0;
 };
 
 /// One frame as the server drew it: bottom row first, linear, premultiplied.
@@ -70,6 +89,16 @@ public:
     /// Renders `request`; on failure returns false and says why in `error`.
     /// Starts the server the first time, and again after it died.
     bool render(const FrameRequest& request, Frame& frame, std::string& error);
+
+    /// Runs `athenea <args...>` in the server's process (its `athenea` tool):
+    /// a neural scene shot from a stage, an AOFX effect run, a capture
+    /// converted. False on a failure, said in `error`; `lines` holds what the
+    /// command printed either way. Blocks until the command ends.
+    bool command(const std::vector<std::string>& args, std::string& lines, std::string& error);
+
+    /// Drops the server, and the stage it keeps open: the next frame starts
+    /// a new one and reads every file again.
+    void restart();
 
     /// Where the server binary is looked for when none is given.
     [[nodiscard]] static std::filesystem::path defaultBinary();

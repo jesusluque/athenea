@@ -97,7 +97,7 @@ void addConvert(CLI::App& app) {
             if (!written) {
                 cli::fail(written.error());
             }
-            std::printf("wrote %s\n", o->output.c_str());
+            out("wrote %s\n", o->output.c_str());
             return;
         }
         if (scene::isAsg(o->input)) {
@@ -148,7 +148,7 @@ void addConvert(CLI::App& app) {
             if (auto written = usd::writeParticleFieldStage(library, records, o->output, options); !written) {
                 cli::fail(written.error());
             }
-            std::printf("wrote %s: %u gaussians from %u anchors\n", o->output.c_str(), asg->count, asg->anchors);
+            out("wrote %s: %u gaussians from %u anchors\n", o->output.c_str(), asg->count, asg->anchors);
             return;
         }
         auto raw = scene::readSplatRecords(*loader, o->input, o->degree);
@@ -164,7 +164,7 @@ void addConvert(CLI::App& app) {
         if (auto written = usd::writeParticleFieldStage(library, *raw, o->output, options); !written) {
             cli::fail(written.error());
         }
-        std::printf("wrote %s\n", o->output.c_str());
+        out("wrote %s\n", o->output.c_str());
     });
 }
 
@@ -401,7 +401,7 @@ void addStage(CLI::App& app) {
             for (const auto& [group, level] : (*renderer)->lightLevels()) {
                 said += " " + group + " " + std::to_string(level).substr(0, 4);
             }
-            std::printf("stage: lamps%s%s:%s\n", o->lightState.empty() ? "" : " in state ", o->lightState.c_str(),
+            out("stage: lamps%s%s:%s\n", o->lightState.empty() ? "" : " in state ", o->lightState.c_str(),
                         said.c_str());
         }
         if (o->defaultLights) {
@@ -417,7 +417,7 @@ void addStage(CLI::App& app) {
                 cli::fail(written.error());
             }
             for (const std::filesystem::path& file : *written) {
-                std::printf("wrote %s\n", file.string().c_str());
+                out("wrote %s\n", file.string().c_str());
             }
             return;
         }
@@ -445,7 +445,7 @@ void addStage(CLI::App& app) {
             if (auto box = (*renderer)->bounds(); box && box->has_value()) {
                 const auto& b = **box;
                 const auto& m = framed->cameraToWorld;
-                std::printf("framed: eye %g %g %g target %g %g %g up %g %g %g\n", m.at(0, 3), m.at(1, 3), m.at(2, 3),
+                out("framed: eye %g %g %g target %g %g %g up %g %g %g\n", m.at(0, 3), m.at(1, 3), m.at(2, 3),
                             0.5 * (static_cast<double>(b.min[0]) + b.max[0]), 0.5 * (static_cast<double>(b.min[1]) + b.max[1]),
                             0.5 * (static_cast<double>(b.min[2]) + b.max[2]), m.at(0, 1), m.at(1, 1), m.at(2, 1));
             }
@@ -564,7 +564,7 @@ void addStage(CLI::App& app) {
                 if (auto written = io::writeExr(to, width, height, *floats, depth); !written) {
                     cli::fail(written.error());
                 }
-                std::printf("matte %s: %zu prims; wrote %s\n", name.c_str(), ids.size(), to.c_str());
+                out("matte %s: %zu prims; wrote %s\n", name.c_str(), ids.size(), to.c_str());
             }
         };
         // Several views from one load: the stage, its textures, its kernels
@@ -669,14 +669,14 @@ void addStage(CLI::App& app) {
                     cli::fail(written.error());
                 }
                 took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-                std::printf("wrote %s (%.0f ms)\n", file.string().c_str(), took.back());
+                out("wrote %s (%.0f ms)\n", file.string().c_str(), took.back());
                 writeMattes(file.string(), view->depth);
             }
             if (took.size() > 1) {
                 // The first view loads the stage and compiles; the rest are drawing.
                 std::vector<double> steady(took.begin() + 1, took.end());
                 std::sort(steady.begin(), steady.end());
-                std::printf("%zu views: first %.1f s; then median %.2f s, fastest %.2f s\n", took.size(),
+                out("%zu views: first %.1f s; then median %.2f s, fastest %.2f s\n", took.size(),
                             took.front() / 1000.0, steady[steady.size() / 2] / 1000.0, steady.front() / 1000.0);
             }
             return;
@@ -717,7 +717,7 @@ void addStage(CLI::App& app) {
             // The first frame loads the stage onto the device and compiles; the rest are steady.
             std::vector<double> steady(ms.begin() + 1, ms.end());
             std::sort(steady.begin(), steady.end());
-            std::printf("first frame %.1f ms; then median %.2f ms, fastest %.2f ms over %zu frames\n", ms.front(),
+            out("first frame %.1f ms; then median %.2f ms, fastest %.2f ms over %zu frames\n", ms.front(),
                         steady[steady.size() / 2], steady.front(), steady.size());
         }
         if (!image) {
@@ -726,14 +726,14 @@ void addStage(CLI::App& app) {
         // What the frame's volumes hold, where it has any: the grids read on
         // the host and the one buffer of words on the device.
         if (const usd::StageRenderer::VolumeCacheCounts v = (*renderer)->volumeCacheCounts(); v.grids > 0) {
-            std::printf("volumes: %llu grid(s) read, %.2f MB on the host, %.2f MB on the device\n",
+            out("volumes: %llu grid(s) read, %.2f MB on the host, %.2f MB on the device\n",
                         static_cast<unsigned long long>(v.grids), double(v.bytes) / 1048576.0,
                         double(v.deviceBytes) / 1048576.0);
         }
         if (auto written = io::writeExr(o->output, width, height, image->rgba, image->depth); !written) {
             cli::fail(written.error());
         }
-        std::printf("wrote %s\n", o->output.c_str());
+        out("wrote %s\n", o->output.c_str());
         writeMattes(o->output, image->depth);
     });
 }

@@ -27,6 +27,7 @@
 // still lights.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 #include <cstring>
 #include <memory>
@@ -56,6 +57,53 @@ constexpr const char* kSky = "sky";
 constexpr const char* kSkyRotation = "sky_rotation";
 constexpr const char* kSkyVisible = "sky_visible";
 constexpr const char* kOutput = "output";
+constexpr const char* kTechnique = "technique";
+constexpr const char* kViewerPaths = "viewer_paths";
+constexpr const char* kRenderPaths = "render_paths";
+constexpr const char* kBounces = "bounces";
+constexpr const char* kDenoise = "denoise";
+constexpr const char* kStageCamera = "stage_camera";
+constexpr const char* kMotionBlur = "motion_blur";
+constexpr const char* kGroups = "groups";
+constexpr const char* kGlass = "glass";
+constexpr const char* kLod = "lod";
+constexpr const char* kShootTo = "shoot_to";
+constexpr const char* kShoot = "shoot";
+constexpr const char* kReload = "reload";
+
+/// "a=1; b=0.5 ,c=1,2,3" into its entries, each trimmed: a neural scene's
+/// groups of lights as one knob holds them. A comma inside an entry belongs
+/// to its colour, so entries are split on ';' alone, or on ',' where what
+/// follows names the next group.
+std::vector<std::string> groupsOf(const std::string& text) {
+    std::vector<std::string> entries;
+    std::string current;
+    const auto flush = [&] {
+        const size_t a = current.find_first_not_of(" \t");
+        const size_t b = current.find_last_not_of(" \t");
+        if (a != std::string::npos) entries.push_back(current.substr(a, b - a + 1));
+        current.clear();
+    };
+    for (size_t k = 0; k < text.size(); ++k) {
+        const char c = text[k];
+        if (c == ';' || c == '\n') {
+            flush();
+            continue;
+        }
+        if (c == ',') {
+            // Another group if a '=' comes before the next ',' or ';'.
+            const size_t next = text.find_first_of(",;\n", k + 1);
+            const size_t eq = text.find('=', k + 1);
+            if (eq != std::string::npos && (next == std::string::npos || eq < next)) {
+                flush();
+                continue;
+            }
+        }
+        current += c;
+    }
+    flush();
+    return entries;
+}
 constexpr const char* kOrders[] = {"XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"};
 
 /// A LAYER OF THE FRAME: its name as the server knows it ("" for the two the
@@ -164,6 +212,76 @@ public:
         skyRotation_ = fetchDoubleParam(kSkyRotation);
         skyVisible_ = fetchBooleanParam(kSkyVisible);
         outputLayer_ = fetchChoiceParam(kOutput);
+        technique_ = fetchChoiceParam(kTechnique);
+        viewerPaths_ = fetchIntParam(kViewerPaths);
+        renderPaths_ = fetchIntParam(kRenderPaths);
+        bounces_ = fetchIntParam(kBounces);
+        denoise_ = fetchBooleanParam(kDenoise);
+        stageCamera_ = fetchStringParam(kStageCamera);
+        motionBlur_ = fetchDoubleParam(kMotionBlur);
+        groups_ = fetchStringParam(kGroups);
+        glass_ = fetchBooleanParam(kGlass);
+        lod_ = fetchDoubleParam(kLod);
+        shootTo_ = fetchStringParam(kShootTo);
+        if (getContext() == OFX::eContextGeneral || getContext() == OFX::eContextGenerator) {
+            background_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
+        }
+    }
+
+    /// The buttons: a neural scene shot from the node's view, and the server
+    /// started again (every file read anew).
+    void changedParam(const OFX::InstanceChangedArgs& args, const std::string& name) override {
+        if (name == kReload) {
+            std::lock_guard<std::mutex> hold(serverLock());
+            if (sharedServer()) sharedServer()->restart();
+            return;
+        }
+        if (name != kShoot) return;
+        std::string stage;
+        cloud_->getValueAtTime(args.time, stage);
+        std::string scene;
+        shootTo_->getValue(scene);
+        if (stage.empty() || scene.empty()) {
+            sendMessage(OFX::Message::eMessageError, "", "Athenea 3DGS: Shoot wants a stage in Cloud and a .aths "
+                                                        "directory in Shoot to.");
+            return;
+        }
+        const OfxPointD size = getProjectSize();
+        const athenea::ofx::FrameRequest view = requestAt(args.time, static_cast<uint32_t>(size.x),
+                                                          static_cast<uint32_t>(size.y), 1.0, false);
+        const auto number = [](double value) {
+            char text[48];
+            std::snprintf(text, sizeof text, "%.9g", value);
+            return std::string(text);
+        };
+        const auto& m = view.camera.cameraToWorld;
+        const double eye[3] = {m[3], m[7], m[11]};
+        const double ahead[3] = {-m[2], -m[6], -m[10]};
+        std::vector<std::string> command{
+            "neural-scene", "shoot", stage, scene, "--camera", "ofx_" + std::to_string(static_cast<int>(args.time)),
+            "--eye", number(eye[0]), number(eye[1]), number(eye[2]),
+            "--target", number(eye[0] + ahead[0]), number(eye[1] + ahead[1]), number(eye[2] + ahead[2]),
+            "--up", number(m[1]), number(m[5]), number(m[9]),
+            // The scene's views are over a 24.576 mm aperture.
+            "--focal", number(view.camera.focal * 24.576 / view.camera.haperture),
+            "--size", std::to_string(view.width) + "x" + std::to_string(view.height),
+            "--time", number(view.time),
+            "--samples", std::to_string(view.pathTotal), "--bounces", std::to_string(view.pathBounces)};
+        if (view.denoise) command.push_back("--denoise");
+        std::string lines;
+        std::string error;
+        bool done = false;
+        {
+            std::lock_guard<std::mutex> hold(serverLock());
+            if (!sharedServer()) sharedServer() = std::make_unique<athenea::ofx::RenderServer>();
+            done = sharedServer()->command(command, lines, error);
+        }
+        if (!done) {
+            sendMessage(OFX::Message::eMessageError, "", "Athenea 3DGS: the shoot failed: " + error);
+            return;
+        }
+        sendMessage(OFX::Message::eMessageMessage, "",
+                    "Athenea 3DGS: " + scene + " shot from this view. Put it in Cloud to draw the scene.\n" + lines);
     }
 
     /// The planes this node makes, for a host that takes planes: all of them.
@@ -232,35 +350,18 @@ public:
         if (cloud.empty() || width <= 0 || height <= 0) {
             return;   // nothing chosen yet: transparent frames
         }
-        athenea::ofx::FrameRequest request;
-        request.cloud = cloud;
-        request.width = static_cast<uint32_t>(width);
-        request.height = static_cast<uint32_t>(height);
-        request.time = args.time + timeOffset_->getValueAtTime(args.time);
-        double t[3];
-        double r[3];
-        translate_->getValueAtTime(args.time, t[0], t[1], t[2]);
-        rotate_->getValueAtTime(args.time, r[0], r[1], r[2]);
-        int order = 4;
-        order_->getValueAtTime(args.time, order);
-        request.camera.cameraToWorld = cameraMatrix(t, r, order);
-        request.camera.focal = focal_->getValueAtTime(args.time);
-        request.camera.haperture = haperture_->getValueAtTime(args.time);
-        // The vertical aperture the format's own aspect gives, pixel aspect
-        // counted, unless one is set: Nuke fits the horizontal one. The
-        // aspect is the image's own; Natron's project answers NaN from some
-        // render threads.
-        const double asked = vaperture_->getValueAtTime(args.time);
         double aspect = targets.front().image->getPixelAspectRatio();
         if (!(aspect > 0.0) || !std::isfinite(aspect)) aspect = 1.0;
-        request.camera.vaperture = asked > 0.0 ? asked : request.camera.haperture * height / (width * aspect);
-        request.camera.nearZ = near_->getValueAtTime(args.time);
-        request.camera.farZ = far_->getValueAtTime(args.time);
-        sky_->getValueAtTime(args.time, request.sky);
-        request.skyRotation = skyRotation_->getValueAtTime(args.time);
-        request.skyVisible = skyVisible_->getValueAtTime(args.time);
+        // The viewer's frames take the fewer paths, a render's (a Write
+        // node, a sequence) all of them.
+        const bool interactive = args.interactiveRenderStatus || args.renderQualityDraft;
+        athenea::ofx::FrameRequest request =
+            requestAt(args.time, static_cast<uint32_t>(width), static_cast<uint32_t>(height), aspect, interactive);
         for (const Target& target : targets) {
             const std::string server = kLayers[target.layer].server;
+            // P is made from the node's own camera; a stage camera's
+            // projection is the delegate's, and P is left empty.
+            if (server == std::string("P") && !request.stageCamera.empty()) continue;
             if (!server.empty() && std::find(request.layers.begin(), request.layers.end(), server) == request.layers.end()) {
                 request.layers.push_back(server);
             }
@@ -284,6 +385,7 @@ public:
         const OfxRectI& window = args.renderWindow;
         for (Target& target : targets) {
             const Layer& layer = kLayers[target.layer];
+            if (layer.server[0] != '\0' && frame.layers.find(layer.server) == frame.layers.end()) continue;
             const float* source = layer.server[0] != '\0'     ? frame.layers[layer.server].data()
                                   : target.layer == kDepthLayer ? frame.depth.data()
                                                                 : frame.rgba.data();
@@ -309,9 +411,81 @@ public:
                 }
             }
         }
+        // A PLATE UNDER THE RENDER, where one is wired: the frame over it,
+        // premultiplied (out = frame + (1 - alpha) * plate), in the colour
+        // only -- the other layers are the render's own.
+        if (background_ != nullptr && background_->isConnected()) {
+            std::unique_ptr<const OFX::Image> plate(background_->fetchImage(args.time));
+            if (plate && plate->getPixelDepth() == OFX::eBitDepthFloat && plate->getPixelComponentCount() == 4) {
+                for (Target& target : targets) {
+                    if (target.layer != 0 || target.image->getPixelComponentCount() != 4) continue;
+                    for (int y = window.y1; y < window.y2; ++y) {
+                        auto* row = static_cast<float*>(target.image->getPixelAddress(window.x1, y));
+                        if (row == nullptr) continue;
+                        for (int x = window.x1; x < window.x2; ++x) {
+                            const auto* under = static_cast<const float*>(plate->getPixelAddress(x, y));
+                            if (under == nullptr) continue;
+                            float* over = row + size_t(x - window.x1) * 4;
+                            const float keep = 1.0F - over[3];
+                            for (int c = 0; c < 4; ++c) over[c] += keep * under[c];
+                        }
+                    }
+                }
+            }
+        }
     }
 
 private:
+    /// The frame asked for at `time` from the knobs: the camera, the lens
+    /// (the vertical aperture from the image's own aspect unless one is set,
+    /// as Nuke fits a camera to its format), the sky, how it is drawn.
+    athenea::ofx::FrameRequest requestAt(double time, uint32_t width, uint32_t height, double aspect,
+                                         bool interactive) {
+        athenea::ofx::FrameRequest request;
+        std::string cloud;
+        cloud_->getValueAtTime(time, cloud);
+        request.cloud = cloud;
+        request.width = width;
+        request.height = height;
+        request.time = time + timeOffset_->getValueAtTime(time);
+        double t[3];
+        double r[3];
+        translate_->getValueAtTime(time, t[0], t[1], t[2]);
+        rotate_->getValueAtTime(time, r[0], r[1], r[2]);
+        int order = 4;
+        order_->getValueAtTime(time, order);
+        request.camera.cameraToWorld = cameraMatrix(t, r, order);
+        request.camera.focal = focal_->getValueAtTime(time);
+        request.camera.haperture = haperture_->getValueAtTime(time);
+        const double asked = vaperture_->getValueAtTime(time);
+        request.camera.vaperture =
+            asked > 0.0 ? asked : request.camera.haperture * height / (std::max(width, 1u) * aspect);
+        request.camera.nearZ = near_->getValueAtTime(time);
+        request.camera.farZ = far_->getValueAtTime(time);
+        sky_->getValueAtTime(time, request.sky);
+        request.skyRotation = skyRotation_->getValueAtTime(time);
+        request.skyVisible = skyVisible_->getValueAtTime(time);
+        int technique = 0;
+        technique_->getValueAtTime(time, technique);
+        request.technique = technique == 1 ? "rt" : "raster";
+        const int paths = interactive ? viewerPaths_->getValueAtTime(time) : renderPaths_->getValueAtTime(time);
+        request.pathTotal = static_cast<uint32_t>(std::max(paths, 1));
+        request.pathBounces = static_cast<uint32_t>(std::max(bounces_->getValueAtTime(time), 0));
+        request.denoise = denoise_->getValueAtTime(time) && !interactive;
+        stageCamera_->getValueAtTime(time, request.stageCamera);
+        const double shutter = motionBlur_->getValueAtTime(time);
+        if (shutter > 0.0) {
+            request.shutterOpen = -0.5 * shutter;
+            request.shutterClose = 0.5 * shutter;
+        }
+        std::string groups;
+        groups_->getValueAtTime(time, groups);
+        request.groups = groupsOf(groups);
+        request.glass = glass_->getValueAtTime(time);
+        request.lod = lod_->getValueAtTime(time);
+        return request;
+    }
+
     static void clear(OFX::Image& image, const OfxRectI& window) {
         const size_t channels = size_t(image.getPixelComponentCount());
         for (int y = window.y1; y < window.y2; ++y) {
@@ -336,6 +510,18 @@ private:
     OFX::DoubleParam*  skyRotation_ = nullptr;
     OFX::BooleanParam* skyVisible_ = nullptr;
     OFX::ChoiceParam*  outputLayer_ = nullptr;
+    OFX::ChoiceParam*  technique_ = nullptr;
+    OFX::IntParam*     viewerPaths_ = nullptr;
+    OFX::IntParam*     renderPaths_ = nullptr;
+    OFX::IntParam*     bounces_ = nullptr;
+    OFX::BooleanParam* denoise_ = nullptr;
+    OFX::StringParam*  stageCamera_ = nullptr;
+    OFX::DoubleParam*  motionBlur_ = nullptr;
+    OFX::StringParam*  groups_ = nullptr;
+    OFX::BooleanParam* glass_ = nullptr;
+    OFX::DoubleParam*  lod_ = nullptr;
+    OFX::StringParam*  shootTo_ = nullptr;
+    OFX::Clip*         background_ = nullptr;
     static std::mutex& serverLock() {
         static std::mutex lock;
         return lock;
@@ -389,12 +575,14 @@ void SplatEffectFactory::describe(OFX::ImageEffectDescriptor& desc) {
 }
 
 void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX::ContextEnum context) {
-    if (context == OFX::eContextGeneral) {
-        // General wants a source; it is optional and unused (a format comes
-        // from the project), there for hosts that offer no generator context.
+    // A plate the render is laid over, where one is wired: optional, and
+    // the format still the project's.
+    {
         OFX::ClipDescriptor* source = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
         source->addSupportedComponent(OFX::ePixelComponentRGBA);
         source->setOptional(true);
+        source->setSupportsTiles(false);
+        (void)context;
     }
     OFX::ClipDescriptor* output = desc.defineClip(kOfxImageEffectOutputClipName);
     output->addSupportedComponent(OFX::ePixelComponentRGBA);
@@ -405,9 +593,10 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     OFX::StringParamDescriptor* cloud = desc.defineStringParam(kCloud);
     cloud->setLabels("Cloud", "Cloud", "Cloud");
     cloud->setScriptName(kCloud);
-    cloud->setHint("The gaussian cloud: a .usdc or .usda holding a ParticleField (what athenea exports).");
+    cloud->setHint("What is drawn: a USD stage (.usd/.usda/.usdc: meshes, lights, gaussians), a capture (.ply, "
+                   ".splat, .spz, .sog), a .athc, a .vdb, or a neural scene (a .aths directory).");
     cloud->setStringType(OFX::eStringTypeFilePath);
-    cloud->setFilePathExists(true);
+    cloud->setFilePathExists(false);   // a .aths is a directory
     cloud->setAnimates(false);
     page->addChild(*cloud);
 
@@ -465,6 +654,107 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     visible->setAnimates(false);
     page->addChild(*visible);
 
+    // HOW THE FRAME IS DRAWN.
+    OFX::PageParamDescriptor* renderPage = desc.definePageParam("Render");
+    OFX::ChoiceParamDescriptor* technique = desc.defineChoiceParam(kTechnique);
+    technique->setLabels("Technique", "Technique", "Technique");
+    technique->setScriptName(kTechnique);
+    technique->setHint("Raster: athenea's rasteriser, a frame in milliseconds. Path traced: the stage's meshes, "
+                       "lights and gaussians path traced, the viewer's frames with Viewer paths and a render's "
+                       "with Render paths.");
+    technique->appendOption("Raster");
+    technique->appendOption("Path traced");
+    technique->setDefault(0);
+    technique->setAnimates(false);
+    renderPage->addChild(*technique);
+    const auto integer = [&](const char* name, const char* label, const char* hint, int value, int low, int high) {
+        OFX::IntParamDescriptor* param = desc.defineIntParam(name);
+        param->setLabels(label, label, label);
+        param->setScriptName(name);
+        param->setHint(hint);
+        param->setDefault(value);
+        param->setRange(low, high);
+        param->setDisplayRange(low, std::min(high, 4096));
+        param->setAnimates(false);
+        renderPage->addChild(*param);
+    };
+    integer(kViewerPaths, "Viewer paths", "paths a pixel in the viewer's frames (path traced)", 16, 1, 65536);
+    integer(kRenderPaths, "Render paths", "paths a pixel in a render's frames (path traced); also what Shoot takes",
+            256, 1, 65536);
+    integer(kBounces, "Bounces", "bounces after the first hit (path traced)", 4, 0, 64);
+    OFX::BooleanParamDescriptor* denoise = desc.defineBooleanParam(kDenoise);
+    denoise->setLabels("Denoise", "Denoise", "Denoise");
+    denoise->setScriptName(kDenoise);
+    denoise->setHint("A render's frames denoised (OIDN) once they hold their paths; the viewer's are not.");
+    denoise->setDefault(false);
+    denoise->setAnimates(false);
+    renderPage->addChild(*denoise);
+    OFX::StringParamDescriptor* stageCamera = desc.defineStringParam(kStageCamera);
+    stageCamera->setLabels("Stage camera", "Stage camera", "Stage camera");
+    stageCamera->setScriptName(kStageCamera);
+    stageCamera->setHint("A camera prim of the stage's (/World/Cam) to look through in place of the node's camera; "
+                         "empty: the node's. P is not made through a stage camera.");
+    stageCamera->setAnimates(false);
+    renderPage->addChild(*stageCamera);
+    OFX::DoubleParamDescriptor* blur = desc.defineDoubleParam(kMotionBlur);
+    blur->setLabels("Motion blur", "Motion blur", "Motion blur");
+    blur->setScriptName(kMotionBlur);
+    blur->setHint("The shutter, in frames, centred on the frame: an animated cloud's motion integrated over it. "
+                  "0: none.");
+    blur->setDefault(0.0);
+    blur->setRange(0.0, 4.0);
+    blur->setDisplayRange(0.0, 1.0);
+    blur->setAnimates(true);
+    renderPage->addChild(*blur);
+    OFX::PushButtonParamDescriptor* reload = desc.definePushButtonParam(kReload);
+    reload->setLabels("Reload", "Reload", "Reload");
+    reload->setScriptName(kReload);
+    reload->setHint("Start the render server again: every file is read anew.");
+    renderPage->addChild(*reload);
+
+    // A NEURAL SCENE (.aths): how it is drawn, and one made from here.
+    OFX::PageParamDescriptor* scenePage = desc.definePageParam("Neural scene");
+    OFX::StringParamDescriptor* groups = desc.defineStringParam(kGroups);
+    groups->setLabels("Light groups", "Light groups", "Light groups");
+    groups->setScriptName(kGroups);
+    groups->setHint("A .aths's groups of lights at their levels: NAME=LEVEL or NAME=R,G,B, separated by ';'. "
+                    "'*' names every group not named (*=0: the scene's own light alone). Light is linear: nothing "
+                    "is traced again.");
+    groups->setAnimates(true);
+    scenePage->addChild(*groups);
+    OFX::BooleanParamDescriptor* glass = desc.defineBooleanParam(kGlass);
+    glass->setLabels("Glass", "Glass", "Glass");
+    glass->setScriptName(kGlass);
+    glass->setHint("A .aths's solid glass shows what it bends and mirrors of the scene from this view.");
+    glass->setDefault(false);
+    glass->setAnimates(false);
+    scenePage->addChild(*glass);
+    OFX::DoubleParamDescriptor* lod = desc.defineDoubleParam(kLod);
+    lod->setLabels("Level of detail", "Level of detail", "Level of detail");
+    lod->setScriptName(kLod);
+    lod->setHint("A .aths cut for the view: a gaussian narrower than this many pixels is drawn in place of the finer "
+                 "ones; 0 the finest.");
+    lod->setDefault(0.0);
+    lod->setRange(0.0, 64.0);
+    lod->setDisplayRange(0.0, 8.0);
+    lod->setAnimates(false);
+    scenePage->addChild(*lod);
+    OFX::StringParamDescriptor* shootTo = desc.defineStringParam(kShootTo);
+    shootTo->setLabels("Shoot to", "Shoot to", "Shoot to");
+    shootTo->setScriptName(kShootTo);
+    shootTo->setHint("The .aths directory Shoot makes or adds to.");
+    shootTo->setStringType(OFX::eStringTypeDirectoryPath);
+    shootTo->setFilePathExists(false);
+    shootTo->setAnimates(false);
+    scenePage->addChild(*shootTo);
+    OFX::PushButtonParamDescriptor* shoot = desc.definePushButtonParam(kShoot);
+    shoot->setLabels("Shoot to .aths", "Shoot to .aths", "Shoot to .aths");
+    shoot->setScriptName(kShoot);
+    shoot->setHint("The stage in Cloud path traced from this frame's camera (Render paths, Bounces, Denoise) into "
+                   "the neural scene in Shoot to: the render's result is gaussians. The host waits until it is "
+                   "written.");
+    scenePage->addChild(*shoot);
+
     OFX::ChoiceParamDescriptor* layerChoice = desc.defineChoiceParam(kOutput);
     layerChoice->setLabels("Output", "Output", "Output");
     layerChoice->setScriptName(kOutput);
@@ -481,5 +771,5 @@ OFX::ImageEffect* SplatEffectFactory::createInstance(OfxImageEffectHandle handle
     return new SplatEffect(handle);
 }
 
-static SplatEffectFactory gFactory(kPluginId, 0, 2);
+static SplatEffectFactory gFactory(kPluginId, 0, 3);
 mRegisterPluginFactoryInstance(gFactory)

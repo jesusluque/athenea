@@ -375,7 +375,7 @@ bool RenderServer::render(const FrameRequest& request, Frame& frame, std::string
                   {"time", request.time},
                   {"width", request.width},
                   {"height", request.height},
-                  {"technique", "raster"},
+                  {"technique", request.technique},
                   {"sky", request.sky},
                   {"skyRotation", request.skyRotation},
                   {"skyVisible", request.skyVisible},
@@ -384,6 +384,25 @@ bool RenderServer::render(const FrameRequest& request, Frame& frame, std::string
         if (request.camera.vaperture > 0.0) {
             args["vaperture"] = request.camera.vaperture;
         }
+        if (request.technique == "rt") {
+            args["pathTotal"] = request.pathTotal;
+            args["pathBounces"] = request.pathBounces;
+            args["denoise"] = request.denoise;
+        }
+        if (!request.stageCamera.empty()) {
+            // The stage's own camera: its lens and its place are the stage's.
+            args.erase("xform");
+            args.erase("focal");
+            args.erase("haperture");
+            args.erase("vaperture");
+            args["camera"] = request.stageCamera;
+        }
+        if (request.shutterClose != request.shutterOpen) {
+            args["shutter"] = json::array({request.shutterOpen, request.shutterClose});
+        }
+        if (!request.groups.empty()) args["groups"] = request.groups;
+        if (request.glass) args["glass"] = true;
+        if (request.lod > 0.0) args["lod"] = request.lod;
         // A number that is not finite travels as null and is refused: say
         // which before sending (a host that hands an unset knob as NaN).
         for (const auto& [key, value] : args.items()) {
@@ -453,5 +472,31 @@ bool RenderServer::render(const FrameRequest& request, Frame& frame, std::string
     }
     return false;
 }
+
+bool RenderServer::command(const std::vector<std::string>& args, std::string& lines, std::string& error) {
+    lines.clear();
+    if (!impl_->alive() && !impl_->start(error)) {
+        return false;
+    }
+    json call{{"jsonrpc", "2.0"},
+              {"id", impl_->nextId++},
+              {"method", "tools/call"},
+              {"params", {{"name", "athenea"}, {"arguments", {{"args", args}}}}}};
+    json reply;
+    if (!impl_->call(call, reply, error)) {
+        impl_->stop();
+        return false;
+    }
+    if (reply.contains("content") && reply["content"].is_array() && !reply["content"].empty()) {
+        lines = reply["content"][0].value("text", std::string{});
+    }
+    if (reply.value("isError", false)) {
+        error = lines.empty() ? std::string("the command failed") : lines;
+        return false;
+    }
+    return true;
+}
+
+void RenderServer::restart() { impl_->stop(); }
 
 }   // namespace athenea::ofx

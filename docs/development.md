@@ -677,7 +677,9 @@ read.
 ### 4.6 A CLI subcommand
 
 `apps/athenea/src/Cmd<Name>.cpp` with a `void add<Name>(CLI::App&)`, declared in
-`Commands.h` and called from `main.cpp`. Options are registered on the
+`Commands.h` and called from `main.cpp`; the file goes into the
+`athenea_commands` library (`apps/athenea/CMakeLists.txt`), which the
+`athenea` program is `main.cpp` over and `athenea-mcp` links too. Options are registered on the
 subcommand and read in its callback; an error is printed to stderr and the
 callback throws `CLI::RuntimeError(1)`. Then document it: an option that is
 not in [`operations.md`](operations.md) does not exist for whoever runs the
@@ -686,10 +688,11 @@ engine.
 A command prints through `cli::out` and `cli::err` (`Output.h`), printf's
 format, not `std::printf`: in the binary they are stdout and stderr, and run
 inside another program they go to that host's sink. `athenea mesh2splat`,
-`athenea flatten` and `athenea compare` are built into hdAthenea as well
-when `ATHENEA_HYDRA_COMMANDS` is on (the default for the Blender build):
-`Embedded.cpp` exports `athenea_embedded_abi()` (2), and
-`athenea_mesh2splat`, `athenea_flatten` and `athenea_compare`, each
+`athenea flatten`, `athenea compare`, `athenea neural-scene` and `athenea
+aofx` are built into hdAthenea as well when `ATHENEA_HYDRA_COMMANDS` is on
+(the default for the Blender build): `Embedded.cpp` exports
+`athenea_embedded_abi()` (3), and `athenea_mesh2splat`, `athenea_flatten`,
+`athenea_compare`, `athenea_neural_scene` and `athenea_aofx`, each
 `(argc, argv, sink, user)`: the command's arguments without `athenea
 <command>`, its exit code back (2 when another command is already running,
 4 when it was stopped), its lines to `sink(error, text, user)`.

@@ -5,7 +5,9 @@
 // answer about the frame the caller just rendered.
 #pragma once
 
+#include <functional>
 #include <map>
+#include <vector>
 #include <memory>
 #include <string>
 
@@ -41,6 +43,14 @@ struct Session {
     uint32_t                            lastHeight = 0;
     double                              lastTime = 0.0;
     std::string                         lastCamera;
+    /// The file the caller named as the stage, where it was not one: a
+    /// capture, a .athc, a .vdb or a .aths (resolveStage). `stage` is then
+    /// the stage made for it, or the .aths itself.
+    std::filesystem::path               asked;
+    /// Runs an `athenea` command in this process (athenea-mcp sets it to the
+    /// commands library's runEmbedded): its arguments without "athenea",
+    /// its lines back. Null in a server made without it (the tests).
+    std::function<int(const std::vector<std::string>&, std::string&)> runCommand;
 
     [[nodiscard]] bool open() const noexcept { return renderer != nullptr; }
 };

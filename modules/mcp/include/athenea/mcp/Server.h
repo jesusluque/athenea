@@ -16,10 +16,12 @@
 // rather than spawn `athenea stage` in a loop.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "athenea/core/Result.h"
 
@@ -42,6 +44,13 @@ public:
     [[nodiscard]] std::optional<std::string> handle(std::string_view message);
 
     [[nodiscard]] bool isInitialised() const noexcept;
+
+    /// What runs an `athenea` command in the server's process: its arguments
+    /// without "athenea" in, its exit code out and its lines into the string.
+    /// The `athenea` tool, the captures a stage is made from and the .aths
+    /// frames go through it; without one they answer that they cannot.
+    using CommandRunner = std::function<int(const std::vector<std::string>&, std::string&)>;
+    void setCommandRunner(CommandRunner runner);
 
 private:
     struct Impl;

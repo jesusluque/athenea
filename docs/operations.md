@@ -3208,7 +3208,7 @@ Standard output carries protocol only; logging goes to standard error.
 
 | Tool | What it does |
 |---|---|
-| `open_stage` | open a stage and keep it; answers with its cameras, up axis and time range |
+| `open_stage` | open a stage and keep it; answers with its cameras, up axis and time range. A file that is not a stage is opened as one (below) |
 | `stage_tree` | what is under a prim path: name, type, whether it has children |
 | `variants` | the variant sets the stage carries, and makes a selection |
 | `device_info` | the GPU opened and what it can do |
@@ -3222,6 +3222,20 @@ Standard output carries protocol only; logging goes to standard error.
 | `stream_open` | a live stream another process feeds; answers `{"ring", "bytes"}`, the shared memory to write pages into |
 | `stream_commit` | one epoch's pages, each named by where it lies in the ring |
 | `stream_close` | closes the stream and removes its ring |
+| `athenea` | `{args}`: an athenea command run in the server's process, as `athenea <args...>` -- `neural-scene` (`shoot`, `render`, `info`, `export`), `aofx` (`list`, `run`), `convert`, `flatten`, `mesh2splat`, `vdb2splat`, `compare`; answers its lines and exit code. One at a time |
+
+**What a stage may be.** `open_stage`, `render` and every tool that takes
+`stage` open a USD stage as it is, and make a stage of any other file athenea
+reads, once (kept in the temporary directory's `athenea-mcp-stages`, named by
+the file's path, size and time, so a file changed on disk is made again):
+
+| File | Drawn as |
+|---|---|
+| `.usd`, `.usda`, `.usdc`, `.usdz` | itself |
+| `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | a `.usdc` ParticleField written by `athenea convert` in the server's process |
+| `.athc` | a ParticleField streaming it (`AtheneaStreamedAssetAPI`): its levels of detail and budget are the delegate's |
+| `.vdb` | a `Volume` whose `density` field is the file's `density` grid |
+| `.aths` (a directory) | not a stage: each `render` is `athenea neural-scene render` through the camera asked for (`xform` and the lens, `eye`/`target`/`up`, or one of the scene's `camera`s), with the scene's `groups` (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` and `snapshot`. A `raw` frame carries its colour and depth (the scene has no P and no Cryptomatte: those layers come back empty). The other stage tools refuse a scene |
 
 **A live stream from another process.** A stage names the stream in an
 `AtheneaLiveSourceAPI` prim (§4.3); a producer that is not in the server's
@@ -3304,11 +3318,14 @@ something in the picture. `settings` says what the session currently holds.
 
 ### 6.1 The OpenFX plugin — Athenea 3DGS in Nuke and Natron
 
-`Athenea.ofx.bundle` is a gaussian cloud drawn by athenea's rasteriser as an
-OpenFX generator, for a compositor: a node **Athenea 3DGS** (group *Athenea*)
-with no input, which draws one cloud through its camera at the project's
-format and the frame's time, as linear premultiplied RGBA floats, and its
-layers. It is built on Natron's OpenFX (`third_party/openfx`), whose support
+`Athenea.ofx.bundle` is athenea as a renderer inside a compositor: a node
+**Athenea 3DGS** (group *Athenea*) that draws a stage -- its meshes, lights and
+gaussians -- or any file athenea reads (§6, *What a stage may be*: captures,
+`.athc`, `.vdb`, a neural scene `.aths`) through its camera at the project's
+format and the frame's time, rasterised or path traced, as linear
+premultiplied RGBA floats, and its layers; over a plate when one is wired to
+its optional input. It also makes a neural scene from its view (*Shoot to
+.aths*). It is built on Natron's OpenFX (`third_party/openfx`), whose support
 library carries the multi-plane extension. It is built
 with `ATHENEA_BUILD_OFX` (on by default; macOS and Linux) into
 `<build>/ofx/Athenea.ofx.bundle`.
@@ -3328,7 +3345,7 @@ macOS `/Library/OFX/Plugins`, or a directory in `OFX_PLUGIN_PATH`.
 
 | Parameter | Value | Default | Notes |
 |---|---|---|---|
-| `cloud` | file | none | a `.usdc` or `.usda` holding the cloud (a `ParticleField3DGaussianSplat`, as `athenea convert`, `athenea mesh2splat` and the exports write). Empty draws nothing |
+| `cloud` | file or directory | none | what is drawn: a USD stage, a capture (`.ply`, `.splat`, `.spz`, `.sog`), a `.athc`, a `.vdb`, or a neural scene (a `.aths` directory). Empty draws nothing |
 | `translate` | 3 numbers | `0 0 5` | where the camera stands, in the cloud's units |
 | `rotate` | 3 numbers, degrees | `0 0 0` | about x, y and z |
 | `rot_order` | `XYZ` … `ZYX` | `ZXY` | the order the rotations apply in, the first letter first; ZXY is Nuke's default |
@@ -3341,6 +3358,29 @@ macOS `/Library/OFX/Plugins`, or a directory in `OFX_PLUGIN_PATH`.
 | `sky_rotation` | degrees | `0` | about the stage's up axis |
 | `sky_visible` | on/off | on | off leaves the background transparent, to merge over a plate; the sky still lights |
 | `output` | `rgba`, `depth`, `P`, `CryptoObject00` … `02` | `rgba` | the layer shown in RGBA by a host that takes no planes; `depth` is the view z in every channel |
+| `technique` | `Raster`, `Path traced` | `Raster` | page *Render*. Path traced: the stage's meshes, lights and gaussians, each pixel to its paths |
+| `viewer_paths` | 1–65536 | `16` | paths a pixel in the viewer's frames (the host's interactive or draft renders) |
+| `render_paths` | 1–65536 | `256` | paths a pixel in a render's frames (a Write node, a sequence); also what *Shoot* traces |
+| `bounces` | 0–64 | `4` | bounces after the first hit |
+| `denoise` | on/off | off | a render's frames denoised (OIDN) once whole; never the viewer's |
+| `stage_camera` | prim path | empty | a camera of the stage's in place of the node's; P is not made through it |
+| `motion_blur` | frames, 0–4 | `0` | the shutter, centred on the frame: an animated cloud's motion integrated over it |
+| `reload` | button | | the server started again: every file read anew |
+| `groups` | text | empty | page *Neural scene*. A `.aths`'s groups of lights, `NAME=LEVEL` or `NAME=R,G,B`, separated by `;`; `*` names every group not named |
+| `glass` | on/off | off | a `.aths`'s solid glass shows what it bends and mirrors from this view |
+| `lod` | pixels | `0` | a `.aths` cut for the view; 0 the finest |
+| `shoot_to` | directory | empty | the `.aths` *Shoot* makes or adds to |
+| `shoot` | button | | the stage in `cloud` path traced from this frame's camera into `shoot_to` (`athenea neural-scene shoot`, `render_paths`, `bounces`, `denoise`, the project's size): the render's result is gaussians. The host waits until it is written |
+
+**Viewer and render.** A path traced node draws the viewer's frames with
+`viewer_paths` and undenoised, and a render's with `render_paths`: the host
+says which (OpenFX's interactive render status and draft quality). The
+server keeps the stage open between frames, so a frame after the first costs
+its own paths only.
+
+**A plate.** The node's one input is optional; wired, the render is laid over
+it (premultiplied: `out = render + (1 − alpha) · plate`) in the colour layer,
+and the format stays the project's.
 
 The camera is built as Nuke builds a Camera node's: the rotations in the
 order chosen, then the translation, looking down −z with +y up. A Camera
