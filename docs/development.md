@@ -743,7 +743,7 @@ Nineteen binaries, one per area, all under `tests/`.
 | `athenea_volume_tests` | volumes |
 | `athenea_usd_tests` | the delegate end to end |
 | `athenea_storm_oracle_tests` | Storm as the geometry oracle; its own process and device, and `HDX_MSAA_SAMPLE_COUNT=1` |
-| `athenea_mcp_tests` | the JSON-RPC server and its tools |
+| `athenea_mcp_tests` | the JSON-RPC server and its tools; `[formats]`: a capture, a `.athc` and a `.aths` drawn as the stage or command they are made through |
 | `athenea_host_tests` | the plugin through `UsdImagingGLEngine`; **links no `athenea::usd` on purpose** |
 | `athenea_view_tests` | the viewer; label `display` |
 | `athenea_gpu_host_tests` | gpe adopting slang-rhi's device; label `gpe` |

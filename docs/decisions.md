@@ -26377,7 +26377,11 @@ Branch `dcc-render`: `neural` (which holds `blender` and nearly all of `lod-stag
 
 ### How it is checked
 
-`athenea_mcp_tests` pass (230 assertions, Metal, M5 Pro). Through `athenea_ofx_host` (a host without planes, as Nuke)
+`athenea_mcp_tests` pass (369 assertions in 13 cases, Metal, M5 Pro), among them three new ones (`[formats]`):
+a PLY capture of the test's own drawn through the server equals the stage `athenea convert` makes of it (8-bit p99 0,
+max 0, by the device's Measure) and is made once; a `.athc` of it draws within p99 2; a stage shot into a `.aths`
+through the `athenea` tool is drawn by the server, through a compositor's matrix, as `neural-scene render` draws it by
+eye and target (p99 0, max 0). `athenea_aofx_tests` pass. Through `athenea_ofx_host` (a host without planes, as Nuke)
 at 640×360: the glass pawn rasterised and path traced (64 paths, 4 bounces), a loose `.spz` and a `.aths`
 (`d_chrome`) each write their frame; through JSON-RPC a `.spz` is made into a stage once (19 s with the conversion, 84
 ms a frame after) and a `.aths` renders in 1.3–4.3 s a frame (the scene read each call).

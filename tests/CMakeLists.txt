@@ -189,8 +189,9 @@ set_target_properties(athenea_storm_oracle_tests PROPERTIES CXX_VISIBILITY_PRESE
                       BUILD_RPATH "${SLANG_ROOT}/lib;${ATHENEA_USD_ROOT}/lib")
 
 athenea_test(athenea_mcp_tests
-    SOURCES mcp/test_mcp.cpp mcp/test_mcp_live_qa.cpp $<$<BOOL:${ATHENEA_HAVE_SPZ}>:mcp/test_mcp_live.cpp>
-    LIBS athenea::mcp nlohmann_json::nlohmann_json)
+    SOURCES mcp/test_mcp.cpp mcp/test_mcp_live_qa.cpp mcp/test_mcp_formats.cpp
+            $<$<BOOL:${ATHENEA_HAVE_SPZ}>:mcp/test_mcp_live.cpp>
+    LIBS athenea::mcp athenea::commands nlohmann_json::nlohmann_json)
 if(ATHENEA_HAVE_SPZ)
     target_link_libraries(athenea_mcp_tests PRIVATE athenea_spz)
 endif()
