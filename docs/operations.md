@@ -3485,6 +3485,12 @@ pixel, as `athenea stage` does; `render`'s `meshAntialias` (0, 4, 8, 16) asks
 for another count. A `raw` frame (the node's) asks for no id output it was not
 asked for, since ids are drawn at one sample a pixel.
 
+**Pages.** *Athenea*: `cloud`, `time_offset`, `output`. *Camera*: `translate`,
+`rotate`, `rot_order`, `focal`, `haperture`, `vaperture`, `near`, `far`,
+`stage_camera`, `eye_separation`. *HDR*: `sky`, `sky_rotation`, `sky_visible`.
+*Render*: `technique`, the paths, `bounces`, `denoise`, `motion_blur`,
+`reload`. *Neural scene*: `groups`, `glass`, `lod`, `shoot_to`, `shoot`.
+
 **Viewer and render.** A path traced node draws the viewer's frames with
 `viewer_paths` and undenoised, and a render's with `render_paths`: the host
 says which (OpenFX's interactive render status and draft quality). The

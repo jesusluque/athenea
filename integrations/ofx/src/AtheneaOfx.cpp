@@ -607,13 +607,16 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     cloud->setAnimates(false);
     page->addChild(*cloud);
 
+    // THE CAMERA, a page of its own: the knobs a Camera node's are linked to.
+    OFX::PageParamDescriptor* cameraPage = desc.definePageParam("Camera");
+
     OFX::Double3DParamDescriptor* translate = desc.defineDouble3DParam(kTranslate);
     translate->setLabels("Translate", "Translate", "Translate");
     translate->setScriptName(kTranslate);
     translate->setHint("Where the camera stands, in the cloud's units (link a Camera node's translate).");
     translate->setDefault(0.0, 0.0, 5.0);
     translate->setDoubleType(OFX::eDoubleTypePlain);
-    page->addChild(*translate);
+    cameraPage->addChild(*translate);
 
     OFX::Double3DParamDescriptor* rotate = desc.defineDouble3DParam(kRotate);
     rotate->setLabels("Rotate", "Rotate", "Rotate");
@@ -621,7 +624,7 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     rotate->setHint("The camera's rotation in degrees about x, y and z (link a Camera node's rotate).");
     rotate->setDefault(0.0, 0.0, 0.0);
     rotate->setDoubleType(OFX::eDoubleTypeAngle);
-    page->addChild(*rotate);
+    cameraPage->addChild(*rotate);
 
     OFX::ChoiceParamDescriptor* order = desc.defineChoiceParam(kRotOrder);
     order->setLabels("Rotation order", "Rotation order", "Rotation order");
@@ -630,18 +633,20 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     for (const char* name : kOrders) order->appendOption(name);
     order->setDefault(4);
     order->setAnimates(false);
-    page->addChild(*order);
+    cameraPage->addChild(*order);
 
-    number(desc, *page, kFocal, "Focal length", "mm (link a Camera node's focal)", 50.0, 5.0, 300.0);
-    number(desc, *page, kHaperture, "Horizontal aperture", "mm (link a Camera node's haperture)", 24.576, 1.0, 100.0);
-    number(desc, *page, kVaperture, "Vertical aperture",
+    number(desc, *cameraPage, kFocal, "Focal length", "mm (link a Camera node's focal)", 50.0, 5.0, 300.0);
+    number(desc, *cameraPage, kHaperture, "Horizontal aperture", "mm (link a Camera node's haperture)", 24.576, 1.0, 100.0);
+    number(desc, *cameraPage, kVaperture, "Vertical aperture",
            "mm; 0 takes the format's aspect, as Nuke fits a camera to its format", 0.0, 0.0, 100.0);
-    number(desc, *page, kNear, "Near", "near clipping plane, scene units", 0.1, 0.001, 10.0);
-    number(desc, *page, kFar, "Far", "far clipping plane, scene units", 10000.0, 1.0, 100000.0);
+    number(desc, *cameraPage, kNear, "Near", "near clipping plane, scene units", 0.1, 0.001, 10.0);
+    number(desc, *cameraPage, kFar, "Far", "far clipping plane, scene units", 10000.0, 1.0, 100000.0);
     number(desc, *page, kTimeOffset, "Time offset",
            "added to the frame number to give the cloud's USD time (an animated, skinned cloud)", 0.0, -1000.0,
            1000.0);
 
+    // THE HDR, a page of its own: the image every dome of the stage takes.
+    OFX::PageParamDescriptor* hdrPage = desc.definePageParam("HDR");
     OFX::StringParamDescriptor* sky = desc.defineStringParam(kSky);
     sky->setLabels("Sky", "Sky", "Sky");
     sky->setScriptName(kSky);
@@ -650,8 +655,8 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     sky->setStringType(OFX::eStringTypeFilePath);
     sky->setFilePathExists(true);
     sky->setAnimates(false);
-    page->addChild(*sky);
-    number(desc, *page, kSkyRotation, "Sky rotation", "degrees the sky turns about the stage's up axis", 0.0, -180.0,
+    hdrPage->addChild(*sky);
+    number(desc, *hdrPage, kSkyRotation, "Sky rotation", "degrees the sky turns about the stage's up axis", 0.0, -180.0,
            180.0);
     OFX::BooleanParamDescriptor* visible = desc.defineBooleanParam(kSkyVisible);
     visible->setLabels("Sky visible", "Sky visible", "Sky visible");
@@ -659,7 +664,7 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     visible->setHint("Off: the background is transparent, to merge over a plate; the sky still lights the cloud.");
     visible->setDefault(true);
     visible->setAnimates(false);
-    page->addChild(*visible);
+    hdrPage->addChild(*visible);
 
     // HOW THE FRAME IS DRAWN.
     OFX::PageParamDescriptor* renderPage = desc.definePageParam("Render");
@@ -702,7 +707,7 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     stageCamera->setHint("A camera prim of the stage's (/World/Cam) to look through in place of the node's camera; "
                          "empty: the node's. P is not made through a stage camera.");
     stageCamera->setAnimates(false);
-    renderPage->addChild(*stageCamera);
+    cameraPage->addChild(*stageCamera);
     OFX::DoubleParamDescriptor* blur = desc.defineDoubleParam(kMotionBlur);
     blur->setLabels("Motion blur", "Motion blur", "Motion blur");
     blur->setScriptName(kMotionBlur);
@@ -722,7 +727,7 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     eyes->setRange(0.0, 1000.0);
     eyes->setDisplayRange(0.0, 1.0);
     eyes->setAnimates(true);
-    renderPage->addChild(*eyes);
+    cameraPage->addChild(*eyes);
     OFX::PushButtonParamDescriptor* reload = desc.definePushButtonParam(kReload);
     reload->setLabels("Reload", "Reload", "Reload");
     reload->setScriptName(kReload);

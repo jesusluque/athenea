@@ -3606,6 +3606,13 @@ cuatro muestras por píxel, como `athenea stage`; `meshAntialias` de `render`
 salida de ids que no se le haya pedido, porque los ids se dibujan con una
 muestra por píxel.
 
+**Páginas.** *Athenea*: `cloud`, `time_offset`, `output`. *Camera*:
+`translate`, `rotate`, `rot_order`, `focal`, `haperture`, `vaperture`,
+`near`, `far`, `stage_camera`, `eye_separation`. *HDR*: `sky`,
+`sky_rotation`, `sky_visible`. *Render*: `technique`, los caminos, `bounces`,
+`denoise`, `motion_blur`, `reload`. *Neural scene*: `groups`, `glass`, `lod`,
+`shoot_to`, `shoot`.
+
 **Visor y render.** Un nodo con path tracing dibuja los frames del visor con
 `viewer_paths` y sin quitar el ruido, y los de un render con `render_paths`:
 el host dice cuál es cuál (el estado de render interactivo y la calidad de
