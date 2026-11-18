@@ -26388,7 +26388,8 @@ max 0, by the device's Measure) and is made once; a `.athc` of it draws within p
 through the `athenea` tool is drawn by the server, through a compositor's matrix, as `neural-scene render` draws it by
 eye and target (p99 0, max 0); the same capture as a `.athz` draws as its `.athc` (p99 0); three captures encoded
 into a `.athv` (`video-encode`, VideoToolbox here) draw frame 0 and frame 2 apart and frame 0 asked again as before
-(`[video]`, skipped where there is no hardware encoder). `athenea_aofx_tests` and
+(`[video]`, skipped where there is no hardware encoder; it passes on ixwin with NVENC too, where the whole MCP
+binary passes, 297 assertions). `athenea_aofx_tests` and
 `athenea_lod_tests "[athz]"` (4683 assertions) pass. The node against `athenea stage` through the same stage camera (`ofx_node_against_stage_*`, a lit
 square at 320×180): p99 0 and max 0, rasterised and path traced. Two things that test found: the bundle carried the
 server as it was when the plugin last linked -- a server rebuilt alone did not reach it, nor did shaders or effects --
