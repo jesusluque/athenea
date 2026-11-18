@@ -3334,7 +3334,7 @@ the file's path, size and time, so a file changed on disk is made again):
 | `.usd`, `.usda`, `.usdc`, `.usdz` | itself |
 | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | a `.usdc` ParticleField written by `athenea convert` in the server's process |
 | `.athc`, `.athz` | a ParticleField streaming it (`AtheneaStreamedAssetAPI`): its levels of detail and budget are the delegate's (a `.athz`'s pages decoded on the device) |
-| `.athv` | the frame the request's `time` rounds to (from 0), a `.usdc` written by `athenea video-decode`; a frame not yet made is decoded with the 23 after it (`--through`), so a sequence played forward decodes the video once every 24 frames |
+| `.athv` | the frame the request's `time` rounds to (from 0): each frame a `.usdc` written by `athenea video-decode` (a frame not yet made decoded with the 23 after it, `--through`, so a sequence played forward decodes the video once every 24 frames), and the video one stage holding a variant a decoded frame, selected a frame on the stage kept open (written and opened again only when a decode adds frames) |
 | `.vdb` | a `Volume` whose `density` field is the file's `density` grid, scattering (`athenea:albedo` 0.8, `athenea:densityScale` 1) under the default sky and sun |
 | `.aths` (a directory) | not a stage: each `render` is `athenea neural-scene render` through the camera asked for (`xform` and the lens, `eye`/`target`/`up`, or one of the scene's `camera`s), with the scene's `groups` (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` and `snapshot`. A `raw` frame carries its colour and depth (the scene has no P and no Cryptomatte: those layers come back empty). The other stage tools refuse a scene |
 

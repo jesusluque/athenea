@@ -154,24 +154,61 @@ Result<std::filesystem::path> resolveStage(Session& session, const std::filesyst
     if (kind == ".athv") {
         const long frame = std::max(0L, std::lround(time));
         const std::filesystem::path made = madeStagePath(file, ("-f" + std::to_string(frame) + ".usdc").c_str());
-        if (std::filesystem::exists(made)) return made;
-        if (!session.runCommand) {
-            return Error::make(ErrorCode::Unsupported, "'{}': a video is drawn through `athenea video-decode`, which "
-                               "this server was made without", file.string());
+        if (!std::filesystem::exists(made)) {
+            if (!session.runCommand) {
+                return Error::make(ErrorCode::Unsupported, "'{}': a video is drawn through `athenea video-decode`, "
+                                   "which this server was made without", file.string());
+            }
+            // The frame and the 23 after it in one decode (a picture is coded
+            // against the ones before it): a sequence played forward decodes
+            // the video from its start once every 24 frames, not once a frame.
+            std::string pattern = made.string();
+            pattern.replace(pattern.rfind("-f" + std::to_string(frame) + ".usdc"),
+                            3 + std::to_string(frame).size() + 4, "-f{frame}.usdc");
+            std::string lines;
+            const int code = session.runCommand({"video-decode", absolute, "--frame", std::to_string(frame),
+                                                 "--through", std::to_string(frame + 23), "-o", pattern}, lines);
+            if (code != 0) {
+                return Error::make(ErrorCode::IoFailure, "'{}' frame {}: {}", file.string(), frame, lines);
+            }
         }
-        // The frame and the 23 after it in one decode (a picture is coded
-        // against the ones before it): a sequence played forward decodes the
-        // video from its start once every 24 frames, not once a frame.
-        std::string pattern = made.string();
-        pattern.replace(pattern.rfind("-f" + std::to_string(frame) + ".usdc"),
-                        3 + std::to_string(frame).size() + 4, "-f{frame}.usdc");
-        std::string lines;
-        const int code = session.runCommand({"video-decode", absolute, "--frame", std::to_string(frame), "--through",
-                                             std::to_string(frame + 23), "-o", pattern}, lines);
-        if (code != 0) {
-            return Error::make(ErrorCode::IoFailure, "'{}' frame {}: {}", file.string(), frame, lines);
+        // THE VIDEO AS ONE STAGE: a cloud whose variant set `frame` holds a
+        // variant a decoded frame, each referencing its .usdc. A frame is then
+        // a variant selected on the stage kept open (a resync of one prim),
+        // not a stage opened; the stage is written again, and opened again,
+        // only when a decode has added frames to it.
+        const std::string stem = made.filename().string().substr(0, made.filename().string().rfind("-f"));
+        std::vector<std::pair<long, std::filesystem::path>> frames;
+        std::error_code listed;
+        for (const auto& entry : std::filesystem::directory_iterator(made.parent_path(), listed)) {
+            const std::string name = entry.path().filename().string();
+            if (name.rfind(stem + "-f", 0) == 0 && entry.path().extension() == ".usdc") {
+                frames.emplace_back(std::atol(name.c_str() + stem.size() + 2), entry.path());
+            }
         }
-        return made;
+        std::sort(frames.begin(), frames.end());
+        const std::filesystem::path video = made.parent_path() / (stem + "-video.usda");
+        session.videoVariant = "f" + std::to_string(frame);
+        session.videoReopen = frames.size() != session.videoFrames || !std::filesystem::exists(video);
+        if (session.videoReopen) {
+            std::string text = "#usda 1.0\n(\n    defaultPrim = \"World\"\n)\n\ndef Xform \"World\"\n{\n"
+                               "    def Xform \"Cloud\" (\n        variants = {\n            string frame = \"" +
+                               session.videoVariant + "\"\n        }\n        prepend variantSets = \"frame\"\n    )\n"
+                               "    {\n        variantSet \"frame\" = {\n";
+            // Each variant a prim of its own name: a frame selected is one
+            // prim gone and another come, which the delegate draws anew (the
+            // same prim with its reference swapped kept its cloud).
+            for (const auto& [index, path] : frames) {
+                const std::string name = std::to_string(index);
+                text += "            \"f" + name + "\" {\n                def Xform \"F" + name +
+                        "\" (\n                    prepend references = @" + path.generic_string() +
+                        "@</World>\n                ) {\n                }\n            }\n";
+            }
+            text += "        }\n    }\n}\n";
+            ATHENEA_TRY(writeLayer(video, text));
+            session.videoFrames = frames.size();
+        }
+        return video;
     }
     if (kind == ".vdb") {
         const std::filesystem::path made = madeStagePath(file, ".usda");
@@ -209,13 +246,22 @@ Result<void> ensureStage(Session& session, const json& args, bool sceneToo = fal
             session.asked = path;
             return ok();
         }
-        if (session.stage != *resolved || !session.open()) {
+        if (kindOf(path) == ".athv" && session.stage == *resolved && session.open() && !session.videoReopen) {
+            // Another frame of the video already open: its variant.
+            ATHENEA_TRY(session.renderer->setVariantSelection("/World/Cloud", "frame", session.videoVariant));
+            session.asked = path;
+            return ok();
+        }
+        if (session.stage != *resolved || !session.open() || (kindOf(path) == ".athv" && session.videoReopen)) {
             auto opened = usd::StageRenderer::open(*resolved);
             if (!opened) return std::move(opened).error();
             session.renderer = std::move(*opened);
             // Meshes' edges resolved from four samples a pixel, as `athenea
             // stage` draws them (`meshAntialias` asks for another count).
             session.renderer->setMeshAntialias(4);
+            if (kindOf(path) == ".athv") {
+                ATHENEA_TRY(session.renderer->setVariantSelection("/World/Cloud", "frame", session.videoVariant));
+            }
             session.stage = *resolved;
         }
         session.asked = path;

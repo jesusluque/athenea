@@ -53,14 +53,14 @@ fs::path scratch(const std::string& name) {
 }
 
 /// A capture of the test's own: a grid of gaussians in front of the camera,
-/// each its own colour, as INRIA's PLY lays one out.
-fs::path writeCapture() {
-    const fs::path path = scratch("grid.ply");
+/// each its own colour, as INRIA's PLY lays one out; `shift` moves it in x.
+fs::path writeCapture(const std::string& name = "grid.ply", float shift = 0.0F) {
+    const fs::path path = scratch(name);
     std::vector<float> records;
     for (int y = 0; y < 12; ++y) {
         for (int x = 0; x < 16; ++x) {
             float g[62] = {};
-            g[0] = -0.75F + 0.1F * static_cast<float>(x);
+            g[0] = -0.75F + 0.1F * static_cast<float>(x) + shift;
             g[1] = -0.55F + 0.1F * static_cast<float>(y);
             g[2] = -3.0F;
             g[6] = 1.5F * static_cast<float>(x) / 15.0F - 0.5F;   // f_dc: SH DC
@@ -213,4 +213,38 @@ TEST_CASE("a neural scene is shot through the server and drawn as neural-scene r
     // The stage tools are a stage's: a scene is refused by them, by name.
     const json tree = call(server, "stage_tree", json{{"stage", scene.string()}});
     CHECK(tree["result"].value("isError", false));
+}
+
+TEST_CASE("a .athv is drawn at its frame, a frame a variant of one stage", "[mcp][gpu][formats][video]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!gpu->device->caps().rasterization) SKIP("no rasterisation on this device");
+    mcp::Server server;
+    withCommands(server);
+    // Three frames of the grid, moving right, as a video.
+    const fs::path video = scratch("grid.athv");
+    fs::remove(video);
+    json encode = json{{"args", {"video-encode", writeCapture("grid0.ply", 0.0F).string(),
+                                 writeCapture("grid1.ply", 0.2F).string(), writeCapture("grid2.ply", 0.4F).string(),
+                                 "--each-a-frame", "-o", video.string()}}};
+    const json encoded = call(server, "athenea", encode);
+    if (encoded["result"].value("isError", false) || !fs::exists(video)) {
+        SKIP("no hardware HEVC encoder here: " + textOf(encoded));
+    }
+    const auto frame = [&](int k, const char* name) {
+        const fs::path out = scratch(name);
+        const json drawn = call(server, "render", json{{"stage", video.string()}, {"time", k}, {"width", 160},
+                                                       {"height", 120}, {"xform", kIdentity},
+                                                       {"output", out.string()}});
+        INFO(textOf(drawn));
+        REQUIRE_FALSE(drawn["result"].value("isError", false));
+        return out;
+    };
+    const fs::path first = frame(0, "video_f0.exr");
+    const fs::path last = frame(2, "video_f2.exr");
+    const fs::path again = frame(0, "video_f0_again.exr");
+    // The grid moved between the frames; frame 0 asked again is frame 0.
+    CHECK(compared(server, first, last).first > 0);
+    const auto [p99, max] = compared(server, first, again);
+    CHECK(p99 == 0);
+    CHECK(max == 0);
 }

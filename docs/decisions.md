@@ -26386,7 +26386,9 @@ since: a `.athz` streams through its own `AthzSource` store, the other streamed 
 a PLY capture of the test's own drawn through the server equals the stage `athenea convert` makes of it (8-bit p99 0,
 max 0, by the device's Measure) and is made once; a `.athc` of it draws within p99 2; a stage shot into a `.aths`
 through the `athenea` tool is drawn by the server, through a compositor's matrix, as `neural-scene render` draws it by
-eye and target (p99 0, max 0); the same capture as a `.athz` draws as its `.athc` (p99 0). `athenea_aofx_tests` and
+eye and target (p99 0, max 0); the same capture as a `.athz` draws as its `.athc` (p99 0); three captures encoded
+into a `.athv` (`video-encode`, VideoToolbox here) draw frame 0 and frame 2 apart and frame 0 asked again as before
+(`[video]`, skipped where there is no hardware encoder). `athenea_aofx_tests` and
 `athenea_lod_tests "[athz]"` (4683 assertions) pass. The node against `athenea stage` through the same stage camera (`ofx_node_against_stage_*`, a lit
 square at 320×180): p99 0 and max 0, rasterised and path traced. Two things that test found: the bundle carried the
 server as it was when the plugin last linked -- a server rebuilt alone did not reach it, nor did shaders or effects --
@@ -26440,7 +26442,11 @@ family (fixed since, and its tests and `volume_ply_*` pass there) and the same t
   10 takes 17.8 s (the 24 decoded, the server started) and frames 11 and 12 2.3 s each (a test host started anew
   each frame, the stages already made). On the Mac (VideoToolbox) through the server: frame 5 in 3.3 s (frames 5-28 made in one
   decode), frames 6 and 7 in 1.4-1.5 s each, nearly all of it a new stage opened a frame (the frame itself 22-27 ms);
-  a stage kept open with its cloud's layer swapped would leave the 27 ms.
+  So the video is one stage: a cloud with a variant set `frame`, a variant a decoded frame, each a prim of its own name
+  referencing that frame's `.usdc`, selected a frame on the stage kept open, and written and opened again only when a
+  decode has added frames. Frames 6 and 7 after 5: 52 and 26 ms (were 1.4-1.5 s); frame 7 drawn this way equals frame 7
+  opened alone (p99 0, max 0), and frame 5 asked again equals frame 5. One variant whose prim kept its name and swapped
+  its reference drew the first frame for every other: a frame is a prim gone and another come.
 - The Nuke menu is untested (no Nuke on the machines).
 
 ### Blender: neural scenes, every cloud in, the effects
