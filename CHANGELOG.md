@@ -8,6 +8,29 @@ merged work; a patch version fixes what a minor one shipped.
 
 ## Unreleased
 
+- **athenea renders inside Nuke and Natron.** The OpenFX node draws a whole
+  stage -- meshes, lights, gaussians -- rasterised or path traced (the
+  viewer's frames with fewer paths than a render's), through its own camera
+  or one of the stage's, with motion blur, stereo views and a plate under it,
+  and draws any file athenea reads: USD, `.ply`/`.splat`/`.spz`/`.sog`,
+  `.athc`, `.athz`, a `.athv` video at its frame, a `.vdb`, and a neural
+  scene (`.aths`). *Shoot to .aths* makes a neural scene from the node's
+  view. A second node, **Athenea Effect**, runs an AOFX effect on the GPU.
+  `integrations/ofx/nuke/menu.py` links the node to a Nuke Camera.
+- **Blender makes and draws neural scenes.** The add-on's *Neural Scene*
+  panel shoots the scene from its camera into a `.aths` (this frame or the
+  range), renders it, and brings it in as a streamed cloud; *File > Import >
+  Gaussian Splats (Athenea)* takes any cloud athenea reads; an *AOFX
+  Effects* panel lists and runs the effects (hdAthenea entry points, ABI 3).
+- **The MCP server opens any athenea file** and runs athenea's commands in
+  its own process (the `athenea` tool); a neural scene's frame there keeps
+  its device (1.3-4.3 s a frame down to 56-64 ms).
+- **`.athz` merged in**: version 4 with layer K, read and drawn beside
+  `.athc` by every host.
+- **`video-decode -o`** writes a frame (or, with `--through`, a run of
+  frames) of a `.athv` as a USD ParticleField.
+- **A medium of gaussians draws again.** A skinned cloud's rest shape was
+  bound into the volume projection, which declares none, and crashed it.
 - **A glass sheet lets through what is behind it.** Its gaussians are drawn at
   an opacity floor so they survive the cull, and each took a tenth of what
   was behind; they take their own opacity's share now (a pane before a dark
