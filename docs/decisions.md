@@ -26430,7 +26430,9 @@ declares none; after the fix the 13 medium and volume tests pass. The live strea
   decodes the video once every 24 frames. A decoder kept between calls, stepping forward, would be once in all.
   On ixwin (NVDEC): `video-decode --frame 10 --through 14` writes the five frames in 16.1 s; through the node, frame
   10 takes 17.8 s (the 24 decoded, the server started) and frames 11 and 12 2.3 s each (a test host started anew
-  each frame, the stages already made).
+  each frame, the stages already made). On the Mac (VideoToolbox) through the server: frame 5 in 3.3 s (frames 5-28 made in one
+  decode), frames 6 and 7 in 1.4-1.5 s each, nearly all of it a new stage opened a frame (the frame itself 22-27 ms);
+  a stage kept open with its cloud's layer swapped would leave the 27 ms.
 - The Nuke menu is untested (no Nuke on the machines).
 
 ### Blender: neural scenes, every cloud in, the effects
