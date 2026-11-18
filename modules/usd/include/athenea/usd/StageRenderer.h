@@ -648,6 +648,11 @@ public:
 
     /// Every camera prim on the stage.
     [[nodiscard]] std::vector<std::string> cameras() const;
+    /// That camera at `time` as a compositor's camera holds it: where it
+    /// stands (its local to world, scale and all) and its lens, with the
+    /// focal length and apertures in the units the stage authored them (mm,
+    /// by USD's convention), so a host's Camera can be keyed from it.
+    [[nodiscard]] Result<render::Camera> stageCamera(const std::string& path, double time) const;
 
     /// Every variant set on the stage, in prim order, with its selection.
     [[nodiscard]] std::vector<StageVariantSet> variantSets() const;

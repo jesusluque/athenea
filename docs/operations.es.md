@@ -3417,7 +3417,8 @@ La salida estándar lleva solo protocolo; el log va a la de error.
 
 | Herramienta | Qué hace |
 |---|---|
-| `open_stage` | abre una escena y la conserva; responde con sus cámaras, su eje vertical y su rango de tiempo. Un fichero que no es una escena se abre como una (abajo) |
+| `open_stage` | abre una escena y la conserva; responde con sus cámaras, su eje vertical, su rango de tiempo y sus domos (prim, imagen, grados), y lo mismo como `structuredContent` (`domes`, `cameras`, `range`). Un fichero que no es una escena se abre como una (abajo) |
+| `stage_camera` | una cámara de la escena (`camera`, por defecto la primera) de `from` a `to` cada `step` códigos de tiempo (por defecto 0, `from`, 1): por frame, en `structuredContent.frames`, la matriz de cámara a mundo fila a fila (con escala), `focal`, `haperture`, `vaperture` tal como están escritos (mm), `near`, `far`, `fStop`, `focus` |
 | `stage_tree` | qué hay bajo una ruta de prim: nombre, tipo, si tiene hijos |
 | `variants` | los conjuntos de variantes de la escena, y hace una selección |
 | `device_info` | la GPU abierta y qué sabe hacer |
@@ -3608,10 +3609,24 @@ muestra por píxel.
 
 **Páginas.** *Athenea*: `cloud`, `time_offset`, `output`. *Camera*:
 `translate`, `rotate`, `rot_order`, `focal`, `haperture`, `vaperture`,
-`near`, `far`, `stage_camera`, `eye_separation`. *HDR*: `sky`,
+`near`, `far`, `stage_camera`, `from_stage`, `eye_separation`. *HDR*: `sky`,
 `sky_rotation`, `sky_visible`. *Render*: `technique`, los caminos, `bounces`,
 `denoise`, `motion_blur`, `reload`. *Neural scene*: `groups`, `glass`, `lod`,
 `shoot_to`, `shoot`.
+
+**El cielo de la escena.** Al poner `cloud`, o con *Reload*, `sky` muestra
+el domo de la propia escena y `sky_rotation` su giro (el primer domo con
+imagen), así que el campo dice qué cielo se dibuja. Un `stage_sky` oculto
+recuerda que el campo se llenó desde la escena: el cielo de la siguiente
+escena lo sustituye, y uno elegido a mano se conserva. Un campo vaciado
+dibuja el domo de la escena tal cual.
+
+**Camera from stage.** `from_stage` pone claves de `stage_camera` (o de la
+primera cámara de la escena) en la página *Camera*, una por frame de la línea
+de tiempo -- `translate`, `rotate` en orden XYZ, `focal`, `haperture`,
+`near`, `far` -- y vacía `stage_camera`, así que el nodo dibuja con sus
+propios knobs. Una cámara que no se mueve se fija, sin claves. Con esos knobs
+se crea luego la cámara 3D del host (abajo).
 
 **Visor y render.** Un nodo con path tracing dibuja los frames del visor con
 `viewer_paths` y sin quitar el ruido, y los de un render con `render_paths`:
@@ -3635,7 +3650,22 @@ resultado. El bundle lleva los efectos en `Contents/Resources/aofx`.
 *Nodes > Athenea > Athenea 3DGS (camera)*: el nodo junto a la Camera
 seleccionada (o una nueva) con su `translate`, `rotate`, `rot_order`,
 `focal`, `haperture`, `near` y `far` enlazados a los de la Camera por
-expresión; *Link to selected Camera* enlaza nodos ya hechos.
+expresión; *Link to selected Camera* enlaza nodos ya hechos; *Camera from
+Athenea node* crea una Camera con las claves de la página *Camera* del nodo
+seleccionado (tras `from_stage`, la cámara de la escena) y enlaza el nodo a
+ella, así que el visor 3D la muestra.
+
+**La Camera3D de Natron.** En un Natron con el sistema 3D (RB-2.6),
+`integrations/ofx/natron` (en `NATRON_PLUGIN_PATH`; su `initGui.py` carga
+`athenea_natron.py`) añade *Athenea > Camera3D from Athenea node* y *Athenea
+> Link Athenea node to Camera3D*, las mismas dos con una `Camera3D`:
+`translateX/Y/Z`, `rotateX/Y/Z`, `focalLength`, `hAperture`, `nearClip`,
+`farClip`, con `rot_order` en XYZ (el Rz·Ry·Rx de Camera3D). La página
+*Motion* de la Camera3D (handheld, push-in, look-at, path) cambia lo que dan
+sus getters, no sus knobs, así que el nodo no la sigue. Los diálogos de
+mensaje de Natron terminan el proceso en macOS 27 (el compositor GL de Qt no
+consigue construir su pipeline), así que *Camera from stage* dice lo que ha
+puesto en el log, no en un diálogo.
 
 La cámara se construye como Nuke construye la de un nodo Camera: las
 rotaciones en el orden elegido y luego la traslación, mirando hacia −z con +y

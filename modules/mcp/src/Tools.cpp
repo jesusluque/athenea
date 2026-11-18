@@ -474,7 +474,50 @@ json openStage(Session& session, const json& args) {
     for (const std::string& camera : cameras) {
         out << "\n  " << camera;
     }
-    return textAnswer(out.str());
+    // What a host fills its own fields with: the sky the stage carries (so a
+    // field left for "the stage's own" shows which), and its cameras.
+    json domes = json::array();
+    for (const usd::StageDome& dome : session.renderer->domes()) {
+        out << "\ndome " << dome.prim << " (" << dome.rotation << " degrees)"
+            << (dome.texture.empty() ? std::string(": a colour") : ": " + dome.texture);
+        domes.push_back({{"prim", dome.prim}, {"texture", dome.texture}, {"rotation", dome.rotation}});
+    }
+    json answer = textAnswer(out.str());
+    answer["structuredContent"] = {{"domes", domes}, {"cameras", cameras},
+                                   {"range", {range.first, range.second}}};
+    return answer;
+}
+
+/// A stage camera frame by frame, for a host to key a Camera of its own with:
+/// where it stands (camera to world, row by row) and its lens.
+json stageCameraTool(Session& session, const json& args) {
+    if (auto ready = ensureStage(session, args); !ready) return textAnswer(errorText(ready.error()), true);
+    const usd::StageRenderer& r = *session.renderer;
+    std::string camera = args.value("camera", std::string{});
+    if (camera.empty()) {
+        const std::vector<std::string> all = r.cameras();
+        if (all.empty()) return textAnswer("the stage has no camera", true);
+        camera = all.front();
+    }
+    const double from = args.value("from", 0.0);
+    const double to = std::max(from, args.value("to", from));
+    const double step = std::max(args.value("step", 1.0), 1e-3);
+    json frames = json::array();
+    std::ostringstream out;
+    for (double t = from; t <= to + 1e-9 && frames.size() < 100000; t += step) {
+        auto view = r.stageCamera(camera, t);
+        if (!view) return textAnswer(errorText(view.error()), true);
+        json xform = json::array();
+        for (int k = 0; k < 16; ++k) xform.push_back(view->cameraToWorld.at(k / 4, k % 4));
+        const render::Lens& lens = view->lens;
+        frames.push_back({{"time", t}, {"xform", xform}, {"focal", lens.focal}, {"haperture", lens.haperture},
+                          {"vaperture", lens.vaperture}, {"near", lens.nearZ}, {"far", lens.farZ},
+                          {"fStop", lens.fStop}, {"focus", lens.focusDistance}});
+    }
+    out << camera << ": " << frames.size() << " frames from " << from << " to " << to;
+    json answer = textAnswer(out.str());
+    answer["structuredContent"] = {{"camera", camera}, {"frames", frames}};
+    return answer;
 }
 
 json stageTree(Session& session, const json& args) {
@@ -1212,6 +1255,16 @@ const std::vector<ToolEntry>& toolTable() {
                                                             "(.ply/.splat/.spz/.sog), a .athc or .athz, a .athv video, a .vdb; or a neural "
                                                             "scene (.aths)")}}, {"stage"}),
                          openStage});
+        tools.push_back({"stage_camera",
+                         "A camera of the stage frame by frame, for a host to key its own Camera with: camera to "
+                         "world (row by row, scale included), focal length and apertures as authored (mm), clipping "
+                         "range, f-number and focus distance.",
+                         object({{"camera", field("string", "a camera prim; omitted, the first")},
+                                 {"from", field("number", "first time code, 0 by default")},
+                                 {"to", field("number", "last time code, `from` by default")},
+                                 {"step", field("number", "time codes between frames, 1 by default")},
+                                 {"stage", field("string", "open this stage first")}}),
+                         stageCameraTool});
         tools.push_back({"stage_tree", "What is under a prim path ('/' for the root): name, type, whether it has children.",
                          object({{"path", field("string", "prim path, '/' by default")},
                                  {"stage", field("string", "open this stage first")}}),

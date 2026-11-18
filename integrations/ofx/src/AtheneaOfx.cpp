@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <numbers>
 #include <cstring>
 #include <memory>
@@ -71,6 +72,8 @@ constexpr const char* kShootTo = "shoot_to";
 constexpr const char* kShoot = "shoot";
 constexpr const char* kReload = "reload";
 constexpr const char* kEyeSeparation = "eye_separation";
+constexpr const char* kFromStage = "from_stage";
+constexpr const char* kStageSky = "stage_sky";
 
 /// "a=1; b=0.5 ,c=1,2,3" into its entries, each trimmed: a neural scene's
 /// groups of lights as one knob holds them. A comma inside an entry belongs
@@ -195,6 +198,34 @@ Mat cameraMatrix(const double translate[3], const double rotate[3], int order) {
     return rotation;
 }
 
+/// Angles about X, Y and Z (degrees) of a camera to world whose rotation is
+/// Rz Ry Rx -- order XYZ, X first -- with any scale divided out; `near` is
+/// the previous frame's, so an angle never jumps by a turn between keys.
+std::array<double, 3> anglesXyz(const Mat& m, const std::array<double, 3>& near) {
+    double r[3][3];
+    for (int c = 0; c < 3; ++c) {
+        const double length =
+            std::sqrt(m[c] * m[c] + m[4 + c] * m[4 + c] + m[8 + c] * m[8 + c]);
+        for (int row = 0; row < 3; ++row) r[row][c] = length > 0.0 ? m[row * 4 + c] / length : 0.0;
+    }
+    const double toDegrees = 180.0 / std::numbers::pi;
+    std::array<double, 3> out{};
+    const double sy = std::clamp(-r[2][0], -1.0, 1.0);
+    out[1] = std::asin(sy) * toDegrees;
+    if (std::abs(sy) < 0.999999) {
+        out[0] = std::atan2(r[2][1], r[2][2]) * toDegrees;
+        out[2] = std::atan2(r[1][0], r[0][0]) * toDegrees;
+    } else {   // looking straight up or down: the roll is all in X
+        out[0] = std::atan2(-r[1][2], r[1][1]) * toDegrees;
+        out[2] = 0.0;
+    }
+    for (int k = 0; k < 3; ++k) {
+        while (out[k] - near[k] > 180.0) out[k] -= 360.0;
+        while (out[k] - near[k] < -180.0) out[k] += 360.0;
+    }
+    return out;
+}
+
 class SplatEffect : public OFX::ImageEffect {
 public:
     explicit SplatEffect(OfxImageEffectHandle handle) : ImageEffect(handle) {
@@ -225,6 +256,7 @@ public:
         lod_ = fetchDoubleParam(kLod);
         shootTo_ = fetchStringParam(kShootTo);
         eyeSeparation_ = fetchDoubleParam(kEyeSeparation);
+        stageSky_ = fetchStringParam(kStageSky);
         if (getContext() == OFX::eContextGeneral || getContext() == OFX::eContextGenerator) {
             background_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
         }
@@ -234,8 +266,19 @@ public:
     /// started again (every file read anew).
     void changedParam(const OFX::InstanceChangedArgs& args, const std::string& name) override {
         if (name == kReload) {
-            std::lock_guard<std::mutex> hold(athenea::ofx::serverLock());
-            athenea::ofx::sharedServer().restart();
+            {
+                std::lock_guard<std::mutex> hold(athenea::ofx::serverLock());
+                athenea::ofx::sharedServer().restart();
+            }
+            showStageSky(args.time);
+            return;
+        }
+        if (name == kCloud) {
+            showStageSky(args.time);
+            return;
+        }
+        if (name == kFromStage) {
+            cameraFromStage();
             return;
         }
         if (name != kShoot) return;
@@ -283,6 +326,106 @@ public:
         }
         sendMessage(OFX::Message::eMessageMessage, "",
                     "Athenea 3DGS: " + scene + " shot from this view. Put it in Cloud to draw the scene.\n" + lines);
+    }
+
+    /// THE STAGE'S OWN SKY IN THE SKY FIELD. An empty field draws the stage's
+    /// dome as it is, which a panel showing nothing hid; so the field shows
+    /// that image and its turn, and `stage_sky` remembers it was the stage's,
+    /// so the next stage's replaces it. One the artist chose is left alone.
+    void showStageSky(double time) {
+        std::string cloud;
+        cloud_->getValueAtTime(time, cloud);
+        std::string shown;
+        sky_->getValue(shown);
+        std::string fromStage;
+        stageSky_->getValue(fromStage);
+        if (cloud.empty() || (!shown.empty() && shown != fromStage)) return;
+        athenea::ofx::StageInfo info;
+        std::string error;
+        bool done = false;
+        {
+            std::lock_guard<std::mutex> hold(athenea::ofx::serverLock());
+            done = athenea::ofx::sharedServer().stageInfo(cloud, info, error);
+        }
+        if (!done) return;   // a neural scene, a file not there yet: nothing to show
+        for (const athenea::ofx::StageInfo::Dome& dome : info.domes) {
+            if (dome.texture.empty()) continue;
+            sky_->setValue(dome.texture);
+            skyRotation_->setValue(dome.rotation);
+            stageSky_->setValue(dome.texture);
+            return;
+        }
+        if (!shown.empty()) {   // the last stage's sky, and this one has none
+            sky_->setValue(std::string{});
+            stageSky_->setValue(std::string{});
+        }
+    }
+
+    /// THE STAGE'S CAMERA TAKEN OUT INTO THE NODE'S: `stage_camera` (or the
+    /// stage's first) keyed a frame over the timeline -- translate, rotate
+    /// (order XYZ), focal length, aperture, clipping -- and `stage_camera`
+    /// emptied, so the node draws through its own knobs, which a host's 3D
+    /// camera can now be made from or linked to.
+    void cameraFromStage() {
+        std::string cloud;
+        cloud_->getValue(cloud);
+        std::string camera;
+        stageCamera_->getValue(camera);
+        double first = 0.0;
+        double last = 0.0;
+        timeLineGetBounds(first, last);
+        std::vector<athenea::ofx::CameraKey> keys;
+        std::string error;
+        bool done = false;
+        {
+            std::lock_guard<std::mutex> hold(athenea::ofx::serverLock());
+            done = athenea::ofx::sharedServer().stageCamera(cloud, camera, first, last, keys, error);
+        }
+        if (!done || keys.empty()) {
+            sendMessage(OFX::Message::eMessageError, "",
+                        "Athenea 3DGS: no camera taken from the stage: " + (done ? std::string("no frames") : error));
+            return;
+        }
+        beginEditBlock("Camera from stage");
+        for (OFX::ValueParam* param : std::initializer_list<OFX::ValueParam*>{translate_, rotate_, focal_, haperture_,
+                                                                              near_, far_}) {
+            param->deleteAllKeys();
+        }
+        order_->setValue(0);   // XYZ: what anglesXyz takes apart
+        std::array<double, 3> angles{};
+        // A camera that does not move is set, not keyed a frame at a time.
+        bool still = true;
+        for (const athenea::ofx::CameraKey& key : keys) {
+            const athenea::ofx::ViewCamera& a = key.camera;
+            const athenea::ofx::ViewCamera& b = keys.front().camera;
+            still = still && a.cameraToWorld == b.cameraToWorld && a.focal == b.focal && a.haperture == b.haperture &&
+                    a.nearZ == b.nearZ && a.farZ == b.farZ;
+        }
+        if (still) keys.resize(1);
+        for (const athenea::ofx::CameraKey& key : keys) {
+            const Mat& m = key.camera.cameraToWorld;
+            angles = anglesXyz(m, angles);
+            if (still) {
+                translate_->setValue(m[3], m[7], m[11]);
+                rotate_->setValue(angles[0], angles[1], angles[2]);
+                focal_->setValue(key.camera.focal);
+                haperture_->setValue(key.camera.haperture);
+                near_->setValue(key.camera.nearZ);
+                far_->setValue(key.camera.farZ);
+                continue;
+            }
+            translate_->setValueAtTime(key.time, m[3], m[7], m[11]);
+            rotate_->setValueAtTime(key.time, angles[0], angles[1], angles[2]);
+            focal_->setValueAtTime(key.time, key.camera.focal);
+            haperture_->setValueAtTime(key.time, key.camera.haperture);
+            near_->setValueAtTime(key.time, key.camera.nearZ);
+            far_->setValueAtTime(key.time, key.camera.farZ);
+        }
+        stageCamera_->setValue(std::string{});
+        endEditBlock();
+        sendMessage(OFX::Message::eMessageLog, "",
+                    "Athenea 3DGS: " + camera + " keyed over " + std::to_string(keys.size()) +
+                        " frames into the Camera page.");
     }
 
     /// The planes this node makes, for a host that takes planes: all of them.
@@ -527,6 +670,7 @@ private:
     OFX::IntParam*     bounces_ = nullptr;
     OFX::BooleanParam* denoise_ = nullptr;
     OFX::StringParam*  stageCamera_ = nullptr;
+    OFX::StringParam*  stageSky_ = nullptr;
     OFX::DoubleParam*  motionBlur_ = nullptr;
     OFX::StringParam*  groups_ = nullptr;
     OFX::BooleanParam* glass_ = nullptr;
@@ -651,11 +795,19 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     sky->setLabels("Sky", "Sky", "Sky");
     sky->setScriptName(kSky);
     sky->setHint("An HDR image (lat-long .hdr or .exr) on every dome of the stage: a relightable (transfer) cloud is "
-                 "lit by it. Empty keeps the stage's own sky; a stage with no dome gets one.");
+                 "lit by it. Opening a stage shows its own dome's image here (Reload shows it again); a stage with "
+                 "no dome gets one, and an emptied field draws the stage's dome as it is.");
     sky->setStringType(OFX::eStringTypeFilePath);
     sky->setFilePathExists(true);
     sky->setAnimates(false);
     hdrPage->addChild(*sky);
+    // Which sky the field was filled with from the stage, so the next stage's
+    // replaces it and one chosen by hand is kept.
+    OFX::StringParamDescriptor* stageSky = desc.defineStringParam(kStageSky);
+    stageSky->setScriptName(kStageSky);
+    stageSky->setIsSecret(true);
+    stageSky->setAnimates(false);
+    hdrPage->addChild(*stageSky);
     number(desc, *hdrPage, kSkyRotation, "Sky rotation", "degrees the sky turns about the stage's up axis", 0.0, -180.0,
            180.0);
     OFX::BooleanParamDescriptor* visible = desc.defineBooleanParam(kSkyVisible);
@@ -708,6 +860,13 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
                          "empty: the node's. P is not made through a stage camera.");
     stageCamera->setAnimates(false);
     cameraPage->addChild(*stageCamera);
+    OFX::PushButtonParamDescriptor* fromStage = desc.definePushButtonParam(kFromStage);
+    fromStage->setLabels("Camera from stage", "Camera from stage", "Camera from stage");
+    fromStage->setScriptName(kFromStage);
+    fromStage->setHint("Key the stage camera (Stage camera, or the stage's first) into this page over the timeline -- "
+                       "translate, rotate in order XYZ, focal, aperture, clipping -- and draw through these knobs. "
+                       "A 3D Camera of the host's can then be made from them (Nuke, Natron menus).");
+    cameraPage->addChild(*fromStage);
     OFX::DoubleParamDescriptor* blur = desc.defineDoubleParam(kMotionBlur);
     blur->setLabels("Motion blur", "Motion blur", "Motion blur");
     blur->setScriptName(kMotionBlur);

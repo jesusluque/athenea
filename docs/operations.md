@@ -3308,7 +3308,8 @@ Standard output carries protocol only; logging goes to standard error.
 
 | Tool | What it does |
 |---|---|
-| `open_stage` | open a stage and keep it; answers with its cameras, up axis and time range. A file that is not a stage is opened as one (below) |
+| `open_stage` | open a stage and keep it; answers with its cameras, up axis, time range and domes (prim, image, degrees), and the same as `structuredContent` (`domes`, `cameras`, `range`). A file that is not a stage is opened as one (below) |
+| `stage_camera` | a stage camera (`camera`, default the first) from `from` to `to` every `step` time codes (defaults 0, `from`, 1): per frame, in `structuredContent.frames`, camera to world row by row (scale included), `focal`, `haperture`, `vaperture` as authored (mm), `near`, `far`, `fStop`, `focus` |
 | `stage_tree` | what is under a prim path: name, type, whether it has children |
 | `variants` | the variant sets the stage carries, and makes a selection |
 | `device_info` | the GPU opened and what it can do |
@@ -3487,9 +3488,22 @@ asked for, since ids are drawn at one sample a pixel.
 
 **Pages.** *Athenea*: `cloud`, `time_offset`, `output`. *Camera*: `translate`,
 `rotate`, `rot_order`, `focal`, `haperture`, `vaperture`, `near`, `far`,
-`stage_camera`, `eye_separation`. *HDR*: `sky`, `sky_rotation`, `sky_visible`.
+`stage_camera`, `from_stage`, `eye_separation`. *HDR*: `sky`, `sky_rotation`, `sky_visible`.
 *Render*: `technique`, the paths, `bounces`, `denoise`, `motion_blur`,
 `reload`. *Neural scene*: `groups`, `glass`, `lod`, `shoot_to`, `shoot`.
+
+**The stage's sky.** Setting `cloud`, or *Reload*, shows the stage's own
+dome in `sky` and its turn in `sky_rotation` (the first dome with an image),
+so the field says which sky is drawn. A hidden `stage_sky` remembers that
+the field was filled from the stage: the next stage's sky replaces it, and
+one chosen by hand is kept. An emptied field draws the stage's dome as it is.
+
+**Camera from stage.** `from_stage` keys `stage_camera` (or the stage's first
+camera) into the *Camera* page a frame over the timeline -- `translate`,
+`rotate` in order XYZ, `focal`, `haperture`, `near`, `far` -- and empties
+`stage_camera`, so the node draws through its own knobs. A camera that does
+not move is set, not keyed. A host's 3D camera is then made from those knobs
+(below).
 
 **Viewer and render.** A path traced node draws the viewer's frames with
 `viewer_paths` and undenoised, and a render's with `render_paths`: the host
@@ -3513,7 +3527,20 @@ back. The bundle carries the effects in `Contents/Resources/aofx`.
 *Nodes > Athenea > Athenea 3DGS (camera)*: the node beside the selected Camera
 (or a new one) with its `translate`, `rotate`, `rot_order`, `focal`,
 `haperture`, `near` and `far` linked to the Camera's by expression; *Link to
-selected Camera* links nodes already made.
+selected Camera* links nodes already made; *Camera from Athenea node* makes a
+Camera keyed as the selected node's *Camera* page is (after `from_stage`, the
+stage's camera) and links the node to it, so the 3D viewer shows it.
+
+**Natron's Camera3D.** In a Natron with the 3D system (RB-2.6),
+`integrations/ofx/natron` (in `NATRON_PLUGIN_PATH`; its `initGui.py` loads
+`athenea_natron.py`) adds *Athenea > Camera3D from Athenea node* and *Athenea
+> Link Athenea node to Camera3D*, the same two with a `Camera3D`: `translateX/Y/Z`,
+`rotateX/Y/Z`, `focalLength`, `hAperture`, `nearClip`, `farClip`, with
+`rot_order` set to XYZ (Camera3D's Rz·Ry·Rx). The Camera3D's *Motion* page
+(handheld, push-in, look-at, path) changes what its getters give, not its
+knobs, so the node does not follow it. Natron's message dialogs end the
+process on macOS 27 (Qt's GL compositor fails to build its pipeline), so
+*Camera from stage* says what it keyed in the log, not in a dialog.
 
 The camera is built as Nuke builds a Camera node's: the rotations in the
 order chosen, then the translation, looking down −z with +y up. A Camera

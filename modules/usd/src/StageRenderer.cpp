@@ -325,6 +325,32 @@ std::vector<std::string> StageRenderer::cameras() const {
     return out;
 }
 
+Result<render::Camera> StageRenderer::stageCamera(const std::string& path, double time) const {
+    const UsdPrim prim = SdfPath::IsValidPathString(path) ? impl_->stage->GetPrimAtPath(SdfPath(path)) : UsdPrim();
+    if (!prim || !prim.IsA<UsdGeomCamera>()) {
+        return Error::make(ErrorCode::NotFound, "no camera at '{}'", path);
+    }
+    const GfCamera lens = UsdGeomCamera(prim).GetCamera(UsdTimeCode(time));
+    render::Camera out;
+    const GfMatrix4d toWorld = lens.GetTransform();
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out.cameraToWorld.at(r, c) = toWorld[c][r];   // USD's row-vector matrix, transposed
+        }
+    }
+    out.lens.focal = lens.GetFocalLength();
+    out.lens.haperture = lens.GetHorizontalAperture();
+    out.lens.vaperture = lens.GetVerticalAperture();
+    out.lens.nearZ = lens.GetClippingRange().GetMin();
+    out.lens.farZ = lens.GetClippingRange().GetMax();
+    out.lens.fStop = lens.GetFStop();
+    out.lens.focusDistance = lens.GetFocusDistance();
+    if (lens.GetProjection() == GfCamera::Orthographic) {
+        out.lens.projection = render::Lens::Projection::Orthographic;
+    }
+    return out;
+}
+
 std::vector<StageVariantSet> StageRenderer::variantSets() const {
     std::vector<StageVariantSet> out;
     // Traverse() stops at instance boundaries and unloaded payloads, which is

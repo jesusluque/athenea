@@ -78,6 +78,26 @@ struct Frame {
     std::string        manifest;   ///< the Cryptomatte's names and ids (JSON), where a matte was asked for
 };
 
+/// What a stage carries that a node's own fields show: its domes' skies,
+/// its cameras and its animated range.
+struct StageInfo {
+    struct Dome {
+        std::string prim;
+        std::string texture;   ///< resolved; empty for a dome that is only a colour
+        double      rotation = 0.0;   ///< degrees about the up axis
+    };
+    std::vector<Dome>        domes;
+    std::vector<std::string> cameras;
+    double                   first = 0.0;
+    double                   last = 0.0;
+};
+
+/// A stage camera at one time, as a compositor's Camera is keyed.
+struct CameraKey {
+    double                 time = 0.0;
+    ViewCamera             camera;
+};
+
 class RenderServer {
 public:
     /// The server binary: $ATHENEA_MCP if set, else `athenea-mcp` beside the
@@ -97,6 +117,14 @@ public:
     /// command printed either way. Blocks until the command ends.
     bool command(const std::vector<std::string>& args, std::string& lines, std::string& error);
 
+    /// The stage's skies, cameras and range (`open_stage`).
+    bool stageInfo(const std::filesystem::path& stage, StageInfo& info, std::string& error);
+
+    /// A stage camera (empty: the first) from `from` to `to`, a key a frame
+    /// (`stage_camera`); `camera` comes back as the prim that was read.
+    bool stageCamera(const std::filesystem::path& stage, std::string& camera, double from, double to,
+                     std::vector<CameraKey>& keys, std::string& error);
+
     /// Drops the server, and the stage it keeps open: the next frame starts
     /// a new one and reads every file again.
     void restart();
@@ -104,8 +132,9 @@ public:
     /// Where the server binary is looked for when none is given.
     [[nodiscard]] static std::filesystem::path defaultBinary();
 
+    struct Impl;   ///< the child process and its pipes
+
 private:
-    struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
