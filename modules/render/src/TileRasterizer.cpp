@@ -420,10 +420,11 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
             const Mat4 objectToView = projection.worldToView * instance.objectToWorld;
             const Vec3 eyeObject = aofx::xform::inverseAffine(instance.objectToWorld).point(projection.eyeWorld);
             const SplatVolume& look = instance.volume;
+            // A medium is not skinned: splat_volume reads no restShape, and a
+            // name the kernel does not declare is no cursor to bind.
             projectVolume_.dispatch(batch, {cloud->count, 1, 1}, [&](rhi::ShaderCursor cursor) {
                 cursor["positions"].setBinding(cloud->positions.rhi());
                 cursor["shape"].setBinding(cloud->shape.rhi());
-                cursor["restShape"].setBinding(cloud->restShapeOr().rhi());
                 cursor["volume"].setBinding(cloud->volume.rhi());
                 cursor["volumeRadiance"].setBinding(look.radiance != nullptr ? look.radiance->rhi()
                                                                              : cloud->volume.rhi());
