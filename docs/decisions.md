@@ -26407,6 +26407,11 @@ The Blender flavour builds there against Blender 5.3.0 (the release, OpenUSD 26.
 runs the AOFX effects. Its first run there found a cloud on another drive (C: against the `.blend`'s D:) refused by
 `bpy.path.relpath`; such a path is now kept absolute.
 
+*Frame Range* shoots every frame of the scene's range (`--times`): the factory cube moving 3 m over frames 1-3, 8
+paths, 320×180, in 35 s; *Render* at frame 1 shows the cube where it stood, at frame 3 where it stood at each of the
+three frames -- a look stamps gone only what it sees through to something behind it, and this cube has no ground or
+backdrop behind its old places. A moving object is shot over something.
+
 The whole ctest on the Mac (593 tests, the branch's release build): 582 passed. Of the eleven, one family was the
 merge's to find and is fixed -- every medium of gaussians crashed (four medium tests and `volume_ply_bake`, and the two
 encodes that wait on it), from `lod-stagger`'s 0aba6ebb binding a skinned cloud's rest shape into a kernel that
