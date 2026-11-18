@@ -26424,7 +26424,9 @@ encodes that wait on it), from `lod-stagger`'s 0aba6ebb binding a skinned cloud'
 declares none; after the fix the 13 medium and volume tests pass. The live stream through Hydra passed when run again
 (a test of timing). The rest fail as they did before tonight: `sheet_glass_draws_whole` (ratio 0.656, #537),
 `tx_conversions_render_like_the_mesh` (chrome pale, #544), `matx_sampled` (failing since 0.4.1) and `tx_gate_corvette`
-(78 min, the same TX family).
+(78 min, the same TX family). On Windows (ixwin, Vulkan) the whole ctest less the slow gates ran 582 of 590: the same medium
+family (fixed since, and its tests and `volume_ply_*` pass there) and the same two, `sheet_glass_draws_whole` and
+`tx_conversions_render_like_the_mesh`. The node against `athenea stage` passes there at p99 0, max 0, both techniques.
 
 ### Not done
 
