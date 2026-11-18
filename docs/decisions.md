@@ -26388,7 +26388,12 @@ max 0, by the device's Measure) and is made once; a `.athc` of it draws within p
 through the `athenea` tool is drawn by the server, through a compositor's matrix, as `neural-scene render` draws it by
 eye and target (p99 0, max 0); the same capture as a `.athz` draws as its `.athc` (p99 0). `athenea_aofx_tests` and
 `athenea_lod_tests "[athz]"` (4683 assertions) pass. The node against `athenea stage` through the same stage camera (`ofx_node_against_stage_*`, a lit
-square at 320×180): rasterised 8-bit p99 0 (max 49, a few pixels of the square's edge), path traced p99 0 and max 0. Through `athenea_ofx_host` (a host without planes, as Nuke)
+square at 320×180): p99 0 and max 0, rasterised and path traced. Two things that test found: the bundle carried the
+server as it was when the plugin last linked -- a server rebuilt alone did not reach it, nor did shaders or effects --
+so they are copied by a target of their own at every build (`athenea_ofx_carry`); and a compositor's frame asked for
+the id outputs `pick` reads, which drew meshes at one sample a pixel (max 49 on the square's slanted edges): a `raw`
+frame asks for none it was not asked for, and a stage the server opens resolves meshes' edges from four samples, as
+`athenea stage` does (`meshAntialias` changes it). Through `athenea_ofx_host` (a host without planes, as Nuke)
 at 640×360: the glass pawn rasterised and path traced (64 paths, 4 bounces), a loose `.spz` and a `.aths`
 (`d_chrome`) each write their frame; through JSON-RPC a `.spz` is made into a stage once (19 s with the conversion, 84
 ms a frame after) and a `.aths` rendered in 1.3–4.3 s a frame with a device opened and its kernels compiled each

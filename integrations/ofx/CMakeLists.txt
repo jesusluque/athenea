@@ -55,40 +55,39 @@ set_target_properties(athenea_ofx PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${ATHENEA
 if(APPLE)
     configure_file(Info.plist.in "${ATHENEA_OFX_BUNDLE}/Contents/Info.plist" @ONLY)
 endif()
-# The server beside the plugin, so a bundle copied into a host's plugin
-# directory works as it is.
+# What the plugin carries beside it, copied by a target of its own that runs at
+# every build (copy_if_different), not after the plugin links: a server, a
+# shader or an effect rebuilt alone reaches the bundle too.
+#   - the server, so a bundle copied into a host's plugin directory works as it is;
+#   - the shaders it compiles at run time, where the server looks for them first:
+#     a `shaders` folder within three levels above its executable
+#     (gpu::shaderDirectory), here Contents/Resources/shaders. The check kernels
+#     under athenea/test stay behind;
+#   - the AOFX effects the server runs for the "Athenea Effect" node, where
+#     `athenea aofx` looks beside its executable (../aofx): Contents/Resources/aofx.
+set(_carry_commands "")
 if(TARGET athenea-mcp)
-    add_dependencies(athenea_ofx athenea-mcp)
-    add_custom_command(TARGET athenea_ofx POST_BUILD
+    list(APPEND _carry_commands
         COMMAND ${CMAKE_COMMAND} -E make_directory "${ATHENEA_OFX_BUNDLE}/Contents/Resources/bin"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:athenea-mcp>
-                "${ATHENEA_OFX_BUNDLE}/Contents/Resources/bin/$<TARGET_FILE_NAME:athenea-mcp>"
-        VERBATIM)
+                "${ATHENEA_OFX_BUNDLE}/Contents/Resources/bin/$<TARGET_FILE_NAME:athenea-mcp>")
 endif()
-# And the shaders it compiles at run time, where the server looks for them
-# first: a `shaders` folder within three levels above its executable
-# (gpu::shaderDirectory), here Contents/Resources/shaders. Without them a
-# bundle found the build tree's, and nothing once copied out of it. The
-# check kernels under athenea/test stay behind.
 if(TARGET athenea_shaders_copy)
-    add_dependencies(athenea_ofx athenea_shaders_copy)
-    add_custom_command(TARGET athenea_ofx POST_BUILD
+    list(APPEND _carry_commands
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${ATHENEA_SHADER_OUTPUT_DIR}"
                 "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders"
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders/athenea/test"
-        VERBATIM)
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders/athenea/test")
 endif()
-# And the AOFX effects the server runs for the "Athenea Effect" node, where
-# `athenea aofx` looks beside its executable (../aofx): Contents/Resources/aofx.
 if(AOFX_BUNDLE_DIR)
-    foreach(_effect athenea_aofx_invert athenea_aofx_measure athenea_aofx_splatbakefilter athenea_aofx_mesh2splat
-                    athenea_aofx_vdb2splat athenea_aofx_splattransferzonal)
-        if(TARGET ${_effect})
-            add_dependencies(athenea_ofx ${_effect})
-        endif()
-    endforeach()
-    add_custom_command(TARGET athenea_ofx POST_BUILD
+    list(APPEND _carry_commands
         COMMAND ${CMAKE_COMMAND} -E make_directory "${AOFX_BUNDLE_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${AOFX_BUNDLE_DIR}" "${ATHENEA_OFX_BUNDLE}/Contents/Resources/aofx"
-        VERBATIM)
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${AOFX_BUNDLE_DIR}" "${ATHENEA_OFX_BUNDLE}/Contents/Resources/aofx")
 endif()
+add_custom_target(athenea_ofx_carry ALL ${_carry_commands} VERBATIM)
+foreach(_needed athenea-mcp athenea_shaders_copy athenea_aofx_invert athenea_aofx_measure athenea_aofx_splatbakefilter
+                athenea_aofx_mesh2splat athenea_aofx_vdb2splat athenea_aofx_splattransferzonal)
+    if(TARGET ${_needed})
+        add_dependencies(athenea_ofx_carry ${_needed})
+    endif()
+endforeach()
+add_dependencies(athenea_ofx athenea_ofx_carry)

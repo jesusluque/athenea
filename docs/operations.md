@@ -3480,6 +3480,11 @@ listening").
 | `shoot_to` | directory | empty | the `.aths` *Shoot* makes or adds to |
 | `shoot` | button | | the stage in `cloud` path traced from this frame's camera into `shoot_to` (`athenea neural-scene shoot`, `render_paths`, `bounces`, `denoise`, the project's size): the render's result is gaussians. The host waits until it is written |
 
+**Edges.** A stage the server opens resolves meshes' edges from four samples a
+pixel, as `athenea stage` does; `render`'s `meshAntialias` (0, 4, 8, 16) asks
+for another count. A `raw` frame (the node's) asks for no id output it was not
+asked for, since ids are drawn at one sample a pixel.
+
 **Viewer and render.** A path traced node draws the viewer's frames with
 `viewer_paths` and undenoised, and a render's with `render_paths`: the host
 says which (OpenFX's interactive render status and draft quality). The

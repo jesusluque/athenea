@@ -213,6 +213,9 @@ Result<void> ensureStage(Session& session, const json& args, bool sceneToo = fal
             auto opened = usd::StageRenderer::open(*resolved);
             if (!opened) return std::move(opened).error();
             session.renderer = std::move(*opened);
+            // Meshes' edges resolved from four samples a pixel, as `athenea
+            // stage` draws them (`meshAntialias` asks for another count).
+            session.renderer->setMeshAntialias(4);
             session.stage = *resolved;
         }
         session.asked = path;
@@ -240,6 +243,7 @@ void applySettings(Session& session, const json& args) {
     if (args.contains("pathBounces")) r.setPathBounces(args["pathBounces"].get<uint32_t>());
     if (args.contains("pathTotal")) r.setPathTotal(args["pathTotal"].get<uint32_t>());
     if (args.contains("denoise")) r.setDenoise(args["denoise"].get<bool>());
+    if (args.contains("meshAntialias")) r.setMeshAntialias(args["meshAntialias"].get<uint32_t>());
     if (args.contains("defaultLights")) {
         (void)r.setDefaultLights(args["defaultLights"].get<bool>());
     }
@@ -402,6 +406,7 @@ json openStage(Session& session, const json& args) {
     auto opened = usd::StageRenderer::open(*resolved);
     if (!opened) return textAnswer(errorText(opened.error()), true);
     session.renderer = std::move(*opened);
+    session.renderer->setMeshAntialias(4);
     session.stage = *resolved;
     session.asked = path;
     std::ostringstream out;
@@ -670,6 +675,10 @@ json renderTool(Session& session, const json& args) {
     }
     if (!outputs.empty()) {
         renderer.requestOutputs(outputs);
+    } else if (args.contains("raw")) {
+        // A compositor's frame: no ids, which no edge can be resolved into
+        // (a frame that keeps them is drawn at one sample a pixel).
+        renderer.requestOutputs({});
     } else {
         renderer.requestOutputs({"primId", "instanceId"});
     }
@@ -1223,6 +1232,8 @@ const std::vector<ToolEntry>& toolTable() {
                                      {"description", "a neural scene's groups of lights, NAME=LEVEL or NAME=R,G,B "
                                                      "each (neural-scene render --group)"}}},
                      {"glass", field("boolean", "a neural scene: solid glass shows what it bends and mirrors")},
+                     {"meshAntialias", field("integer", "raster: samples a pixel meshes' edges are resolved from, 0 "
+                                                        "(one), 4, 8 or 16; 4 when a stage is opened")},
                      {"lod", field("number", "a neural scene: levels of detail, in pixels")},
                      {"budget", field("integer", "a neural scene: levels of detail by a count of gaussians")},
                      {"at", field("number", "a neural scene as it stood at this time")},

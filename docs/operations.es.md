@@ -3600,6 +3600,12 @@ carpetas en el `PATH` del host (si falta una, el servidor cae al momento:
 | `shoot_to` | directorio | vacío | el `.aths` que *Shoot* crea o amplía |
 | `shoot` | botón | | la escena de `cloud` con path tracing desde la cámara de este frame hacia `shoot_to` (`athenea neural-scene shoot`, `render_paths`, `bounces`, `denoise`, el tamaño del proyecto): el resultado del render son gaussianas. El host espera hasta que está escrito |
 
+**Bordes.** Una escena que abre el servidor resuelve los bordes de las mallas con
+cuatro muestras por píxel, como `athenea stage`; `meshAntialias` de `render`
+(0, 4, 8, 16) pide otra cantidad. Un frame `raw` (el del nodo) no pide ninguna
+salida de ids que no se le haya pedido, porque los ids se dibujan con una
+muestra por píxel.
+
 **Visor y render.** Un nodo con path tracing dibuja los frames del visor con
 `viewer_paths` y sin quitar el ruido, y los de un render con `render_paths`:
 el host dice cuál es cuál (el estado de render interactivo y la calidad de
