@@ -26407,6 +26407,14 @@ The Blender flavour builds there against Blender 5.3.0 (the release, OpenUSD 26.
 runs the AOFX effects. Its first run there found a cloud on another drive (C: against the `.blend`'s D:) refused by
 `bpy.path.relpath`; such a path is now kept absolute.
 
+The whole ctest on the Mac (593 tests, the branch's release build): 582 passed. Of the eleven, one family was the
+merge's to find and is fixed -- every medium of gaussians crashed (four medium tests and `volume_ply_bake`, and the two
+encodes that wait on it), from `lod-stagger`'s 0aba6ebb binding a skinned cloud's rest shape into a kernel that
+declares none; after the fix the 13 medium and volume tests pass. The live stream through Hydra passed when run again
+(a test of timing). The rest fail as they did before tonight: `sheet_glass_draws_whole` (ratio 0.656, #537),
+`tx_conversions_render_like_the_mesh` (chrome pale, #544), `matx_sampled` (failing since 0.4.1) and `tx_gate_corvette`
+(78 min, the same TX family).
+
 ### Not done
 
 - A `.aths` frame reads the scene's pieces from disk each call (what the view meets); the device and the shader
