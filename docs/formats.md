@@ -5,8 +5,9 @@ English · [Español](formats.es.md)
 This is the specification of the files athenea writes in formats of its own:
 `.athc` (a cloud with its levels of detail, read chunk by chunk), `.athz` (a
 paged, entropy-coded cloud, written by `athenea athz` on the `athz` branch)
-and `.athv` (a video of gaussians, and the messages a stream of it
-carries). It is written to be enough for an
+`.athv` (a video of gaussians, and the messages a stream of it
+carries) and `.aths` (a neural scene: a directory of pieces, stamps and
+layers). It is written to be enough for an
 independent reader. The code it describes is cited at each structure; where
 the two disagree, the code is right and this file is wrong.
 
@@ -350,7 +351,7 @@ draws every splat and no group.
   layout under the magic `LRTC`. `athenea` reads it as a `.athc` and
   `migrateLrtc` rewrites the header alone.
 - **Version 3** (`ATH3`) is not athenea's: sparkwebGPU writes it for the web
-  (§6).
+  (§7).
 
 ## 4. `.athz`: a paged, entropy-coded cloud
 
@@ -1823,7 +1824,219 @@ from the first key picture, `codec` (`hvc1.…`), `codecAnnexB` (`hev1.…`),
 lights by is `{"environment": {"url", "mime", "format": "latlong",
 "toWorld": 3 × 3 rows, "intensity", "exposure", "background"}}`.
 
-## 6. Related files
+## 6. `.aths`: a neural scene
+
+A neural scene is a directory, `<name>.aths/`, that `athenea neural-scene`
+writes and reads (`docs/operations.md` §2.3.4 says what each subcommand does
+with it). It keeps a scene of gaussians in pieces, with the time each
+gaussian came, went and was refined, so that one directory answers three
+questions: what the scene is now, what it was at any earlier time, and what
+of it to draw from a given eye. The manifest is read and written by
+`modules/io/src/NeuralScene.cpp`, a render's record is laid out by
+`shaders/athenea/neural/scene_render.slang` (`render/Discovery.h`), and the
+layers beside a piece are read by `apps/athenea/src/CmdNeuralScene.cpp`.
+
+### 6.1 Layout
+
+```
+<name>.aths/
+  scene.json                      the manifest (§6.2)
+  pieces/<id>.athg                a piece's gaussians as a render left them (§6.3)
+  pieces/<id>.usda|.usdc|.ply|…   a piece's gaussians converted or brought in (add, discover)
+  pieces/<id>.gone                stamps: the look that found each gaussian gone (§6.4)
+  pieces/<id>.refined             stamps: the look that laid finer gaussians over each
+  pieces/<id>.seen                stamps: the look that first saw each
+  pieces/<id>.prims               ids: the prim each gaussian was made from (§6.5)
+  pieces/<id>.athn                a piece's neural appearance, once fitted (§6.7)
+  <piece's cloud>.l<snapshot>     the light said anew at that snapshot (§6.6)
+  <piece's cloud>.g.<group>.<n>   a group of lights' share (§6.6)
+```
+
+- **Paths.** Every path in the manifest is relative to the directory, with
+  `/` as the separator, so a scene moves as a directory does. A layer file
+  is not named in the manifest: it is found beside its piece's cloud by its
+  name.
+- **Nothing is replaced.** A look adds pieces and stamps; nothing is taken
+  off the disk. A gaussian is never reordered inside its piece, so a stamp
+  file, an id file, a layer and the piece's cloud go index by index.
+- **Piece ids.** A piece of `shoot` is `<camera>_t<time>_f<footprint>_s<snapshot>`
+  (`time` printed as `%g`, `footprint` the side of its cells in pixels,
+  `snapshot` its place in `snapshots` counted from one). Any other id is
+  free; a reader takes ids from the manifest and parses none.
+- **Writing.** Unlike the other formats here, `scene.json` and the binary
+  files are written in place (truncated and rewritten), not under a
+  `.partial` name: a reader must not read a scene a writer is writing.
+
+### 6.2 `scene.json`
+
+UTF-8 JSON, one object. A key absent takes the default below; a key a
+reader does not know is ignored.
+
+| Key | Type | Default | Value |
+|---|---|---|---|
+| `format` | string | required | `"athenea-neural-scene"`; anything else is not a neural scene |
+| `version` | number | required | `2`. Version `1` is read as it is (2 added `origin.snapshot`, `origin.footprint`, a snapshot's `samples`, `footprint` and `taken`, and `frames`); any other is refused |
+| `name` | string | `""` | the scene's name |
+| `upAxis` | string | `"Y"` | `"Y"` or `"Z"` |
+| `metersPerUnit` | number | `1` | metres a scene unit |
+| `antialiased` | bool | `true` | `false`: drawn without the Mip-Splatting 2D filter's compensation. Written only when false |
+| `spread` | number | `0` | the standard deviation, in pixels of the eye that found each, its discs were made with. Written only when above 0 |
+| `baseColour` | bool | `false` | `true`: the tint (floats 23–25, §6.3) of an opaque gaussian holds its surface's base colour, apart from the light it was found under. Written only when true |
+| `lightGroups` | array of strings | `[]` | the groups of lights the scene keeps a share of (§6.6) |
+| `prims` | object | `{}` | prim path → its Cryptomatte id as eight hex digits (written lowercase). An entry whose value is not eight hex digits is skipped |
+| `source` | object | | `stage`: what the pieces were made from; `licence`: what it asks of whoever uses it. Both strings, `""` by default |
+| `bounds` | object | | `min`, `max`: three numbers each, the box round every piece's. Written, not read |
+| `pieces` | array | `[]` | §6.2.1 |
+| `lights` | array | `[]` | `name`; `kind`, `"distant"` (default) or `"dome"`; `towards`, `radiance`, three numbers each. What the pieces were made under: recorded, read by nothing |
+| `cameras` | array | `[]` | `name`; `eye`, `target`, `up`, three numbers each; `focal`, mm over a 24.576 mm horizontal aperture (default 35) |
+| `snapshots` | array | `[]` | one look each: `time` (the stage's time code), `camera`, `pieces` (the ids it added); and of a render's look `samples` (paths a pixel), `footprint` (its cells' side in pixels) and `taken` (ISO 8601). A stamp (§6.4) is a snapshot's place here, counted from one |
+| `frames` | array | `[]` | one rendered frame each: `time`, `camera`, `width`, `height`, `samples`, `firstSnapshot` and `lastSnapshot` (its looks, counted from one), `seconds`, `taken`. Written only when not empty |
+
+#### 6.2.1 A piece
+
+| Key | Type | Default | Value |
+|---|---|---|---|
+| `id` | string | required | unique in the scene |
+| `cloud` | string | required | its gaussians' file: an `.athg` (§6.3) for a render's, or any cloud athenea reads |
+| `prim` | string | `""` | the prim it came from |
+| `gaussians` | number | `0` | how many it holds |
+| `bounds` | object | | `min`, `max`: three numbers each, in the world; what a view is culled by |
+| `transform` | 16 numbers | | object to world, row major |
+| `revision` | number | `1` | raised each time its gaussians, stamps or appearance are written |
+| `movedAt`, `paintedAt` | number | `revision` | the revision at which it last moved, and at which what it is made of last changed: a fit raises `paintedAt` alone, new gaussians or stamps raise both |
+| `static` | bool | `true` | its gaussians do not move from frame to frame |
+| `origin` | object | | `kind`: `"converted"` (default; from geometry, whole), `"discovered"` (what a camera saw) or `"generated"`; `camera`, `time`: what found it and when; `snapshot`: the snapshot it came in at, counted from one (absent: before any look); `footprint`: its cells' side in pixels (a render's) |
+| `gone`, `removed` | string, number | absent | its `.gone` file and how many gaussians it stamps |
+| `refined`, `refinedCount` | string, number | absent | its `.refined` file and how many it stamps |
+| `seen`, `discovered` | string, number | absent | its `.seen` file and how many the looks have found |
+| `prims` | string | absent | its `.prims` file |
+| `lights` | array of numbers | `[]` | the snapshots at which a frame said its light anew, ascending: one `.l<snapshot>` file each (§6.6) |
+| `appearance` | object | absent | `file` (its `.athn`), `lit`, `split` (bools), and `fit`: `steps`, `against` (`"harmonics"`), `relMSE`, `p99`, `max` (an integer), as the device measured them on held-out cameras |
+
+A piece without `id` or `cloud` makes the manifest unreadable.
+
+### 6.3 `.athg`: a render's gaussians
+
+A header of four `u32`, then `count` records of `floats` `f32`:
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | `u32` | magic `0x47485441` (`ATHG`) |
+| 4 | `u32` | version, `1` |
+| 8 | `u32` | `count`, gaussians |
+| 12 | `u32` | `floats`, a record's floats; not 0 |
+
+The same frame holds the layers of §6.6, with `floats` = 4. A piece's
+record is 30 floats; scenes shot before 13 Nov 2026 have 26 (no parent) or
+27 (a parent's width, no colour) and are read as they are.
+
+| Floats | Field |
+|---|---|
+| 0–2 | position, in the scene's space and unit |
+| 3 | opacity, as a logit |
+| 4–6 | the three scales, as natural logarithms: a disc in the surface as wide as its pixel was at its distance, a tenth as thick |
+| 7–10 | rotation, a quaternion w x y z |
+| 11–13 | colour: the first spherical harmonic as a capture keeps it (the display-encoded colour less a half, over Y₀₀); there are no higher harmonics |
+| 14–16 | the surface's shading normal, in the world |
+| 17 | metallic, 0–1 |
+| 18 | roughness, 0–1 |
+| 19 | transmission: how much goes through, 0 below 0.02 |
+| 20 | the material's row in the frame that made it, plus one; 0 for what was seen through glass |
+| 21 | the index of refraction |
+| 22 | sheet: 1 for a sheet with no inside (or nothing that bends), 0 for a solid |
+| 23–25 | tint, r g b: what the surface lets through one crossing, before Fresnel (for a metal what it reflects head on, and with `baseColour` an opaque surface's base colour) |
+| 26 | the width of the coarser gaussians it was laid over (its parent), in scene units; 0 where it was laid over nothing |
+| 27–29 | the parent's colour, display-encoded, as a base colour is kept |
+
+A reader refuses a wrong magic, a version other than 1, `floats` = 0, and a
+file shorter than its header says; it does not look past the last record.
+
+### 6.4 Stamps: `.gone`, `.refined`, `.seen`
+
+One `u32` a gaussian of the piece, in its order, and nothing else: the file
+is exactly `4 × gaussians` bytes, and a reader refuses any other length. A
+value is a snapshot's place in `snapshots`, counted from one; 0 is none.
+
+| Stamp | Where | What it says |
+|---|---|---|
+| found | the piece's `origin.snapshot` | the look that made the piece: all its gaussians came then |
+| gone | `.gone` | the world changed: a later look saw through where it stood, found nothing, or another colour |
+| refined | `.refined` | a nearer look or a longer lens laid narrower gaussians over it. It is not gone: it is their parent, and from far it is still the one drawn |
+| seen | `.seen` | the look that first saw it (`look`) |
+
+### 6.5 `.prims`
+
+Laid out as a stamp file, and holding something else: the Cryptomatte id
+of the prim each gaussian was made from -- the hash of the prim's path, the
+id `athenea stage` writes in its `CryptoObject` layers -- or 0 where the
+frame named none (what was seen through a pane of glass). The manifest's
+`prims` says which path an id is. A gaussian takes the id of the pixel at the
+middle of its cell.
+
+### 6.6 Layers of light
+
+Both are `.athg` files (§6.3) of four floats a record, and a record names
+the gaussian it is of: float 0 is the gaussian's index in the piece, as an
+`f32` -- exact only up to 2²⁴, so a piece of more gaussians cannot carry
+layers for those beyond it -- and floats 1–3 are a colour. A record whose
+index is not below the piece's count is skipped. A layer whose `floats` is
+not 4 is refused, and so is a `.l` layer of more records than the piece has
+gaussians.
+
+- **The light said anew**, `<cloud>.l<snapshot>`: written when a frame of
+  `shoot --relight` said the light of gaussians it did not make. Floats 1–3
+  replace the record's colour (floats 11–13, as a capture keeps one). A
+  reader lays the files over the piece in ascending snapshot, up to the
+  snapshot asked for (all of them for the scene as it is now). `lights` in
+  the piece lists the snapshots.
+- **A group's share**, `<cloud>.g.<group>.<n>`: the light that group alone
+  sends, linear rgb. A group's files are laid in ascending `n` (`shoot` writes
+  `n` = 1). Drawn, a group's layer is added at the group's level. A group
+  named `dark` (written by scenes shot before groups were found with the
+  scene) is what glows alone, and is subtracted once for each group drawn, at
+  that group's level, so that what glows is counted once.
+
+### 6.7 `.athn`: a piece's neural appearance
+
+`modules/io/include/athenea/io/NeuralFile.h`. It names no cloud: it is of
+the cloud beside it, gaussian for gaussian, and a reader checks the count.
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | `u32` | magic `ATHN` |
+| 4 | `u32` | version, `1`; any other is refused |
+| 8 | `u32` | gaussians |
+| 12 | `u32` | halves a gaussian (11) |
+| 16 | `u32` | words a gaussian, (halves + 1) / 2 (6) |
+| 20 | `u32` | weights (1008; 2016 for two networks) |
+| 24 | `u32` | flags: bit 0 lit; bit 1 split, two networks' weights, the first never told the view |
+| 28 | `u32` × gaussians × words | the latents, two `f16` a word, low first |
+| … | `f32` × weights | the network's weights |
+
+### 6.8 How it is read
+
+With S a snapshot -- the last, for the scene as it is now; `--at` a time or
+`--snapshot` for as it stood:
+
+| Asked | The gaussians drawn |
+|---|---|
+| the scene at S | of the pieces found by S, those neither gone nor refined by S |
+| the scene at S for an eye, by a threshold in pixels (`render --lod`, `--budget`) | of the pieces found by S, those not gone by S whose parent's width (float 26) projects over the threshold, or that have none, and whose own width projects under it, or that nothing had refined by S |
+| a frame as rendered (`render --frame N`) | the scene at the frame's `lastSnapshot`, through its camera at its size |
+
+"Found by S" is `origin.snapshot` ≤ S (absent counts as before any); "gone
+by S" is a `.gone` value in 1..S, and the same for refined. A gaussian's
+width is its level of detail: no tree is stored, and each gaussian is chosen
+from its own record and its two stamps.
+
+### 6.9 What it is handed on as
+
+The directory is how a scene is kept. `neural-scene bake` writes a `.athc`
+(§3) of the gaussians standing at a snapshot, and `neural-scene export` SPZ
+parts and a JSON index for a viewer on the web (`docs/operations.md` §8.2);
+both lose the stamps and the material.
+
+## 7. Related files
 
 **A pages directory** (`athenea flatten --range`, read by `athenea stream`
 and `athenea video-encode`): one SPZ file a page, `f<frame>_c<page>.spz`

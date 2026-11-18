@@ -3913,7 +3913,7 @@ dos redes, a la primera nunca se le dice la vista) -- luego los latentes como
 halves, dos por uint32 y por tanto 24 bytes por gaussiana, y luego los pesos como float32.
 
 **Una escena neural, `.aths`.** Un directorio: lo que `athenea neural-scene`
-escribe y lee (§2.3.4). Es una escena de gaussianas guardada en piezas, con el
+escribe y lee (§2.3.4); `docs/formats.md` §6 lo especifica byte a byte. Es una escena de gaussianas guardada en piezas, con el
 tiempo en que cada gaussiana llegó, se fue y se refinó, de modo que un solo
 directorio responde a tres preguntas: qué es la escena ahora, qué era en
 cualquier momento anterior, y qué dibujar de ella desde un ojo dado. Todas las
@@ -3953,7 +3953,8 @@ cada una, uint32 little endian -- y después los registros:
 | 14–16 | la normal de shading de la superficie, en el mundo |
 | 17, 18, 19 | la fracción de metal, la roughness, cuánto la atraviesa |
 | 20 | la fila del material en el frame que la creó, más uno; 0 para lo visto a través de vidrio |
-| 21, 22 | el índice de refracción; 1 para una lámina sin interior |
+| 21 | el índice de refracción |
+| 22 | 1 para una lámina sin interior (o nada que desvíe), 0 para un sólido |
 | 23–25 | lo que la superficie deja pasar en un cruce, r g b |
 | 26 | el ancho de las gaussianas más gruesas sobre las que se puso, 0 donde no había nada: el de su padre |
 | 27–29 | el color de estas, como se guarda un color base |
