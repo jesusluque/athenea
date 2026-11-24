@@ -2956,7 +2956,7 @@ antepasados de su prototipo como cualquier primvar:
 | `primvars:athenea:instancing:minSplats` | el field | int | `64` |
 | `primvars:athenea:instancing:budget` | el field | int, pares | `5242880` (5 Mi); la proyección reserva min(budget, gaussianas x instancias) slots |
 | `primvars:athenea:instancing:maxWiden` | el field | float, 1 o más | `6` |
-| `primvars:athenea:instancing:widenPower` | el field | float, de 0 a 1 | `0.5` |
+| `primvars:athenea:instancing:widenPower` | el field | float, de 0 a 1 | `0.35` |
 | `primvars:athenea:instancing:time` | el field | float, segundos | `0`; el tiempo al que se dibuja el giro propio de una instancia |
 | `primvars:athenea:instancing:mask` | el field | int, de 0 a 3 | `0`: el material de una instancia es para todas las gaussianas; 1 el vidrio de la nube (su transmisión); 2 lo que no es vidrio; 3 las gaussianas de `maskColor` |
 | `primvars:athenea:instancing:maskColor` | el field | color3f | `(1, 1, 1)`; su croma, rgb / (r + g + b) |

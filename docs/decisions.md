@@ -27805,7 +27805,7 @@ gaussians an instance draws are a golden step through the cloud from an
 offset of its own (stride the cloud's count times 0.618, raised until
 coprime), so a few are spread over the whole cloud and more always include
 fewer. What is left out is drawn by the rest: each one wider by
-(gaussians / drawn)^0.5, at most 6, and where that is short of the area left
+(gaussians / drawn)^0.35 (0.5 until 24 Nov), at most 6, and where that is short of the area left
 out its opacity a becomes 1 - (1 - a)^n for the n it stands for.
 
 Where the Unreal plugin culls and counts its instances on the render thread,
@@ -27828,7 +27828,7 @@ chain's order, and `primvars:athenea:instancing:*` on the field.
 | six instances, every one whole | the six drawn as clouds of their own | p99 0, max 10 (89 of 64 000 pixels: depth ties sorted in another slot order) |
 | an instance of opacity 0 | the other five as clouds | p99 0, max 8 |
 | tint (1, 0.5, 0.25), brightness 0.5 | a SplatEdit grade of the same | p99 0, max 4 |
-| 900 balls of 20 000, 4 a pixel | the same, every one whole | a twelfth drawn (0.88 M of 11.2 M); p99 105 at the balls' outlines only |
+| 900 balls of 20 000, 4 a pixel | the same, every one whole | a twelfth drawn (0.88 M of 11.2 M); p99 62 at the balls' outlines only (93 at widenPower 0.5) |
 | a PointInstancer of a cloud, through Hydra | the clouds authored one by one | relMSE 1.7e-6 |
 
 The render tests otherwise fail as on the trunk (NEU34's three: the refit,
@@ -27852,8 +27852,11 @@ against 16 a pixel with a budget of 24 M):
 
 Widened by less (0.35) the field is nearer for the same time: the
 difference is at the outlines, where a gaussian drawn wider reaches past
-the silhouette, and 0.25 is short of the area and opens holes. The default
-stays the plugin's 0.5 until both change together.
+the silhouette, and 0.25 is short of the area and opens holes. The plugin's
+session measured the same in Unreal (64 pawns, 1280 x 720, against every
+gaussian: 35.69 dB at 0.35 against 35.28 at 0.5 with 4 a pixel, 32.88
+against 31.04 with 2, 30.59 against 27.81 with 1), and both default to 0.35
+since 24 Nov; `denser` is unchanged.
 
 **Not done.** The path tracer leaves instanced clouds out (said once). Not
 drawn as instances, and drawn once where the prim stands: a medium, a

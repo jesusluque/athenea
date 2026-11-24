@@ -270,10 +270,10 @@ TEST_CASE("an instance small on the screen draws fewer gaussians, wider, and loo
     }
     // A twelfth of the gaussians drawn, and the field where it was: what is
     // left is at the balls' outlines, where a gaussian drawn wider reaches
-    // further out (measured 22 Nov: a mean of 5.3 levels, p99 93, at
-    // widenPower 0.5; 3.9 and 62 at 0.35).
+    // further out (measured 22 Nov: a mean of 3.9 levels, p99 62, at the
+    // default widenPower 0.35; 5.3 and 93 at 0.5).
     CHECK(stats.visible * 10 < wholeStats.visible);
-    CHECK(diff.p99 <= 110);
+    CHECK(diff.p99 <= 80);
     CHECK(diff.over2 * 3 < diff.pixels);
 
     SECTION("a budget shares the pairs out among the instances") {

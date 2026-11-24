@@ -92,7 +92,7 @@ struct SplatInstancing {
     uint32_t least = 64;            ///< the fewest an instance in view draws
     uint32_t budget = 5u << 20;     ///< the most pairs all of them draw together; past it, each fewer in proportion
     float    maxWiden = 6.0F;       ///< how much wider a gaussian is drawn, at most, where fewer are drawn
-    float    widenPower = 0.5F;     ///< (gaussians / drawn)^this is how much wider
+    float    widenPower = 0.35F;     ///< (gaussians / drawn)^this is how much wider
     float    time = 0.0F;           ///< seconds, for an instance's own spin (custom data 13, 14)
     /// Which gaussians an instance's material is for: 0 all, 1 the cloud's
     /// glass (its transmission), 2 what is not glass, 3 those whose colour's

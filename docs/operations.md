@@ -2865,7 +2865,7 @@ both. On the field, inherited from its prototype's ancestors as any primvar:
 | `primvars:athenea:instancing:minSplats` | the field | int | `64` |
 | `primvars:athenea:instancing:budget` | the field | int, pairs | `5242880` (5 Mi); the projection reserves min(budget, gaussians x instances) slots |
 | `primvars:athenea:instancing:maxWiden` | the field | float, 1 or more | `6` |
-| `primvars:athenea:instancing:widenPower` | the field | float, 0 to 1 | `0.5` |
+| `primvars:athenea:instancing:widenPower` | the field | float, 0 to 1 | `0.35` |
 | `primvars:athenea:instancing:time` | the field | float, seconds | `0`; the time an instance's own spin is drawn at |
 | `primvars:athenea:instancing:mask` | the field | int, 0 to 3 | `0`: an instance's material is for every gaussian; 1 the cloud's glass (its transmission); 2 what is not glass; 3 the gaussians of `maskColor` |
 | `primvars:athenea:instancing:maskColor` | the field | color3f | `(1, 1, 1)`; its chroma, rgb / (r + g + b) |
