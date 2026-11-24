@@ -227,7 +227,36 @@ public struct FrameParams {
     public uint  meshCutK;
     public float meshGridLoX; public float meshGridLoY; public float meshGridLoZ;
     public float meshGridHiX; public float meshGridHiY; public float meshGridHiZ;
+    /// ONE CLOUD DRAWN MANY TIMES (SplatInstance::instanceRows): 1, a thread
+    /// is a pair of an instance and a gaussian (splat_project's
+    /// instancePair), `count` the slots reserved for the pairs; 0, a thread is
+    /// a gaussian of the cloud drawn once, and none of the rest is read.
+    public uint  instanced;
+    public uint  instanceCount;   // instances with a record (those in view and those not)
+    public uint  instanceSplats;  // gaussians in the cloud each instance draws from
+    public uint  instanceStride;  // a golden step through them, coprime with their count
+    /// Which gaussians an instance's material is for (athenea:instanceMask):
+    /// 0 all, 1 glass, 2 what is not glass, 3 those of a colour, the key's
+    /// chroma within the tolerance.
+    public uint  instanceMask;
+    public float instanceMaskR; public float instanceMaskG; public float instanceMaskB;
+    public float instanceMaskTolerance;
 };
+
+/// AN INSTANCE'S RECORD, float4 after float4 (splat_instances.slang writes it,
+/// splat_project's instancePair reads it), after one float4 whose x is the
+/// frame's pairs (bits):
+///   0..2  object -> view, rows of a 3x4
+///   3..5  object -> world
+///   6     the eye in the cloud's space; w: how much wider a gaussian is drawn
+///   7     the eye in the world; w: how many gaussians each one drawn stands for
+///   8..11 its material: tint (rgb, opacity), grade (saturation, brightness,
+///         hue turn, emission gain), surface (roughness x * r + y, metallic
+///         z * m + w), light (a transfer's body gain; its spin and its own
+///         time, read where the record is made)
+///   12    x: its offset into the golden order, y: its pairs, z: where they
+///         start among the frame's (all three bits)
+public static const uint kInstanceRecord = 13;
 
 /// What the projection leaves for the blend, one record per splat, so a pair
 /// costs the blend one memory access and not three.

@@ -290,6 +290,11 @@ struct InstancerArrays {
     pxr::VtValue scales;         ///< VtVec3fArray / VtVec3dArray / VtVec3hArray
     pxr::VtValue transforms;     ///< VtMatrix4dArray / VtMatrix4fArray, row-major
     render::Mat4 instancerTransform = render::Mat4::identity();
+    /// `primvars:athenea:instanceData` (VtFloatArray): each element's own
+    /// material for an instanced cloud, as many floats an element as it holds
+    /// over the instancer's elements (up to 16, the Unreal plugin's custom
+    /// data: render::SplatInstance::instanceData).
+    pxr::VtValue instanceData;
     /// Under a shutter, when anything of the instancer moves: the samples
     /// that bracket it, at their own times (as Hydra hands them). An array a
     /// sample lacks, or that did not move, is the frame's.

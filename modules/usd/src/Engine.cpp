@@ -507,6 +507,23 @@ void Engine::setLight(const pxr::SdfPath& id, const light::Light& lamp, std::vec
     }
 }
 
+void Engine::setSplatInstancing(const pxr::SdfPath& id, std::vector<InstancerLink> instancing,
+                                const render::SplatInstancing& look) {
+    revision_.fetch_add(1);
+    const std::lock_guard<std::mutex> held(guard_);
+    SplatEntry& entry = splats_[id];
+    entry.instancingLook = look;
+    bool same = entry.instancing.size() == instancing.size();
+    for (size_t i = 0; same && i < instancing.size(); ++i) {
+        same = entry.instancing[i].instancer == instancing[i].instancer &&
+               entry.instancing[i].indices == instancing[i].indices;
+    }
+    if (!same) {
+        entry.instancing = std::move(instancing);
+        entry.chainDirty = true;
+    }
+}
+
 uint32_t Engine::categoryBit(const std::string& name) {
     if (name.empty()) {
         return light::kLightUnlinked;
@@ -2985,9 +3002,94 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 // The posed cloud where a skeleton carries it, and the cloud
                 // itself where nothing does.
                 const scene::GpuSplats* drawn = entry.posed != nullptr ? entry.posed.get() : entry.gpu.get();
+                // UNDER AN INSTANCER: its chain composed on the device, as a
+                // mesh's, once per change, and each instance's own data in the
+                // chain's order; drawn by the rasteriser in one dispatch. The
+                // ray tracer does not draw instances of a cloud yet.
+                if (!entry.instancing.empty()) {
+                    if (technique == Technique::RayTraced) {
+                        if (!instancedTraceSaid_) {
+                            instancedTraceSaid_ = true;
+                            athenea::log::warn("hdAthenea: {}: a cloud under an instancer is drawn by the rasteriser "
+                                           "only; the path tracer leaves it out",
+                                           id.GetString());
+                        }
+                        continue;
+                    }
+                    std::vector<uint64_t> versions;
+                    bool complete = true;
+                    for (const InstancerLink& link : entry.instancing) {
+                        const auto found = instancers_.find(link.instancer);
+                        complete = complete && found != instancers_.end();
+                        versions.push_back(found != instancers_.end() ? found->second.version : 0);
+                    }
+                    if (!complete) {
+                        continue;   // its instancer has not arrived: not drawn yet
+                    }
+                    if (entry.chainDirty || versions != entry.chainVersions) {
+                        if (!instancing_.has_value()) {
+                            auto made = world::Instancing::create(*library_);
+                            if (!made) return std::move(made).error();
+                            instancing_.emplace(std::move(*made));
+                        }
+                        ATHENEA_TRY(composeChains(*instancing_, instancers_, entry.instancing, entry.chain,
+                                              entry.chainStart, entry.chainEnd, entry.chainTimeStart,
+                                              entry.chainTimeEnd));
+                        // Each instance's own data: instance k of the chain is the
+                        // innermost level's element indices[k mod inner]. A copy
+                        // by index, bookkeeping; the floats are used on the device.
+                        entry.instanceData = {};
+                        entry.instanceDataFloats = 0;
+                        const InstancerLink& inner = entry.instancing.front();
+                        const InstancerArrays& arrays = instancers_.at(inner.instancer).arrays;
+                        if (arrays.instanceData.IsHolding<pxr::VtFloatArray>() && !inner.indices.empty()) {
+                            const pxr::VtFloatArray& data = arrays.instanceData.UncheckedGet<pxr::VtFloatArray>();
+                            size_t elements = 0;
+                            for (const pxr::VtValue* v : {&arrays.translations, &arrays.rotations, &arrays.scales,
+                                                          &arrays.transforms}) {
+                                elements = std::max(elements, v->GetArraySize());
+                            }
+                            const size_t per = elements > 0 ? data.size() / elements : 0;
+                            if (per == 0 || per * elements != data.size()) {
+                                athenea::log::warn("hdAthenea: {}: athenea:instanceData holds {} floats for {} "
+                                               "instances; left out",
+                                               inner.instancer.GetString(), data.size(), elements);
+                            } else {
+                                const size_t floats = std::min<size_t>(per, 16);
+                                std::vector<float> rows(size_t{entry.chain.count} * floats, 0.0F);
+                                for (uint32_t k = 0; k < entry.chain.count; ++k) {
+                                    const int e = inner.indices[k % inner.indices.size()];
+                                    for (size_t f = 0; f < floats && e >= 0 && size_t(e) < elements; ++f) {
+                                        rows[k * floats + f] = data[size_t(e) * per + f];
+                                    }
+                                }
+                                gpu::BufferDesc desc;
+                                desc.bytes = std::max<uint64_t>(rows.size(), 1) * sizeof(float);
+                                desc.elementBytes = 4;
+                                desc.label = "splat.instanceData";
+                                auto made = gpu::Buffer::create(*device_, desc, rows.data());
+                                if (!made) return std::move(made).error();
+                                entry.instanceData = std::move(*made);
+                                entry.instanceDataFloats = static_cast<uint32_t>(floats);
+                            }
+                        }
+                        entry.chainVersions = std::move(versions);
+                        entry.chainDirty = false;
+                    }
+                    if (entry.chain.count == 0) {
+                        continue;
+                    }
+                }
                 splats.push_back({drawn, entry.objectToWorld, entry.edit, entry.relight,
                                   entry.litBody, categoryMask(entry.categories)});
                 instancePrims.push_back(id.GetString());
+                if (!entry.instancing.empty()) {
+                    splats.back().instanceRows = &entry.chain.rows;
+                    splats.back().instanceCount = entry.chain.count;
+                    splats.back().instanceData = entry.instanceData.valid() ? &entry.instanceData : nullptr;
+                    splats.back().instanceDataFloats = entry.instanceDataFloats;
+                    splats.back().instancing = entry.instancingLook;
+                }
                 splats.back().transferIndirect = transferIndirect_.load();
                 splats.back().reflectCloud = splatReflections_.load();
                 splats.back().ior = entry.ior;
@@ -3043,7 +3145,8 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                     }
                     splats.back().lightWeights = entry.lightWeights.data();
                 }
-                if (entry.relight && entry.gpu->hasVisibility()) {
+                const bool instanced = render::isInstanced(splats.back());
+                if (entry.relight && entry.gpu->hasVisibility() && !instanced) {
                     MeasuredCloud m;
                     m.drawn = drawn;
                     m.fields = entry.gpu.get();
@@ -3060,8 +3163,11 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                     frameMeasured_.push_back(m);
                 }
                 frameClouds_.push_back({drawn, frameSlots_, entry.relight,
-                                        entry.relight && entry.gpu->hasVisibility(), entry.objectToWorld.rows3x4()});
-                frameSlots_ += drawn->count;
+                                        entry.relight && entry.gpu->hasVisibility() && !instanced,
+                                        entry.objectToWorld.rows3x4()});
+                // An instanced cloud's slots are its pairs (TileRasterizer's
+                // splatSlotsOf), so the clouds after it keep the rasteriser's bases.
+                frameSlots_ += render::splatSlotsOf(splats.back());
             }
             const lod::LodCloud* cloud = entry.pool != nullptr ? &entry.pool->cloud() : entry.lodCloud.get();
             if (cloud == nullptr) {

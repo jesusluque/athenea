@@ -2844,6 +2844,61 @@ A cloud carries at most 16 layers; a layer not three floats a gaussian is
 left out with a warning. A light catcher draws its layers alone, added over
 whatever is behind it, and casts nothing.
 
+**Instances of a cloud**, which no schema declares yet. A ParticleField under a
+PointInstancer, or under native instancing, is drawn once an instance by the
+rasteriser, in one projection over pairs of an instance and one of its
+gaussians. An instance in view draws as many of the cloud's gaussians as its
+size on the screen asks for: `splatsPerPixel` times the area in pixels of the
+circle its bounds cover, at least `minSplats`, at most the whole cloud; all of
+them together at most `budget` pairs, past which every instance draws fewer in
+proportion. Which ones: a golden step through the cloud from an offset of the
+instance's own, so a few are spread over the whole cloud and more always
+include fewer. Each is drawn wider by (gaussians / drawn)^`widenPower`, at most
+`maxWiden`, and where that falls short of the area left out its opacity a
+becomes 1 - (1 - a)^n for the n it stands for (at most 64). The defaults are
+the Unreal plugin's (`r.Gaussians.Instancing.*`), so a stage draws alike in
+both. On the field, inherited from its prototype's ancestors as any primvar:
+
+| Attribute | On | Type | Default |
+|---|---|---|---|
+| `primvars:athenea:instancing:splatsPerPixel` | the field | float, 0 or more | `4`; 0 draws every instance in view whole |
+| `primvars:athenea:instancing:minSplats` | the field | int | `64` |
+| `primvars:athenea:instancing:budget` | the field | int, pairs | `5242880` (5 Mi); the projection reserves min(budget, gaussians x instances) slots |
+| `primvars:athenea:instancing:maxWiden` | the field | float, 1 or more | `6` |
+| `primvars:athenea:instancing:widenPower` | the field | float, 0 to 1 | `0.5` |
+| `primvars:athenea:instancing:time` | the field | float, seconds | `0`; the time an instance's own spin is drawn at |
+| `primvars:athenea:instancing:mask` | the field | int, 0 to 3 | `0`: an instance's material is for every gaussian; 1 the cloud's glass (its transmission); 2 what is not glass; 3 the gaussians of `maskColor` |
+| `primvars:athenea:instancing:maskColor` | the field | color3f | `(1, 1, 1)`; its chroma, rgb / (r + g + b) |
+| `primvars:athenea:instancing:maskTolerance` | the field | float | `0.25`; the chroma's distance where the choice fades out (from half of it) |
+| `primvars:athenea:instanceData` | the instancer | float[] ‹up to 16 an instance› | — |
+
+`athenea:instanceData` is each instance's own material, as many floats an
+instance as the array holds over the instancer's elements (a count that does
+not divide is left out with a warning), in the Unreal plugin's order; a float
+an instance does not carry keeps its default:
+
+| Floats | What | Default |
+|---|---|---|
+| 0..2 | tint: the colour times it (a relit cloud's albedo) | `1 1 1` |
+| 3 | opacity: the gaussians' times it; 0 leaves the instance out | `1` |
+| 4, 5 | saturation (about the luma), brightness | `1 1` |
+| 6 | hue turn about the grey axis, in turns | `0` |
+| 7 | emission's gain (a relit cloud's) | `1` |
+| 8, 9 | roughness times x plus y (a relit cloud's) | `1 0` |
+| 10, 11 | metallic times x plus y (a relit cloud's) | `1 0` |
+| 12 | a transfer's body gain | `1` |
+| 13, 14 | the instance's own spin about its prototype's z: turns a second, and the turn it starts at | `0 0` |
+| 15 | a skinned cloud's own time | `0` |
+
+The grade's order: saturation, the hue's turn, then brightness times the tint.
+The path tracer does not draw a cloud's instances yet: it leaves them out and
+says so once. Not drawn as instances either, and drawn once where the prim
+stands: a medium, a shadow or light catcher, a cloud drawn by its latents.
+An instanced cloud casts no shadow ray of its own and keeps no
+view-independent transfer terms; a transfer's sky is turned by the prototype's
+rotation alone, not by each instance's; floats 12 and 15 are read but not yet
+drawn.
+
 **Plates**, which no schema declares either: a mesh with
 `primvars:athenea:plate` is an image laid over the finished frame, not a
 surface. Its pixels are where its triangles are; it shows its material's

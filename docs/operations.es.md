@@ -2933,6 +2933,63 @@ Una nube lleva como mucho 16 capas; una capa que no es tres floats por
 gaussiana se deja fuera con un aviso. Un light catcher dibuja sólo sus capas,
 sumadas sobre lo que haya detrás, y no proyecta nada.
 
+**Instancias de una nube**, que todavía no declara ningún schema. Un
+ParticleField bajo un PointInstancer, o bajo instancing nativo, lo dibuja el
+rasterizador una vez por instancia, en una sola proyección sobre pares de una
+instancia y una de sus gaussianas. Una instancia a la vista dibuja tantas
+gaussianas de la nube como pide su tamaño en pantalla: `splatsPerPixel` por el
+área en píxeles del círculo que cubren sus límites, al menos `minSplats`, como
+mucho la nube entera; todas juntas, como mucho `budget` pares, y por encima de
+eso cada instancia dibuja menos en proporción. Cuáles: un paso dorado por la
+nube desde un desplazamiento propio de la instancia, de modo que unas pocas se
+reparten por toda la nube y más siempre incluyen a menos. Cada una se dibuja
+más ancha por (gaussianas / dibujadas)^`widenPower`, como mucho `maxWiden`, y
+donde eso no llega al área que se deja fuera su opacidad a pasa a ser
+1 - (1 - a)^n por las n que representa (como mucho 64). Los valores por
+defecto son los del plugin de Unreal (`r.Gaussians.Instancing.*`), de modo que
+una escena se dibuja igual en los dos. En el field, heredados de los
+antepasados de su prototipo como cualquier primvar:
+
+| Atributo | En | Tipo | Por defecto |
+|---|---|---|---|
+| `primvars:athenea:instancing:splatsPerPixel` | el field | float, 0 o más | `4`; 0 dibuja entera cada instancia a la vista |
+| `primvars:athenea:instancing:minSplats` | el field | int | `64` |
+| `primvars:athenea:instancing:budget` | el field | int, pares | `5242880` (5 Mi); la proyección reserva min(budget, gaussianas x instancias) slots |
+| `primvars:athenea:instancing:maxWiden` | el field | float, 1 o más | `6` |
+| `primvars:athenea:instancing:widenPower` | el field | float, de 0 a 1 | `0.5` |
+| `primvars:athenea:instancing:time` | el field | float, segundos | `0`; el tiempo al que se dibuja el giro propio de una instancia |
+| `primvars:athenea:instancing:mask` | el field | int, de 0 a 3 | `0`: el material de una instancia es para todas las gaussianas; 1 el vidrio de la nube (su transmisión); 2 lo que no es vidrio; 3 las gaussianas de `maskColor` |
+| `primvars:athenea:instancing:maskColor` | el field | color3f | `(1, 1, 1)`; su croma, rgb / (r + g + b) |
+| `primvars:athenea:instancing:maskTolerance` | el field | float | `0.25`; la distancia de croma donde la elección se desvanece (desde la mitad) |
+| `primvars:athenea:instanceData` | el instancer | float[] ‹hasta 16 por instancia› | — |
+
+`athenea:instanceData` es el material propio de cada instancia, tantos floats
+por instancia como el array tenga sobre los elementos del instancer (una
+cuenta que no divide se deja fuera con un aviso), en el orden del plugin de
+Unreal; un float que una instancia no lleva conserva su valor por defecto:
+
+| Floats | Qué | Por defecto |
+|---|---|---|
+| 0..2 | tinte: el color por él (el albedo de una nube reiluminada) | `1 1 1` |
+| 3 | opacidad: la de las gaussianas por ella; 0 deja fuera la instancia | `1` |
+| 4, 5 | saturación (en torno a la luma), brillo | `1 1` |
+| 6 | giro del tono en torno al eje gris, en vueltas | `0` |
+| 7 | ganancia de la emisión (de una nube reiluminada) | `1` |
+| 8, 9 | roughness por x más y (de una nube reiluminada) | `1 0` |
+| 10, 11 | metallic por x más y (de una nube reiluminada) | `1 0` |
+| 12 | ganancia del cuerpo de un transfer | `1` |
+| 13, 14 | giro propio de la instancia en torno a la z de su prototipo: vueltas por segundo, y la vuelta en la que empieza | `0 0` |
+| 15 | tiempo propio de una nube con esqueleto | `0` |
+
+El orden del grade: saturación, giro del tono, y luego brillo por tinte. El
+path tracer todavía no dibuja las instancias de una nube: las deja fuera y lo
+dice una vez. Tampoco se dibujan como instancias, y se dibujan una vez donde
+está el prim: un medio, un shadow o light catcher, una nube dibujada desde sus
+latentes. Una nube instanciada no lanza rayos de sombra propios ni guarda los
+términos del transfer independientes de la vista; el cielo de un transfer se
+gira sólo con la rotación del prototipo, no con la de cada instancia; los
+floats 12 y 15 se leen pero todavía no se dibujan.
+
 **Placas**, que tampoco declara ningún schema: una malla con
 `primvars:athenea:plate` es una imagen puesta sobre el frame terminado, no
 una superficie. Sus píxeles son los que cubren sus triángulos; muestra ahí la

@@ -152,6 +152,40 @@ bool lightCatcherOf(HdSceneDelegate* delegate, SdfPath const& id) {
     return boolOf(delegate->Get(id, kLightCatcher), false);
 }
 
+/// WHAT EACH INSTANCE DRAWS, where the prim is under an instancer
+/// (`athenea:instancing:*`; render::SplatInstancing has the defaults, the
+/// Unreal plugin's). An int may be authored as an int or a float.
+athenea::render::SplatInstancing instancingOf(HdSceneDelegate* delegate, SdfPath const& id) {
+    athenea::render::SplatInstancing look;
+    const auto uintOf = [&](const TfToken& key, uint32_t fallback) {
+        const VtValue v = delegate->Get(id, key);
+        if (v.IsHolding<int>()) return static_cast<uint32_t>(std::max(v.UncheckedGet<int>(), 0));
+        if (v.IsHolding<unsigned int>()) return v.UncheckedGet<unsigned int>();
+        if (v.IsHolding<int64_t>()) return static_cast<uint32_t>(std::clamp<int64_t>(v.UncheckedGet<int64_t>(), 0, 0xFFFFFFFF));
+        const float f = floatOf(v, -1.0F);
+        return f >= 0.0F ? static_cast<uint32_t>(f) : fallback;
+    };
+    static const TfToken kPerPixel("athenea:instancing:splatsPerPixel");
+    static const TfToken kLeast("athenea:instancing:minSplats");
+    static const TfToken kBudget("athenea:instancing:budget");
+    static const TfToken kMaxWiden("athenea:instancing:maxWiden");
+    static const TfToken kWidenPower("athenea:instancing:widenPower");
+    static const TfToken kTime("athenea:instancing:time");
+    static const TfToken kMask("athenea:instancing:mask");
+    static const TfToken kMaskColor("athenea:instancing:maskColor");
+    static const TfToken kMaskTolerance("athenea:instancing:maskTolerance");
+    look.splatsPerPixel = std::max(floatOf(delegate->Get(id, kPerPixel), look.splatsPerPixel), 0.0F);
+    look.least = uintOf(kLeast, look.least);
+    look.budget = std::max(uintOf(kBudget, look.budget), 1u);
+    look.maxWiden = floatOf(delegate->Get(id, kMaxWiden), look.maxWiden);
+    look.widenPower = floatOf(delegate->Get(id, kWidenPower), look.widenPower);
+    look.time = floatOf(delegate->Get(id, kTime), look.time);
+    look.mask = std::min(uintOf(kMask, look.mask), 3u);
+    look.maskColour = vec3Of(delegate->Get(id, kMaskColor), look.maskColour);
+    look.maskTolerance = floatOf(delegate->Get(id, kMaskTolerance), look.maskTolerance);
+    return look;
+}
+
 /// The index its transmitting gaussians bend by: 0, and nothing bends.
 float iorOf(HdSceneDelegate* delegate, SdfPath const& id) {
     static const TfToken kIor("athenea:splat:ior");
@@ -229,7 +263,7 @@ athenea::usd::StreamedAsset assetOf(HdSceneDelegate* delegate, SdfPath const& id
 HdDirtyBits HdAtheneaParticleField::GetInitialDirtyBitsMask() const {
     return HdChangeTracker::Clean | HdChangeTracker::InitRepr | HdChangeTracker::DirtyPoints |
            HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyTransform |
-           HdChangeTracker::DirtyVisibility;
+           HdChangeTracker::DirtyVisibility | HdChangeTracker::DirtyInstancer | HdChangeTracker::DirtyInstanceIndex;
 }
 
 void HdAtheneaParticleField::Sync(HdSceneDelegate* delegate, HdRenderParam* renderParam,
@@ -240,6 +274,26 @@ void HdAtheneaParticleField::Sync(HdSceneDelegate* delegate, HdRenderParam* rend
     if (engine == nullptr) {
         *dirtyBits &= ~HdChangeTracker::AllSceneDirtyBits;
         return;
+    }
+
+    // UNDER AN INSTANCER, as a light or a mesh under one: the chain of
+    // instancers above it, innermost first, with the elements each level
+    // takes of the one above; and what each instance draws of the cloud.
+    _UpdateInstancer(delegate, dirtyBits);
+    HdInstancer::_SyncInstancerAndParents(delegate->GetRenderIndex(), GetInstancerId());
+    {
+        std::vector<athenea::usd::InstancerLink> instancing;
+        SdfPath child = id;
+        SdfPath instancer = GetInstancerId();
+        while (!instancer.IsEmpty()) {
+            instancing.push_back({instancer, delegate->GetInstanceIndices(instancer, child)});
+            HdInstancer* level = delegate->GetRenderIndex().GetInstancer(instancer);
+            child = instancer;
+            instancer = level != nullptr ? level->GetParentId() : SdfPath();
+        }
+        const athenea::render::SplatInstancing look =
+            instancing.empty() ? athenea::render::SplatInstancing{} : instancingOf(delegate, id);
+        engine->setSplatInstancing(id, std::move(instancing), look);
     }
 
     std::optional<athenea::usd::ParticleFieldArrays> raw;

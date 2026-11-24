@@ -25,6 +25,8 @@ void HdAtheneaInstancer::Sync(HdSceneDelegate* delegate, HdRenderParam* renderPa
         a.scales = delegate->Get(id, HdInstancerTokens->instanceScales);
         a.transforms = delegate->Get(id, HdInstancerTokens->instanceTransforms);
         a.instancerTransform = athenea::usd::fromUsd(delegate->GetInstancerTransform(id));
+        static const TfToken kInstanceData("athenea:instanceData");
+        a.instanceData = delegate->Get(id, kInstanceData);
         // Under a shutter, the samples about it, as a mesh samples its
         // transform and points: each array and the instancer's own transform,
         // their times kept. Instances placed by velocities arrive here the

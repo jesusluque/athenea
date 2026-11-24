@@ -77,6 +77,133 @@ StructuredBuffer<uint>      payloadIndex;
 uint payloadOf(uint i) {
     return params.payloadIndexed != 0 ? payloadIndex[i] : i;
 }
+
+// WHERE THE CLOUD STANDS, a thread's own: the frame's object rows for a cloud
+// drawn once, an instance's record for a cloud drawn many times (below). Every
+// reader in this file takes them from here and not from `params`.
+static float4 gM0, gM1, gM2;   // object -> view, rows of a 3x4
+static float4 gW0, gW1, gW2;   // object -> world
+static float4 gS0, gS1, gS2;   // object -> view, its step over the shutter
+static float3 gEye;            // the eye in the cloud's space
+static float3 gEyeWorld;       // and in the world
+void loadObject() {
+    gM0 = float4(params.m00, params.m01, params.m02, params.m03);
+    gM1 = float4(params.m10, params.m11, params.m12, params.m13);
+    gM2 = float4(params.m20, params.m21, params.m22, params.m23);
+    gW0 = float4(params.w00, params.w01, params.w02, params.w03);
+    gW1 = float4(params.w10, params.w11, params.w12, params.w13);
+    gW2 = float4(params.w20, params.w21, params.w22, params.w23);
+    gS0 = float4(params.s00, params.s01, params.s02, params.s03);
+    gS1 = float4(params.s10, params.s11, params.s12, params.s13);
+    gS2 = float4(params.s20, params.s21, params.s22, params.s23);
+    gEye = float3(params.eyeX, params.eyeY, params.eyeZ);
+    gEyeWorld = float3(params.eyeWorldX, params.eyeWorldY, params.eyeWorldZ);
+}
+float3 objectToViewPoint(float3 p) {
+    const float4 h = float4(p, 1.0);
+    return float3(dot(gM0, h), dot(gM1, h), dot(gM2, h));
+}
+
+// INSTANCES (SplatInstance::instanceRows; splat_instances.slang chose them):
+// one cloud drawn many times in one dispatch, a thread a pair of an instance
+// and one of its gaussians. One buffer, so that the TX projection stays
+// within Metal's 31: its first float4's x is how many pairs there are this
+// frame (bits), then kInstanceRecord float4 an instance, whose row 12 says
+// where its pairs start (frame.slang's layout).
+StructuredBuffer<float4>    instanceRecords;
+uint instanceRecordAt(uint k) {
+    return 1u + k * kInstanceRecord;
+}
+static float  gWiden = 1.0;                                  // a gaussian drawn this much wider
+static float  gDenser = 1.0;                                 // and standing for this many, one over another
+static float4 gTint = float4(1.0, 1.0, 1.0, 1.0);            // colour (or albedo) times rgb, opacity times a
+static float4 gGrade = float4(1.0, 1.0, 0.0, 1.0);           // saturation, brightness, hue turn (turns), emission gain
+static float4 gSurface = float4(1.0, 0.0, 1.0, 0.0);         // roughness x * r + y, metallic z * m + w
+static float4 gInstLight = float4(1.0, 0.0, 0.0, 0.0);       // a transfer's body gain
+
+/// The pair flat index `f` stands for: the instance by where its pairs start,
+/// the gaussian a golden step through the cloud from the instance's own
+/// offset -- so the first n of an instance that draws fewer are spread over
+/// the whole cloud, and nested as n grows. Sets the thread's object and its
+/// material; returns the gaussian.
+uint instancePair(uint f) {
+    uint lo = 0u;
+    uint hi = params.instanceCount;
+    while (hi - lo > 1u) {
+        const uint mid = (lo + hi) >> 1u;
+        if (asuint(instanceRecords[instanceRecordAt(mid) + 12u].z) <= f) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    const uint at = instanceRecordAt(lo);
+    gM0 = instanceRecords[at];
+    gM1 = instanceRecords[at + 1u];
+    gM2 = instanceRecords[at + 2u];
+    gW0 = instanceRecords[at + 3u];
+    gW1 = instanceRecords[at + 4u];
+    gW2 = instanceRecords[at + 5u];
+    gS0 = float4(0.0);
+    gS1 = float4(0.0);
+    gS2 = float4(0.0);
+    const float4 eye = instanceRecords[at + 6u];
+    const float4 eyeWorld = instanceRecords[at + 7u];
+    gEye = eye.xyz;
+    gWiden = eye.w;
+    gEyeWorld = eyeWorld.xyz;
+    gDenser = eyeWorld.w;
+    gTint = instanceRecords[at + 8u];
+    gGrade = instanceRecords[at + 9u];
+    gSurface = instanceRecords[at + 10u];
+    gInstLight = instanceRecords[at + 11u];
+    const uint offset = asuint(instanceRecords[at + 12u].x);
+    const uint within = f - asuint(instanceRecords[at + 12u].z);
+    const uint splats = max(params.instanceSplats, 1u);
+    // (within * stride + offset) mod splats, without the product overflowing.
+    const uint i = uint((uint64_t(within) * uint64_t(params.instanceStride) + uint64_t(offset)) % uint64_t(splats));
+    return i;
+}
+
+/// WHICH GAUSSIANS AN INSTANCE'S MATERIAL IS FOR (athenea:instanceMask): 1 at
+/// a gaussian it is for, 0 where it is not, a weight between. 0 all; 1 the
+/// cloud's glass, by its transmission; 2 what is not glass; 3 those whose
+/// colour's chroma is within the key's tolerance of the key's.
+float instanceMaskWeight(uint p, float3 colour) {
+    if (params.instanceMask == 1u || params.instanceMask == 2u) {
+        const float glass = params.hasPbr != 0 ? saturate(pbrTransmission(pbr[p])) : 0.0;
+        return params.instanceMask == 1u ? glass : 1.0 - glass;
+    }
+    if (params.instanceMask == 3u) {
+        const float3 own = max(colour, float3(1.0e-4));
+        const float3 key = max(float3(params.instanceMaskR, params.instanceMaskG, params.instanceMaskB), float3(1.0e-4));
+        const float apart = length(own / (own.r + own.g + own.b) - key / (key.r + key.g + key.b));
+        return 1.0 - smoothstep(0.5 * params.instanceMaskTolerance, params.instanceMaskTolerance, apart);
+    }
+    return 1.0;
+}
+/// The material only as far as the gaussian is one of those chosen.
+void instanceMaskApply(float chosen) {
+    gTint.rgb = lerp(float3(1.0), gTint.rgb, chosen);
+    gGrade = lerp(float4(1.0, 1.0, 0.0, 1.0), gGrade, chosen);
+    gSurface = lerp(float4(1.0, 0.0, 1.0, 0.0), gSurface, chosen);
+}
+/// An instance's grade of a colour: saturation about its luma, the hue turned
+/// about the grey axis, then brightness and tint (the Unreal plugin's
+/// GSInstColour, the same numbers).
+float3 instanceColour(float3 c) {
+    const float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+    c = max(lerp(float3(luma), c, gGrade.x), float3(0.0));
+    if (gGrade.z != 0.0) {
+        const float a = gGrade.z * 6.28318531;
+        const float s = sin(a);
+        const float co = cos(a);
+        const float3 k = float3(0.57735027);
+        c = max(c * co + cross(k, c) * s + k * dot(k, c) * (1.0 - co), float3(0.0));
+    }
+    return c * gGrade.y * gTint.rgb;
+}
+
 RWStructuredBuffer<uint>    cryptoIds;    // one a slot, beside `proj`; written where cryptoMode != 0
 RWStructuredBuffer<ProjRecord> proj;
 RWStructuredBuffer<uint>    visible;      // 1 when the splat touches a tile
@@ -263,9 +390,9 @@ float catcherOpacity(uint i, float3 position, float3x3 r, float3 scale, float op
             break;
         }
     }
-    const float4 w0 = float4(params.w00, params.w01, params.w02, params.w03);
-    const float4 w1 = float4(params.w10, params.w11, params.w12, params.w13);
-    const float4 w2 = float4(params.w20, params.w21, params.w22, params.w23);
+    const float4 w0 = gW0;
+    const float4 w1 = gW1;
+    const float4 w2 = gW2;
     // The cells, the sky and the sun read in the frame the bake measured
     // them in: the cloud's, where the stage turned it.
     SplatSurface inCloud = {};
@@ -381,9 +508,9 @@ float catcherOpacity(uint i, float3 position, float3x3 r, float3 scale, float op
 float3 relitToward<let kTransfer : int>(uint i, uint slot, float3 position, float3x3 r, float3 scale,
                                         float3 cloudNormal, float3 eyeCloud, float3 eyeWorld, float3 colour,
                                         float roughnessFloor, inout SplatSlope slope) {
-    const float4 w0 = float4(params.w00, params.w01, params.w02, params.w03);
-    const float4 w1 = float4(params.w10, params.w11, params.w12, params.w13);
-    const float4 w2 = float4(params.w20, params.w21, params.w22, params.w23);
+    const float4 w0 = gW0;
+    const float4 w1 = gW1;
+    const float4 w2 = gW2;
     // Every field starts at zero, so one this builder does not set is not
     // whatever an earlier kernel left in the thread's memory.
     SplatSurface surface = {};
@@ -495,19 +622,31 @@ float3 relitToward<let kTransfer : int>(uint i, uint slot, float3 position, floa
 /// where the same kernel with either branch compiled out drew it clean, and
 /// the ray traced route, the same shading, was clean too.
 void projectSplat<let kTransfer : int>(uint3 tid) {
-    const uint i = tid.x;
-    if (i >= params.count) {
+    loadObject();
+    if (tid.x >= params.count) {
         return;
     }
-    const uint slot = params.base + i;
+    const uint slot = params.base + tid.x;
+    // The gaussian this thread draws: its own index for a cloud drawn once;
+    // for an instanced cloud, the one its pair stands for, with the
+    // instance's place and material set (instancePair). Slots past this
+    // frame's pairs are the reserve the instances did not take.
+    uint i = tid.x;
+    if (params.instanced != 0) {
+        if (tid.x >= asuint(instanceRecords[0].x)) {
+            cull(slot, kCullOffscreen);
+            return;
+        }
+        i = instancePair(tid.x);
+    }
     // The payload's own index: `i` itself but in a cut, whose payload stays
     // where the levels of detail keep it.
     const uint p = payloadOf(i);
 
     float4 posOpacity = positions[i];
     const uint row = i * 4;
-    const float3 scale = exp(float3(lowHalf(shape[row + 1]), highHalf(shape[row + 1]),
-                                    lowHalf(shape[row + 2])));
+    float3 scale = exp(float3(lowHalf(shape[row + 1]), highHalf(shape[row + 1]),
+                              lowHalf(shape[row + 2])));
     // The SplatEdit, in the cloud's own space, before anything is projected.
     const EditFate fate = editFate(params.edit, posOpacity.xyz, posOpacity.w, scale);
     if (fate.removed) {
@@ -515,8 +654,29 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         return;
     }
     posOpacity.w = fate.opacity;
+    if (params.instanced != 0) {
+        if (params.instanceMask != 0u) {
+            const float3 own = cloudLight(float3(highHalf(shape[row + 2]), lowHalf(shape[row + 3]),
+                                                 highHalf(shape[row + 3])),
+                                          params.linearCloud != 0);
+            instanceMaskApply(instanceMaskWeight(p, own));
+        }
+        // An instance that draws fewer gaussians than its cloud has draws each
+        // wider, and where the widening stops short of the area left out, each
+        // stands for several, one over another. An opacity over 1 is the
+        // harder kernel and is left as it is.
+        scale *= gWiden;
+        if (gDenser > 1.0 && posOpacity.w > 0.0 && posOpacity.w < 1.0) {
+            posOpacity.w = 1.0 - pow(1.0 - posOpacity.w, gDenser);
+        }
+        posOpacity.w *= gTint.a;
+        if (!(posOpacity.w > 0.0)) {
+            cull(slot, kCullFaint);
+            return;
+        }
+    }
 
-    const float3 t = toView(params, posOpacity.xyz);
+    const float3 t = objectToViewPoint(posOpacity.xyz);
     if (!(t.z > params.nearZ) || t.z > params.farZ) {
         cull(slot, kCullDepth);
         return;
@@ -555,7 +715,7 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         jx = float3(params.focalX * invZ, 0.0, -params.focalX * tx * invZ * invZ);
         jy = float3(0.0, params.focalY * invZ, -params.focalY * ty * invZ * invZ);
     }
-    const float3x3 wv = viewLinear(params);
+    const float3x3 wv = float3x3(gM0.xyz, gM1.xyz, gM2.xyz);
     const float3 tx3 = mul(jx, wv);   // row vectors: J rows times W
     const float3 ty3 = mul(jy, wv);
     const float3 ax = mul(tx3, m);
@@ -627,9 +787,9 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         }
         if ((params.motion & 2u) != 0u) {
             const float4 p = float4(posOpacity.xyz, 1.0);
-            const float3 step = float3(dot(float4(params.s00, params.s01, params.s02, params.s03), p),
-                                       dot(float4(params.s10, params.s11, params.s12, params.s13), p),
-                                       dot(float4(params.s20, params.s21, params.s22, params.s23), p));
+            const float3 step = float3(dot(gS0, p),
+                                       dot(gS1, p),
+                                       dot(gS2, p));
             d += float2(dot(jx, step), dot(jy, step));
         }
         // A splat on a fast joint may not own the screen: the footprint of a
@@ -781,7 +941,7 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
     const float3 base = float3(highHalf(shape[row + 2]), lowHalf(shape[row + 3]),
                                highHalf(shape[row + 3]));
     const uint degree = min(degreeOf(params.restPerColour), params.shLimit);
-    const float3 dir = normalize(posOpacity.xyz - float3(params.eyeX, params.eyeY, params.eyeZ));
+    const float3 dir = normalize(posOpacity.xyz - gEye);
     float3 colour = cloudLight(base + evaluateRest(sh, i * params.shWords, degree, dir), params.linearCloud != 0);
     // A parameter drawn in place of the light (athenea:splatView): what the
     // relit branch reads off its surface, kept for after it.
@@ -802,12 +962,12 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         // splat_relight.slang, which the ray traced route reads too.
         // In the world, where the lights are: the cloud's own space is where
         // its harmonics were trained, and a light stands somewhere else.
-        const float4 w0 = float4(params.w00, params.w01, params.w02, params.w03);
-        const float4 w1 = float4(params.w10, params.w11, params.w12, params.w13);
-        const float4 w2 = float4(params.w20, params.w21, params.w22, params.w23);
-        const float3 eye = float3(params.eyeWorldX, params.eyeWorldY, params.eyeWorldZ);
+        const float4 w0 = gW0;
+        const float4 w1 = gW1;
+        const float4 w2 = gW2;
+        const float3 eye = gEyeWorld;
         const float3 cloudNormal =
-            splatShadingNormal(r, scale, posOpacity.xyz, float3(params.eyeX, params.eyeY, params.eyeZ),
+            splatShadingNormal(r, scale, posOpacity.xyz, gEye,
                                params.hasNormals != 0, params.hasNormals != 0 ? normals[i] : 0u);
         SplatSurface surface;
         surface.position = relightToWorld(w0, w1, w2, posOpacity.xyz);
@@ -816,9 +976,14 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         // The harmonics are part of it -- a baked cloud keeps the body's own
         // change with direction in them -- so it is the evaluated colour and
         // not the constant term alone.
-        surface.albedo = colour;
+        surface.albedo = params.instanced != 0 ? saturate(instanceColour(colour)) : colour;
         surface.metallic = params.hasPbr != 0 ? pbrMetallic(pbr[p]) : 0.0;
         surface.roughness = params.hasPbr != 0 ? pbrRoughness(pbr[p]) : 1.0;
+        if (params.instanced != 0) {
+            // The instance's own surface over the cloud's (its custom data 8..11).
+            surface.roughness = saturate(surface.roughness * gSurface.x + gSurface.y);
+            surface.metallic = saturate(surface.metallic * gSurface.z + gSurface.w);
+        }
         surface.transmission = params.hasPbr != 0 ? pbrTransmission(pbr[p]) : 0.0;
         surface.thinWalled = params.hasPbr != 0 && pbrThinWalled(pbr[p]);
         surface.schlickMetal = params.hasPbr != 0 && pbrSchlickMetal(pbr[p]);
@@ -839,7 +1004,7 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         }
         surface.ior = params.ior;
         surface.backFacing =
-            splatFacing(r, scale, posOpacity.xyz, float3(params.eyeX, params.eyeY, params.eyeZ)) < 0.0;
+            splatFacing(r, scale, posOpacity.xyz, gEye) < 0.0;
         // The rasteriser traces nothing, so its glass bends once and shows
         // the sky alone.
         surface.hasBehind = false;
@@ -852,6 +1017,7 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         surface.exitDirection = float3(0.0, 0.0, 1.0);
         surface.lit = params.litBody != 0;
         surface.emission = params.hasEmission != 0 ? unpackRgb9e5(emission[i]) : float3(0.0);
+        surface.emission *= params.instanced != 0 ? gGrade.w : 1.0;
         surface.lobes = splatLobesOf(params.hasLobes != 0, lobes, p);
         // THE INDEX A GAUSSIAN BENDS BY IS ITS OWN where its cloud carries
         // the layers: the specular's index is the material's, where the
@@ -1055,6 +1221,11 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
     if (fate.graded) {
         colour = editGrade(params.edit, colour);
     }
+    // An instance's grade of what its cloud shows, where it is not relit (a
+    // relit one took it on its albedo).
+    if (params.instanced != 0 && params.relight == 0 && kTransfer < kProjectCatcher) {
+        colour = instanceColour(colour);
+    }
     // A PARAMETER IN PLACE OF THE LIGHT: what the relit branch read, or, for
     // a cloud that is not relit, what the cloud itself carries (its light,
     // its opacity, its size; the rest reads as nothing). Flat: no slope, no
@@ -1178,6 +1349,7 @@ void splatProjectPlain(uint3 tid: SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void splatCatcherViewless(uint3 tid: SV_DispatchThreadID) {
+    loadObject();
     const uint i = tid.x;
     if (i >= params.count) {
         return;
@@ -1198,6 +1370,7 @@ void splatCatcherViewless(uint3 tid: SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void splatTransferViewless(uint3 tid: SV_DispatchThreadID) {
+    loadObject();
     const uint i = tid.x;
     if (i >= params.count) {
         return;
@@ -1220,9 +1393,9 @@ void splatTransferViewless(uint3 tid: SV_DispatchThreadID) {
     const float3 scale = exp(float3(lowHalf(shape[row + 1]), highHalf(shape[row + 1]), lowHalf(shape[row + 2])));
     const float4 q = decodeQuaternion(shape[row]);
     const float3x3 r = splatRotation(q);
-    const float4 w0 = float4(params.w00, params.w01, params.w02, params.w03);
-    const float4 w1 = float4(params.w10, params.w11, params.w12, params.w13);
-    const float4 w2 = float4(params.w20, params.w21, params.w22, params.w23);
+    const float4 w0 = gW0;
+    const float4 w1 = gW1;
+    const float4 w2 = gW2;
     SplatSurface s = {};
     s.normal = relightNormalToWorld(w0, w1, w2, storedFacing(r, scale, i));
     relightCloudFrame(s, w0, w1, w2);
@@ -1362,9 +1535,9 @@ void flattenSplat<let kTransfer : int>(uint i) {
     const float3x3 r = splatRotation(q);
     float opacity = fate.removed ? 0.0 : fate.opacity;
 
-    const float4 w0 = float4(params.w00, params.w01, params.w02, params.w03);
-    const float4 w1 = float4(params.w10, params.w11, params.w12, params.w13);
-    const float4 w2 = float4(params.w20, params.w21, params.w22, params.w23);
+    const float4 w0 = gW0;
+    const float4 w1 = gW1;
+    const float4 w2 = gW2;
     const float3x3 linear = float3x3(w0.xyz, w1.xyz, w2.xyz);
     const float3x3 toCloud = inverseLinear(linear);
     const FlattenParams f = flatten.params;
@@ -1554,6 +1727,7 @@ void flattenSplat<let kTransfer : int>(uint i) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void splatFlatten(uint3 tid: SV_DispatchThreadID) {
+    loadObject();
     const uint i = flatten.params.first + tid.x;
     if (i >= params.count) {
         return;
@@ -1565,6 +1739,7 @@ void splatFlatten(uint3 tid: SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void splatFlattenCatcher(uint3 tid: SV_DispatchThreadID) {
+    loadObject();
     const uint i = flatten.params.first + tid.x;
     if (i >= params.count) {
         return;

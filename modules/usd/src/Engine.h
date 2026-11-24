@@ -119,6 +119,20 @@ struct CloudIdentity {
 
 struct SplatEntry {
     std::optional<ParticleFieldArrays>  pending;   ///< synced, not yet uploaded
+    /// UNDER AN INSTANCER: the chain above the prim, innermost first (empty:
+    /// drawn once), composed on the device as a mesh's, and each instance's
+    /// own data in the chain's order (render::SplatInstance::instanceRows).
+    std::vector<InstancerLink>          instancing;
+    render::SplatInstancing             instancingLook;
+    world::InstanceChain                chain;
+    world::InstanceChain                chainStart;
+    world::InstanceChain                chainEnd;
+    double                              chainTimeStart = 0.0;
+    double                              chainTimeEnd = 0.0;
+    std::vector<uint64_t>               chainVersions;
+    bool                                chainDirty = false;
+    gpu::Buffer                         instanceData;
+    uint32_t                            instanceDataFloats = 0;
     CloudIdentity                       uploaded;  ///< what `gpu` was decoded from
     std::unique_ptr<scene::GpuSplats>   gpu;
     render::Mat4                        objectToWorld = render::Mat4::identity();
@@ -414,6 +428,11 @@ public:
                    std::optional<render::Mat4> transformStep = std::nullopt,
                    std::optional<bool> catcher = std::nullopt,
                    std::optional<bool> lightCatcher = std::nullopt);
+    /// A ParticleField under an instancer: the chain above it (innermost
+    /// first; empty: not instanced) and what each instance draws of it
+    /// (`athenea:instancing:*` on the prim). Every Sync gives it whole.
+    void setSplatInstancing(const pxr::SdfPath& id, std::vector<InstancerLink> instancing,
+                            const render::SplatInstancing& look);
     void setPoints(const pxr::SdfPath& id, std::optional<PointsArrays> raw,
                    const render::Mat4* transform, std::optional<bool> visible,
                    std::optional<render::PointStyle> style);
@@ -814,6 +833,8 @@ private:
     uint64_t                                  instancerVersion_ = 0;
     uint64_t nextTopologyKey_ = 0;   ///< one per topology a mesh was given
     std::optional<world::Instancing>          instancing_;
+    /// Said once: a cloud under an instancer is not path traced yet.
+    bool                                  instancedTraceSaid_ = false;
     std::optional<geom::MeshBuilder>          meshBuilder_;
     std::optional<geom::Skinner>              skinner_;
     std::optional<geom::CurveBuilder>         curveBuilder_;

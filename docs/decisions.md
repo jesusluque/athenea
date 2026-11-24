@@ -27785,3 +27785,82 @@ Not done:
   the four sizes up to its claim and names the rest as not run, so the suite ends there.
 - The whole suite on Vulkan and on CUDA: only the binaries above were run.
 - `tx_gate_corvette` on the tree before the merge.
+
+## One cloud drawn many times: a PointInstancer of gaussians (24 Nov)
+
+A ParticleField under a PointInstancer was drawn once, where its prototype
+stood: the instancer only switched it on and off. It is now drawn once an
+instance, by the rasteriser, as the Unreal plugin's instanced component
+draws one (`UGaussianSplatInstancedComponent`, the plugin's `instancing`
+branch, 24 Nov): the same numbers, the same sixteen floats of an instance's
+own material, so a stage draws alike in both.
+
+**The design.** One projection over pairs of an instance and a gaussian, not
+a projection an instance: a field of a thousand pawns of 326 k gaussians is
+334 M gaussians, and a slot each would not fit. An instance in view draws
+`splatsPerPixel` (4) times the area of the circle its bounds cover on the
+screen, never fewer than 64, never more than the cloud; all of them together
+at most `budget` (5 Mi) pairs, past which each draws fewer in proportion. The
+gaussians an instance draws are a golden step through the cloud from an
+offset of its own (stride the cloud's count times 0.618, raised until
+coprime), so a few are spread over the whole cloud and more always include
+fewer. What is left out is drawn by the rest: each one wider by
+(gaussians / drawn)^0.5, at most 6, and where that is short of the area left
+out its opacity a becomes 1 - (1 - a)^n for the n it stands for.
+
+Where the Unreal plugin culls and counts its instances on the render thread,
+here it is three kernels and two prefix sums (`splat/splat_instances.slang`):
+an instance's place and want, the budget shared, its record of 13 float4. The
+projection reads its pair's record where it read the frame's object rows, so
+`splat_project.slang` takes where a cloud stands from per-thread values
+(`loadObject`) and not from `params`. The records, the pairs' starts and
+their total are one buffer: the TX projection already bound 29 of Metal's
+31, and three new ones made 32.
+
+What reaches it: the instancer chain composed on the device as a mesh's
+(`world::Instancing`), `primvars:athenea:instanceData` gathered into the
+chain's order, and `primvars:athenea:instancing:*` on the field.
+
+**Checked** (Metal, M5 Pro):
+
+| Test | Against | Result |
+|---|---|---|
+| six instances, every one whole | the six drawn as clouds of their own | p99 0, max 10 (89 of 64 000 pixels: depth ties sorted in another slot order) |
+| an instance of opacity 0 | the other five as clouds | p99 0, max 8 |
+| tint (1, 0.5, 0.25), brightness 0.5 | a SplatEdit grade of the same | p99 0, max 4 |
+| 900 balls of 20 000, 4 a pixel | the same, every one whole | a twelfth drawn (0.88 M of 11.2 M); p99 105 at the balls' outlines only |
+| a PointInstancer of a cloud, through Hydra | the clouds authored one by one | relMSE 1.7e-6 |
+
+The render tests otherwise fail as on the trunk (NEU34's three: the refit,
+two of flatten), none newly.
+
+**The pawn field** (`athenea-renders/instancing`, the plugin's "pawn32": 32 x
+32 pawns of 325 833 gaussians at 0.5 m, 2.2 radii apart, turned, the camera
+over one edge, 60 degrees, 1280 x 720, release, medians of 14 frames,
+against 16 a pixel with a budget of 24 M):
+
+| splatsPerPixel | widenPower | ms a frame | PSNR | relMSE |
+|---|---|---|---|---|
+| 1 | 0.5 | 32.1 | 27.77 | 0.066 |
+| 2 | 0.5 | 51.1 | 30.12 | 0.034 |
+| 4 | 0.5 | 59.1 | 31.13 | 0.024 |
+| 8 | 0.5 | 115.8 | 37.22 | 0.0040 |
+| 16 (reference) | 0.5 | 219.4 | -- | -- |
+| 2 | 0.35 | 49.5 | 31.05 | 0.010 |
+| 4 | 0.35 | 59.0 | 31.86 | 0.0084 |
+| 4 | 0.25 | 57.6 | 27.76 | 0.021 |
+
+Widened by less (0.35) the field is nearer for the same time: the
+difference is at the outlines, where a gaussian drawn wider reaches past
+the silhouette, and 0.25 is short of the area and opens holes. The default
+stays the plugin's 0.5 until both change together.
+
+**Not done.** The path tracer leaves instanced clouds out (said once). Not
+drawn as instances, and drawn once where the prim stands: a medium, a
+catcher, a cloud drawn by its latents. An instanced cloud casts no shadow
+ray of its own and keeps no view-independent transfer terms; a transfer's sky
+turns by the prototype's rotation alone (the plugin projects it again for
+each instance); custom data 12 (a transfer's body gain) and 15 (a skinned
+cloud's own time) are read and not drawn. The plugin's session found at
+40 000 instances that sampling a cloud is not enough (340 gaussians a pawn):
+levels of merged gaussians per instance are what that wants.
