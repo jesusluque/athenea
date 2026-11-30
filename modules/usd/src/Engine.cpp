@@ -3858,7 +3858,11 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         // the compute BVHs the Bvh visibility route builds, in a compute
         // kernel: its OptiX pipeline took over twenty minutes and 25 GB of
         // host memory to compile for a bake, and failed without them.
-        const bool bvhRays = pathTracing && !inlineRays;
+        // ATHENEA_PATH_PIPELINE=1 keeps the pipeline (OptiX) where the device
+        // has one: the route before the compute BVH, for measuring one against
+        // the other with the same build.
+        static const bool keepPipeline = platform::env("ATHENEA_PATH_PIPELINE") == "1";
+        const bool bvhRays = pathTracing && !inlineRays && !(keepPipeline && device_->caps().rayTracing);
         if (bvhRays) {
             if (!bvhScene_.has_value()) {
                 auto bvh = world::BvhScene::create(*library_);
@@ -3875,7 +3879,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         const bool meshLightsCast = meshLightInputs.on && meshLights_->clusters() > 0;
         const bool skyOcclusion = skyOcclusion_.load() && !pathTracing;
         if (((lightTable_->anyShadow() || meshLightsCast || skyOcclusion) && inlineRays) ||
-            (pathTracing && inlineRays)) {
+            (pathTracing && (inlineRays || (!bvhRays && device_->caps().rayTracing)))) {
             if (!rayTracingScene_.has_value()) {
                 auto accel = world::RayTracingScene::create(*library_);
                 if (!accel) return std::move(accel).error();

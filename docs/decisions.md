@@ -32093,3 +32093,84 @@ conflicts from the trunk. **Not done**, and that branch had: the denoiser's and 
 progress, the counts in the delegate's `GetRenderStats` for a host (usdview, Blender's bar), the line in the
 viewer, a rate that leaves the stage's load out, and a held image not being traced a pass past its total.
 
+
+## The bake on CUDA through the compute BVH, on main; where its time goes (30 Nov)
+
+The compute BVH route of 24 Oct (*Path tracing on CUDA through the compute BVH*) was on a branch that never
+reached main: on main a CUDA bake still went through the OptiX pipeline, and under WSL2, which loads no OptiX
+(its `libnvoptix.so.1` is a 14 KB stub), it was refused. It is brought onto main here, with the ray margin
+main gained since (`path.leave`, in place of the route's fixed millimetre).
+
+The stage throughout: the OpenChessSet pawn, its two meshes (45 100 triangles), three UsdLux lamps (a
+distant key, a sphere fill, a rect rim) and no dome; `mesh2splat --resolution 256 --max-splats 200000
+--bake-degree 3`, 189 449 gaussians, 128 + 128 adaptive paths, 3 bounces. "Traced" is mesh2splat's own line,
+the bake's time; "cold" is from an empty shader cache.
+
+| | cold | warm |
+|---|---|---|
+| RTX PRO 4500 (AWS), Windows, athenea 0.5.0: OptiX, the trunk of 8 Nov | 1101 s | 38.1 s |
+| RTX PRO 4500, Windows, this branch, OptiX pipeline (`ATHENEA_PATH_PIPELINE=1`) | 487 s | 9.5 s |
+| RTX PRO 4500, Windows, this branch, compute BVH, no register cap | -- | 7.1 s |
+| RTX PRO 4500, Windows, this branch, compute BVH | 316 s | 6.1 s |
+| L4 (AWS), Ubuntu 24.04, this branch, OptiX pipeline | 463 s | 19.5 s |
+| L4, Ubuntu, this branch, compute BVH, no register cap | -- | 10.0 s |
+| L4, Ubuntu, this branch, compute BVH | 366 s | 9.5 s |
+| RTX 3070 laptop, Windows, OptiX pipeline (`ATHENEA_PATH_PIPELINE=1`) | 626 s | 25.6 s |
+| RTX 3070 laptop, Windows, compute BVH | 412 s | 11.5 s |
+| RTX 3070 laptop, Linux (WSL2), compute BVH | 236 s | 12.9 s |
+| Apple M5 Pro, Metal, ray queries | -- | 43.5 s |
+
+The rows of this branch are its last commits (the deferred compile and the lighter `Surface` below
+included); the laptop's are from before them. Warm, the RTX PRO 4500 bakes 6.2 times as fast as 0.5.0
+did, and cold 3.5 times; the BVH is 1.6 (RTX PRO 4500) to 2.1 (L4) times as fast as the pipeline of the
+same build, and the register cap a further 5 % (L4) to 14 % (RTX PRO 4500), runs alternated with and
+without it, each three times, the same to 0.1 s.
+
+**A cold run compiled two kernels it then threw away.** The engine handed the path tracer its programs
+before every frame, and the tracer compiled a kernel there with the last frame's variants: on a device
+with OptiX, the frame's OptiX pipeline and its render kernel, before a bake's first frame asked for the
+bake's own through the BVH. Without OptiX's headers (the L4, from the Linux package alone) the bake failed
+there. `setPrograms` now only drops the kernels when the materials change, and `trace` builds the one the
+frame wants.
+
+The BVH bake drawn through a camera is Metal's: means within 0.5 %, PSNR 38.0 dB, what is left the paths'
+noise and the two conversions' few gaussians apart.
+
+**What else was tried on the bake, and what it gave**, Linux, warm, the same laptop (which throttles past
+80 °C: the runs differ by up to a tenth at the same settings):
+
+| | traced |
+|---|---|
+| as brought | 12.8 s |
+| the mesh trees walked front to back: a node's two children tested as they are reached, the nearer first, a box behind the nearest hit dropped unopened | 12.3 s |
+| `Surface` without its copies of the instance's and the mesh's records (256 bytes; read from the buffers where asked, as properties) | 11.4-12.2 s |
+| the driver's JIT held to 128 registers a thread (was 255; `slang-rhi-cuda-jit-max-registers.patch`) | 9.7-11.7 s, against 11.8-13.0 s alternated with it |
+| the first vertex shaded once for a run of 8 samples on one point of the footprint | 12.2-12.5 s: nothing, not kept |
+
+**Where the time is.** With no bounce the bake takes 5.9 s of the 7.5 s it takes with three (the pawn in
+open space: a path rarely lasts past its first bounce), so the first vertex -- the footprint's ray, the
+material, the three lamps' shadow rays -- is most of it. Its material is the same whatever the sample's
+direction (only `toEye`, the ray's origin and length are the sample's, and are set after it), and shading it
+once for eight samples gained nothing: the cost is not the material's evaluation. `ptxas -v` on the kernel
+says what is: 255 registers and a stack frame of 10.8 KB a thread (9.5 KB with `Surface` lighter), which
+leaves 8 warps an SM and puts a thread's state in memory. A thread's locals are two `Shaded`, five `Found`,
+the bake's fit, and the kernel's context -- every material's node parameters, which Slang's generated CUDA
+keeps in one struct of globals (about 3 KB here). The register cap's 128 costs 0.6 KB more of stack and
+doubles the warps.
+
+**Where a cold run's time is.** With the PTX in athenea's cache and the driver's own cache off
+(`CUDA_CACHE_DISABLE=1`), the bake took 171 s against 12 s: the driver's JIT from PTX to machine code,
+about 150 s of the bake kernel alone. `ptxas` takes 44-53 s on that PTX at any optimisation level (-O0 to
+-O3) and with or without a register cap, and the stack is the same at each: the JIT's time is the kernel's
+size. Slang and nvrtc together take about 20 s. On Windows a cold bake is slower again: 412 s against
+236 s under WSL2 on the same laptop.
+
+**On Metal**, the lighter `Surface` moves the kernel with media's text, and `[repeat]`'s "paths through
+a medium" differs between two loads again (273 floats, max 43): the unwritten local of 19 Nov, which that
+kernel had been right by its arrangement alone. With `ATHENEA_METAL_LOCALS=zero` it is bit for bit. The
+technique tests (64 of 65, one skipped), `[scene]` (14) and the usd tests of paths, glass, lights,
+emission and bakes (81 of 82, that case the one) pass otherwise.
+
+**Not done.** The local that the kernel with media leaves unwritten, found. The kernel made smaller -- its context of node parameters, the `Found` kept five times, the
+shading state copied -- which is what both the warm and the cold times wait on. The OptiX pipeline is kept
+for `ATHENEA_PATH_PIPELINE=1`.
