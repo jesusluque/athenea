@@ -3510,6 +3510,14 @@ void addMesh2Splat(CLI::App& app) {
                     "and the instant the bake traces; a skinned transfer is traced at the bind pose");
     cmd->add_option("--path", o->paths, "extra AOFX bundle directories");
     cmd->callback([o, cellsAsked] {
+        // A BAKE'S KERNEL, held to 128 registers a thread on CUDA unless
+        // ATHENEA_CUDA_MAX_REGISTERS says otherwise: it bakes 5 to 14 % faster
+        // so, where a frame's path tracing is the same or 5 % slower, so only
+        // a conversion asks for it (docs/decisions.md, 30 Nov). Before the
+        // device exists, which reads it once.
+        if (platform::env("ATHENEA_CUDA_MAX_REGISTERS").empty()) {
+            platform::setEnv("ATHENEA_CUDA_MAX_REGISTERS", "128");
+        }
         if (o->density != "per-model" && o->density != "per-mesh") {
             cli::err("--density wants per-model or per-mesh, not '%s'\n", o->density.c_str());
             throw CLI::RuntimeError(1);

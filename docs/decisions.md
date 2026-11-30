@@ -32126,6 +32126,19 @@ did, and cold 3.5 times; the BVH is 1.6 (RTX PRO 4500) to 2.1 (L4) times as fast
 same build, and the register cap a further 5 % (L4) to 14 % (RTX PRO 4500), runs alternated with and
 without it, each three times, the same to 0.1 s.
 
+**Path traced frames** go the same way: the pawn's stage at 1024x1024, 16 paths a pixel, 3 bounces,
+`athenea stage --frames 6 --no-readback`, the median of a pass after the first, two rounds each:
+
+| | RTX PRO 4500, Windows | L4, Ubuntu |
+|---|---|---|
+| OptiX pipeline | 83.0-83.5 ms | 204-207 ms |
+| compute BVH, no register cap | 47.8-48.1 ms | 97-98 ms |
+| compute BVH, 128 registers | 48.6-50.7 ms | 102-103 ms |
+
+The BVH draws a frame 1.7 (RTX PRO 4500) and 2.1 (L4) times as fast as the pipeline. The cap that a bake
+gains by costs a frame 0-5 %, so it is mesh2splat's alone: the device leaves the JIT what it wants unless
+`ATHENEA_CUDA_MAX_REGISTERS` says, and mesh2splat says 128 where it is not set.
+
 **A cold run compiled two kernels it then threw away.** The engine handed the path tracer its programs
 before every frame, and the tracer compiled a kernel there with the last frame's variants: on a device
 with OptiX, the frame's OptiX pipeline and its render kernel, before a bake's first frame asked for the
