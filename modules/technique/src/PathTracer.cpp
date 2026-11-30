@@ -4082,7 +4082,17 @@ Result<PathTracer> PathTracer::create(gpu::ShaderLibrary& library) {
 }
 
 Result<void> PathTracer::setPrograms(const MaterialPrograms& programs) {
-    return setPrograms(programs, groups_, volumes_, splats_, aux_);
+    // NOTHING IS COMPILED HERE: what kernel a frame wants -- a bake's or a
+    // frame's, through the compute BVH or the pipeline -- is known only when
+    // it is traced, and `trace` builds that one. Compiled here, with the last
+    // frame's variants, a CUDA device that has OptiX built the frame's OptiX
+    // pipeline before every first bake and threw it away: minutes of a cold
+    // run, and on a machine without OptiX's headers a bake that failed.
+    if (programs.module() != module_) {
+        kernel_.reset();
+        rayKernel_.reset();
+    }
+    return ok();
 }
 
 Result<void> PathTracer::setPrograms(const MaterialPrograms& programs, bool groups, bool volumes, bool splats,
@@ -4227,7 +4237,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
                                const render::Projection& projection, const MaterialFrame& frame,
                                const PathSettings& settings, render::RenderTargets& out, PathAux* aux,
                                const BakePoints* bake) {
-    if (!kernel_.has_value() && !rayKernel_.has_value()) {
+    if (!kernel_.has_value() && !rayKernel_.has_value() && frame.programs == nullptr) {
         return Error(ErrorCode::InvalidArgument, "path tracer: no materials set");
     }
     // A bake is dispatched over its points, not over the frame's pixels, and
@@ -4246,7 +4256,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
     const bool wantBvh = frame.bvh != nullptr && (settings.computeBvh || !(device_->caps().rayQuery &&
                                                                           device_->caps().accelerationStructure));
     if ((groups != groups_ || volumes != volumes_ || splats != splats_ || wantAux != aux_ ||
-         wantBake != bake_ || wantBvh != bvhRays_) &&
+         wantBake != bake_ || wantBvh != bvhRays_ || (!kernel_.has_value() && !rayKernel_.has_value())) &&
         frame.programs != nullptr) {
         bake_ = wantBake;
         bvhRays_ = wantBvh;
