@@ -133,6 +133,8 @@ struct MaterialFrame {
     /// adds what its two faces bend the eye's ray onto.
     const VisibilityTargets*      glassExit = nullptr;
     const render::RenderTargets*  glassBehind = nullptr;
+    /// maskGlass's ids: which pixels of glassBehind were shaded.
+    const VisibilityTargets*      glassMask = nullptr;
     /// Whether any material of the frame cuts samples away: a shadow ray then
     /// asks each surface it meets whether it is there.
     bool                          cutouts = false;

@@ -1012,8 +1012,9 @@ void shadeReflections(uint3 tid: SV_DispatchThreadID) {
 /// pixel's own view z, so a pawn 20 cm away and a building 50 m away march
 /// alike.
 const char* kRefractionBody = R"(
-StructuredBuffer<float4> behindColour;    // premultiplied, bottom row first
+StructuredBuffer<float4> behindColour;    // premultiplied, bottom row first; shaded under the glass only
 StructuredBuffer<float>  behindDepth;     // view z, 0 where nothing
+Texture2D<uint4>         behindMask;      // maskGlass's: 1 in the fourth word under the glass, row 0 on top
 Texture2D<uint4>         exitVisibility;  // (instance + 1, triangle), row 0 on top
 
 static const uint  kRefractSteps = 64;
@@ -1091,12 +1092,27 @@ float3 domesAlong(float3 p, float3 wi) {
     return sum;
 }
 
+/// What stands behind the glass at pixel `p` (bottom row first): the behind
+/// layer under the glass, the frame's own shading everywhere else, where
+/// the two are the same surface.
+bool underGlass(uint2 p) {
+    return behindMask.Load(int3(int(p.x), int(camera.height - 1 - p.y), 0)).w != 0;
+}
+float behindDepthAt(uint2 p) {
+    const uint i = p.y * camera.width + p.x;
+    return underGlass(p) ? behindDepth[i] : depth[i];
+}
+float3 behindColourAt(uint2 p) {
+    const uint i = p.y * camera.width + p.x;
+    return underGlass(p) ? behindColour[i].rgb : colour[i].rgb;
+}
+
 /// The behind layer around pixel `p`, over a disk `radius` pixels wide:
 /// a rough glass's spread, Vogel's spiral of kRefractTaps.
 float3 behindAround(float2 p, float radius) {
     if (radius < 0.75) {
         const uint2 at = uint2(clamp(p, float2(0.0), float2(camera.width - 1, camera.height - 1)));
-        return behindColour[at.y * camera.width + at.x].rgb;
+        return behindColourAt(at);
     }
     float3 sum = float3(0.0);
     float weight = 0.0;
@@ -1107,11 +1123,11 @@ float3 behindAround(float2 p, float radius) {
         if (!onScreen(q)) {
             continue;
         }
-        const uint i = uint(q.y) * camera.width + uint(q.x);
-        if (behindDepth[i] <= 0.0) {
+        const uint2 i = uint2(q);
+        if (behindDepthAt(i) <= 0.0) {
             continue;
         }
-        sum += behindColour[i].rgb;
+        sum += behindColourAt(i);
         weight += 1.0;
     }
     return weight > 0.0 ? sum / weight : float3(0.0);
@@ -1224,7 +1240,7 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         if (!onScreen(p)) {
             break;
         }
-        const float surface = behindDepth[uint(p.y) * camera.width + uint(p.x)];
+        const float surface = behindDepthAt(uint2(p));
         if (surface > 0.0 && q.z > surface && q.z - surface < kRefractThickness * surface) {
             float lo = previous;
             float hi = t;
@@ -1232,7 +1248,7 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
                 const float mid = 0.5 * (lo + hi);
                 const float3 mq = origin + direction * mid;
                 const float2 mp = clamp(refractPixel(mq), float2(0.0), float2(camera.width - 1, camera.height - 1));
-                const float ms = behindDepth[uint(mp.y) * camera.width + uint(mp.x)];
+                const float ms = behindDepthAt(uint2(mp));
                 if (ms > 0.0 && mq.z > ms) {
                     hi = mid;
                 } else {
@@ -1251,6 +1267,32 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
     }
     const float4 here = colour[at];
     colour[at] = float4(here.rgb + through * seenThere, here.a);
+}
+)";
+
+/// THE GLASS'S OWN PIXELS, for the behind layer (kGlassMaskBody): the frame
+/// drawn without what transmits differs from the frame itself only where a
+/// glass stood, so only those pixels keep their ids -- marked 1 in the
+/// fourth word, the rest zero -- and only they are shaded; shadeRefraction
+/// reads the frame's own shading everywhere else.
+const char* kGlassMaskBody = R"(
+Texture2D<uint4>   behindIds;    // the behind pass's, row 0 on top
+RWTexture2D<uint4> maskedIds;
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void maskGlass(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= camera.width || tid.y >= camera.height) {
+        return;
+    }
+    const uint4 seen = visibility.Load(int3(int(tid.x), int(tid.y), 0));
+    bool glass = false;
+    if (seen.x != 0) {
+        const Surface s = surfaceAt(camera, tid.x, camera.height - 1 - tid.y, seen);
+        glass = (materials[materialRowOf(s)].flags & kMaterialTransmits) != 0;
+    }
+    const uint4 behind = behindIds.Load(int3(int(tid.x), int(tid.y), 0));
+    maskedIds[tid.xy] = glass ? uint4(behind.x, behind.y, 0u, 1u) : uint4(0u);
 }
 )";
 
@@ -2106,6 +2148,13 @@ Result<void> MaterialShading::setPrograms(const MaterialPrograms& programs, bool
         auto made = gpu::ComputeKernel::create(*library_, name, "shadeRefraction");
         if (!made) return std::move(made).error();
         refraction_.emplace(std::move(*made));
+        const std::string maskName = programs.module() + "_glass_mask";
+        const std::string maskSource = "import " + programs.module() + ";\n" + kKernelPrelude + kGlassMaskBody;
+        auto maskProgram = library_->loadSource(maskName, maskSource, {"maskGlass"});
+        if (!maskProgram) return std::move(maskProgram).error();
+        auto mask = gpu::ComputeKernel::create(*library_, maskName, "maskGlass");
+        if (!mask) return std::move(mask).error();
+        glassMask_.emplace(std::move(*mask));
     }
     // The unlit surfaces' kernel, of the same variant (kUnlitBody).
     {
@@ -2148,6 +2197,44 @@ Result<void> MaterialShading::setPrograms(const MaterialPrograms& programs, bool
     return ok();
 }
 
+Result<void> MaterialShading::maskGlass(gpu::CommandBatch& batch, const VisibilityTargets& frameIds,
+                                        const VisibilityTargets& behind, const render::Projection& projection,
+                                        const MaterialFrame& frame, VisibilityTargets& masked) {
+    if (!glassMask_.has_value()) {
+        return Error(ErrorCode::InvalidArgument, "material shading: no programs for the glass mask");
+    }
+    const uint32_t width = frameIds.width;
+    const uint32_t height = frameIds.height;
+    if (masked.width != width || masked.height != height || !masked.ids.valid()) {
+        gpu::TextureDesc ids;
+        ids.width = width;
+        ids.height = height;
+        ids.format = rhi::Format::RGBA32Uint;
+        ids.usage = rhi::TextureUsage::UnorderedAccess | rhi::TextureUsage::ShaderResource;
+        ids.label = "materials.glassMask";
+        auto made = gpu::Texture::create(*device_, ids);
+        if (!made) return std::move(made).error();
+        masked.ids = std::move(*made);
+        masked.depth = {};
+        masked.width = width;
+        masked.height = height;
+    }
+    auto frameView = frameIds.ids.view(0);
+    if (!frameView) return std::move(frameView).error();
+    auto behindView = behind.ids.view(0);
+    if (!behindView) return std::move(behindView).error();
+    auto maskedView = masked.ids.view(0);
+    if (!maskedView) return std::move(maskedView).error();
+    glassMask_->dispatch(batch, {width, height, 1}, [&](rhi::ShaderCursor cursor) {
+        bindMaterialFrame(cursor, frame, projection);
+        cursor["visibility"].setBinding((*frameView).get());
+        cursor["behindIds"].setBinding((*behindView).get());
+        cursor["maskedIds"].setBinding((*maskedView).get());
+        setCamera(cursor["camera"], projection, width, height);
+    });
+    return ok();
+}
+
 Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTargets& targets,
                                     const render::Projection& projection, const MaterialFrame& frame,
                                     render::RenderTargets& out) {
@@ -2164,7 +2251,8 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
         ATHENEA_TRY(setPrograms(*frame.programs, groups, clouds, domes));
     }
     const uint64_t pixels = uint64_t{targets.width} * targets.height;
-    const bool refracting = frame.glassBehind != nullptr && frame.glassExit != nullptr && refraction_.has_value();
+    const bool refracting = frame.glassBehind != nullptr && frame.glassExit != nullptr && frame.glassMask != nullptr &&
+                            refraction_.has_value();
     // What the shading kernel leaves the dome kernel, a texel a pixel.
     if (domes && (!domeDiffuse_.valid() || domeDiffuse_.width() != targets.width ||
                   domeDiffuse_.height() != targets.height)) {
@@ -2552,6 +2640,8 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
     if (refracting) {
         auto exitIds = frame.glassExit->ids.view(0);
         if (!exitIds) return std::move(exitIds).error();
+        auto maskIds = frame.glassMask->ids.view(0);
+        if (!maskIds) return std::move(maskIds).error();
         refraction_->dispatch(batch, {targets.width, targets.height, 1}, [&](rhi::ShaderCursor cursor) {
             bindMaterialFrame(cursor, frame, projection);
             bindLights(cursor);
@@ -2561,6 +2651,7 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
             cursor["depth"].setBinding(out.depth.rhi());
             cursor["behindColour"].setBinding(frame.glassBehind->colour.rhi());
             cursor["behindDepth"].setBinding(frame.glassBehind->depth.rhi());
+            cursor["behindMask"].setBinding((*maskIds).get());
             setCamera(cursor["camera"], projection, targets.width, targets.height);
         });
         ATHENEA_TRY(stage(times_.refraction));

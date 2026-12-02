@@ -59,6 +59,13 @@ public:
     /// a frame that samples them compiles the kernel it always did.
     [[nodiscard]] Result<void> setPrograms(const MaterialPrograms& programs, bool groups, bool clouds, bool domes);
 
+    /// Screen-space refraction: `behind`'s ids where `frameIds` shows a
+    /// transmitting surface, marked 1 in the fourth word, and zero elsewhere,
+    /// into `masked` -- the behind layer is shaded there alone.
+    [[nodiscard]] Result<void> maskGlass(gpu::CommandBatch& batch, const VisibilityTargets& frameIds,
+                                         const VisibilityTargets& behind, const render::Projection& projection,
+                                         const MaterialFrame& frame, VisibilityTargets& masked);
+
     [[nodiscard]] Result<void> shade(gpu::CommandBatch& batch, const VisibilityTargets& targets,
                                      const render::Projection& projection, const MaterialFrame& frame,
                                      render::RenderTargets& out);
@@ -124,6 +131,7 @@ private:
     std::optional<gpu::ComputeKernel> reflections_;   ///< shadeReflections: the screen-space reflections
     gpu::Buffer                       reflectionSource_;   ///< what was shaded, read by the reflections
     std::optional<gpu::ComputeKernel> refraction_;   ///< shadeRefraction: the screen-space refraction
+    std::optional<gpu::ComputeKernel> glassMask_;    ///< maskGlass: the behind layer's pixels
     // THE MESH LIGHTS IN CLOSED FORM: the LTC table (fitted once), the
     // tiles' lightcuts, the shadow ratio and its filtered texture, and the
     // kernels that make the last three.

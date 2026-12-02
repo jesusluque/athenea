@@ -4043,8 +4043,13 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                                                       glassExitVisibility_, &exit));
                 ATHENEA_TRY(batch.submit());
                 behind.glassLayer = 0;
-                ATHENEA_TRY(materialShading_->shade(batch, glassBehindVisibility_, projection, behind,
+                // Shaded only where the glass stands: elsewhere the frame
+                // itself shows the same surface (maskGlass).
+                ATHENEA_TRY(materialShading_->maskGlass(batch, visibility_, glassBehindVisibility_, projection,
+                                                        behind, glassBehindMasked_));
+                ATHENEA_TRY(materialShading_->shade(batch, glassBehindMasked_, projection, behind,
                                                     glassBehindLayer_));
+                frame.glassMask = &glassBehindMasked_;
                 frame.glassExit = &glassExitVisibility_;
                 frame.glassBehind = &glassBehindLayer_;
             }

@@ -1182,6 +1182,7 @@ private:
     /// transmits, and a solid glass's back faces alone; and the first, shaded.
     technique::VisibilityTargets              glassBehindVisibility_;
     technique::VisibilityTargets              glassExitVisibility_;
+    technique::VisibilityTargets              glassBehindMasked_;   ///< the behind ids under the glass alone (maskGlass)
     FrameCounters                             counters_;
     /// The Gaussians panel's numbers (`gaussianStats`), and what gathers them.
     std::atomic<bool>                         countSplats_{false};

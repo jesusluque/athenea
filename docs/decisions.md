@@ -27854,7 +27854,26 @@ the error.
 --no-readback`): 15.78 ms without, 28.45 ms with -- the meshes shaded twice
 and two visibility passes. With the prefiltered reflection and the blur, in
 a later run on a warmer machine (`--frames 30`, readback on): 27.11 ms
-without, 39.75 ms with; the same 12.6 ms added. Shading the behind layer only under the glass's
+without, 39.75 ms with; the same 12.6 ms added.
+
+**The behind layer shaded under the glass alone.** The frame drawn without
+what transmits differs from the frame itself only where a glass stood, so
+`maskGlass` keeps the behind pass's ids at the pixels whose own surface
+transmits (marked 1 in their fourth word) and zeroes the rest; the shading
+skips a pixel without ids, and shadeRefraction reads the frame's own colour
+and view z wherever the mask is off -- the same surface, already shaded
+when the refraction runs, and never a pixel the refraction writes. The
+picture does not move (against the version before: largest difference
+3e-5, none past 0.01). Timed in one session, alternating, `--frames 30
+--no-readback`, 1920 x 1080:
+
+| | without | with the refraction | added |
+|---|---|---|---|
+| behind layer shaded whole | 13.91 ms | 26.64 ms | 12.7 ms |
+| under the glass alone | 14.10 ms | 17.95 ms | 3.9 ms |
+
+What is left is the two visibility passes and the march; a glass that
+fills the screen still pays the whole shading. Shading the behind layer only under the glass's
 own pixels is what would take most of it back.
 
 **Not done:** more than two faces (glass in glass); splats behind the glass
