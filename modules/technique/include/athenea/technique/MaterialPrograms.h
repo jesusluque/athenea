@@ -27,7 +27,13 @@ namespace athenea::gpu {
 class ShaderLibrary;
 }
 
+namespace athenea::render {
+struct RenderTargets;
+}   // namespace athenea::render
+
 namespace athenea::technique {
+
+struct VisibilityTargets;
 
 class SplatShadows;
 
@@ -115,6 +121,18 @@ struct MaterialFrame {
     /// Whether the visibility passes cut a fractional opacity by a pixel's
     /// lot: the raster route does; the path tracer draws its own, a sample.
     uint32_t                      alphaDither = 1;
+    /// Which glass a visibility pass keeps (kGlassLayer* in
+    /// material_lookup.slang): 0 all of it; 1 none that transmits, the
+    /// layer seen behind the glass; 2 only a solid glass's back faces, its
+    /// far side. A pass other than 0 runs the cutout programs.
+    uint32_t                      glassLayer = 0;
+    /// SCREEN-SPACE REFRACTION (`athenea:screenSpaceRefraction`): the frame
+    /// drawn without what transmits (shaded, colour and view z) and the
+    /// solid glass's far side (visibility ids). Both set: the shading drops
+    /// a transmitting surface's samples through itself and shadeRefraction
+    /// adds what its two faces bend the eye's ray onto.
+    const VisibilityTargets*      glassExit = nullptr;
+    const render::RenderTargets*  glassBehind = nullptr;
     /// Whether any material of the frame cuts samples away: a shadow ray then
     /// asks each surface it meets whether it is there.
     bool                          cutouts = false;

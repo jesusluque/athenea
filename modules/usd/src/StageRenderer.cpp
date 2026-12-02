@@ -1408,6 +1408,10 @@ void StageRenderer::setScreenSpaceReflections(bool on) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:screenSpaceReflections"), VtValue(on));
 }
 
+void StageRenderer::setScreenSpaceRefraction(bool on) {
+    impl_->delegate->SetRenderSetting(TfToken("athenea:screenSpaceRefraction"), VtValue(on));
+}
+
 void StageRenderer::setMeshAntialias(uint32_t samples) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:meshAntialias"), VtValue(static_cast<int>(samples)));
 }

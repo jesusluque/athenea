@@ -54,7 +54,12 @@ std::string cutoutRasterSource(const std::string& materials) {
            "}\n"
            "\n[shader(\"fragment\")]\n"
            "uint4 cutoutFragment(VertexOut input, bool front : SV_IsFrontFace) : SV_Target0 {\n"
-           "    if (visibilityCulled(input, front)) {\n        discard;\n    }\n"
+           // A solid glass's far side is the faces culling would drop: the
+           // exit layer keeps those and drops the rest (a double-sided mesh
+           // by the winding a single-sided one culls).
+           "    if (lookup.glassLayer == kGlassLayerExit) {\n"
+           "        if (input.cullBack == 2 ? front : !front) {\n            discard;\n        }\n"
+           "    } else if (visibilityCulled(input, front)) {\n        discard;\n    }\n"
            "    const uint4 seen = uint4(input.instance + 1, input.triangle, 0, 0);\n"
            "    if (materialCuts(camera, visibilityPixel(camera, input.position), seen)) {\n        discard;\n    }\n"
            "    return seen;\n"

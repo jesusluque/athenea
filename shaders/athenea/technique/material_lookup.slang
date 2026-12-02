@@ -60,8 +60,18 @@ public struct MaterialLookupParams {
     /// which draws once). 0: only an opacity of zero cuts, and the path
     /// tracer casts the lot itself, one a sample.
     public uint  alphaDither;
-    public uint  pad1; public uint pad2;
+    /// Which of the frame's glass a visibility pass keeps (screen-space
+    /// refraction): kGlassLayerAll every surface, as every frame did;
+    /// kGlassLayerBehind none that transmits, so the pass sees what stands
+    /// behind the glass; kGlassLayerExit only a solid glass's back faces,
+    /// where a ray that went into it comes out.
+    public uint  glassLayer;
+    public uint  pad2;
 };
+
+public static const uint kGlassLayerAll = 0u;
+public static const uint kGlassLayerBehind = 1u;
+public static const uint kGlassLayerExit = 2u;
 
 public StructuredBuffer<MaterialRecord> materials;
 public StructuredBuffer<uint>           triangleSubsets;   // per triangle: 0, or its GeomSubset + 1; top bit: invisible face

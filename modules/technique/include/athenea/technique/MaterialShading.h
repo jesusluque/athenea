@@ -71,6 +71,7 @@ public:
         double shade = 0.0;    ///< shadeMaterials
         double domes = 0.0;    ///< domeShade, the domes read prefiltered
         double reflections = 0.0;   ///< shadeReflections, the screen-space reflections
+        double refraction = 0.0;    ///< shadeRefraction, the screen-space refraction
     };
     void timeStages(bool on) noexcept { timeStages_ = on; }
     [[nodiscard]] const StageTimes& stageTimes() const noexcept { return times_; }
@@ -122,6 +123,7 @@ private:
     std::optional<gpu::ComputeKernel> unlit_;   ///< shadeUnlit: the unlit surfaces' pixels
     std::optional<gpu::ComputeKernel> reflections_;   ///< shadeReflections: the screen-space reflections
     gpu::Buffer                       reflectionSource_;   ///< what was shaded, read by the reflections
+    std::optional<gpu::ComputeKernel> refraction_;   ///< shadeRefraction: the screen-space refraction
     // THE MESH LIGHTS IN CLOSED FORM: the LTC table (fitted once), the
     // tiles' lightcuts, the shadow ratio and its filtered texture, and the
     // kernels that make the last three.

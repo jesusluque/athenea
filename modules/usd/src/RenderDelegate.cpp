@@ -375,6 +375,10 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     screenSpaceReflections.name = "Screen-space reflections on the meshes that reflect";
     screenSpaceReflections.key = TfToken("athenea:screenSpaceReflections");
     screenSpaceReflections.defaultValue = VtValue(false);
+    HdRenderSettingDescriptor screenSpaceRefraction;
+    screenSpaceRefraction.name = "Raster: screen-space refraction through the meshes that transmit";
+    screenSpaceRefraction.key = TfToken("athenea:screenSpaceRefraction");
+    screenSpaceRefraction.defaultValue = VtValue(false);
     HdRenderSettingDescriptor meshAntialias;
     meshAntialias.name = "Raster: mesh edges resolved from 4, 8 or 16 samples a pixel (0: one sample)";
     meshAntialias.key = TfToken("athenea:meshAntialias");
@@ -457,7 +461,7 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     return {technique, settle,      visibility,  samples,     choose,     paths,       bounces,
             total,     denoise,     adaptive,    error,       mis,        glassShadows, motion,     transferIndirect, displayBlend, reflectCloud, splatShadows,
             cloudShadows, cloudTexels, cloudTerms, cloudDensity, antialias, domePrefiltered, domeVisible, splatView,
-            screenSpaceReflections, meshAntialias, meshLights, meshLightSamples, volumeCache, volumeFilter, rayMargin, headlight};
+            screenSpaceReflections, screenSpaceRefraction, meshAntialias, meshLights, meshLightSamples, volumeCache, volumeFilter, rayMargin, headlight};
 }
 
 athenea::world::VolumeFilter HdAtheneaRenderDelegate::GetVolumeFilter() const {
@@ -643,6 +647,11 @@ bool HdAtheneaRenderDelegate::GetDomeVisible() const {
 
 bool HdAtheneaRenderDelegate::GetScreenSpaceReflections() const {
     const VtValue value = GetRenderSetting(TfToken("athenea:screenSpaceReflections"));
+    return value.IsHolding<bool>() && value.UncheckedGet<bool>();
+}
+
+bool HdAtheneaRenderDelegate::GetScreenSpaceRefraction() const {
+    const VtValue value = GetRenderSetting(TfToken("athenea:screenSpaceRefraction"));
     return value.IsHolding<bool>() && value.UncheckedGet<bool>();
 }
 

@@ -810,6 +810,7 @@ void Engine::setHeadlight(bool headlight) { headlight_.store(headlight); }
 void Engine::setRayMargin(float margin) { rayMargin_.store(std::clamp(margin, 1.0e-6F, 1.0e-1F)); }
 void Engine::setDomeVisible(bool visible) { domeVisible_.store(visible); }
 void Engine::setScreenSpaceReflections(bool on) { screenSpaceReflections_.store(on); }
+void Engine::setScreenSpaceRefraction(bool on) { screenSpaceRefraction_.store(on); }
 
 void Engine::setMeshAntialias(uint32_t samples) {
     meshAntialias_.store(samples <= 1 ? 0u : samples <= 4 ? 4u : samples <= 8 ? 8u : 16u);
@@ -2136,6 +2137,7 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
     materialRows_.clear();
     materialCutouts_ = false;
     materialGlass_ = false;
+    materialTransmits_ = false;
     materialRowUniform_.assign(1, false);
     materialRowEmits_.assign(1, false);
     std::vector<uint32_t> unlitRows{~0u, ~0u};
@@ -2195,6 +2197,7 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
                                (entry.emits ? technique::kMaterialEmits : 0u);
         materialCutouts_ = materialCutouts_ || entry.cutout;
         materialGlass_ = materialGlass_ || glass;
+        materialTransmits_ = materialTransmits_ || entry.transmission.has_value();
         // What a transmitting row lets through, for a ray that does not
         // evaluate it (technique::MaterialRecord::pad): the tint's rgb and
         // the index as unorm 8 bits each, the index over 1 to 4. The values
@@ -4019,6 +4022,32 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             pathAuxValid_ = wantAux;
         } else {
             materialShading_->timeStages(meshStages);
+            // SCREEN-SPACE REFRACTION: the frame drawn again without what
+            // transmits, and the solid glass's far side alone, both by the
+            // rasteriser whatever route drew the frame's own visibility;
+            // the first is shaded, and the frame's shading reads both.
+            if (screenSpaceRefraction_.load() && materialTransmits_) {
+                if (!visibilityRaster_.has_value()) {
+                    auto made = technique::VisibilityRaster::create(*library_);
+                    if (!made) return std::move(made).error();
+                    visibilityRaster_.emplace(std::move(*made));
+                }
+                technique::MaterialFrame behind = frame;
+                behind.glassLayer = 1;
+                behind.reflections = false;
+                technique::MaterialFrame exit = frame;
+                exit.glassLayer = 2;
+                ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, projection, settings.width, settings.height,
+                                                      glassBehindVisibility_, &behind));
+                ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, projection, settings.width, settings.height,
+                                                      glassExitVisibility_, &exit));
+                ATHENEA_TRY(batch.submit());
+                behind.glassLayer = 0;
+                ATHENEA_TRY(materialShading_->shade(batch, glassBehindVisibility_, projection, behind,
+                                                    glassBehindLayer_));
+                frame.glassExit = &glassExitVisibility_;
+                frame.glassBehind = &glassBehindLayer_;
+            }
             ATHENEA_TRY(materialShading_->shade(batch, visibility_, projection, frame, meshLayer_));
             // The edges, from the shaded layer and the ids alone, before
             // anything composites it (athenea:meshAntialias).

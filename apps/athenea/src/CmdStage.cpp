@@ -196,6 +196,7 @@ void addStage(CLI::App& app) {
         bool cloudShadows = true;
         bool domePrefiltered = true;
         bool screenSpaceReflections = false;
+        bool screenSpaceRefraction = false;
         uint32_t meshAntialias = 4;
         bool antialias = true;
         uint32_t cloudShadowTexels = 1024;
@@ -270,6 +271,9 @@ void addStage(CLI::App& app) {
     cmd->add_flag("--screen-space-reflections", o->screenSpaceReflections,
                   "raster: the meshes that reflect show the frame's meshes along their reflection "
                   "(athenea:screenSpaceReflections)");
+    cmd->add_flag("--screen-space-refraction", o->screenSpaceRefraction,
+                  "raster: a transmitting mesh shows the frame drawn without it, bent at its faces "
+                  "(athenea:screenSpaceRefraction)");
     cmd->add_option("--mesh-antialias", o->meshAntialias,
                     "raster: the meshes' edges resolved from this many samples a pixel, 4, 8 or 16; 0 draws "
                     "one sample a pixel (athenea:meshAntialias)")
@@ -367,6 +371,7 @@ void addStage(CLI::App& app) {
         (*renderer)->setCloudShadows(o->cloudShadows);
         (*renderer)->setDomePrefiltered(o->domePrefiltered);
         (*renderer)->setScreenSpaceReflections(o->screenSpaceReflections);
+        (*renderer)->setScreenSpaceRefraction(o->screenSpaceRefraction);
         (*renderer)->setMeshAntialias(o->meshAntialias);
         (*renderer)->setCloudShadowResolution(o->cloudShadowTexels);
         (*renderer)->setCloudShadowTerms(o->cloudShadowTerms);

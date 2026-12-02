@@ -53,6 +53,15 @@ public bool materialCuts(CameraParams camera, uint2 pixel, uint4 seen) {
         return true;
     }
     const MaterialRecord m = materials[materialRowOf(s)];
+    // The layers screen-space refraction reads: the frame with no glass in
+    // it, and a solid glass's far side alone.
+    if (lookup.glassLayer == kGlassLayerBehind && (m.flags & kMaterialTransmits) != 0) {
+        return true;
+    }
+    if (lookup.glassLayer == kGlassLayerExit &&
+        ((m.flags & kMaterialTransmits) == 0 || (m.flags & kMaterialThinGlass) != 0)) {
+        return true;
+    }
     if ((m.flags & kMaterialCutout) == 0) {
         return false;
     }
@@ -281,6 +290,7 @@ void bindMaterialFrame(rhi::ShaderCursor cursor, const MaterialFrame& frame, con
     cursor["toWorld"]["row2"].setData(toWorld.data() + 8, sizeof(float) * 4);
     cursor["lookup"]["time"].setData(frame.time);
     cursor["lookup"]["alphaDither"].setData(frame.alphaDither);
+    cursor["lookup"]["glassLayer"].setData(frame.glassLayer);
 }
 
 }   // namespace athenea::technique

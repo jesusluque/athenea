@@ -542,6 +542,9 @@ public:
     /// athenea:screenSpaceReflections: the meshes that reflect show what the
     /// frame's meshes hold along their reflection (off by default).
     void setScreenSpaceReflections(bool on);
+    /// athenea:screenSpaceRefraction: on the raster route a transmitting mesh
+    /// shows the frame drawn without it, bent at its faces (off by default).
+    void setScreenSpaceRefraction(bool on);
     /// athenea:meshAntialias: the raster mesh layer's edges resolved from 4, 8
     /// or 16 sub-samples a pixel (a count between rounds up); 0, the default,
     /// one sample a pixel.

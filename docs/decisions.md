@@ -27785,3 +27785,63 @@ Not done:
   the four sizes up to its claim and names the rest as not run, so the suite ends there.
 - The whole suite on Vulkan and on CUDA: only the binaries above were run.
 - `tx_gate_corvette` on the tree before the merge.
+
+## Glass that bends what stands behind it, on the raster route (2 Dec)
+
+The raster drew a transmitting mesh with the domes alone along its samples
+through itself: the pawn's glass head showed the shop's sky and none of the
+red ball behind it (`athenea:screenSpaceRefraction`, operations.md §4.3). The
+user asked for a model or a cloud behind or inside a glass to be bent in real
+time, with no ray and nothing baked, deforming as it moves.
+
+**How.** Three drawings of the frame's meshes, all by the rasteriser:
+
+- the frame as it was (any route's visibility);
+- the frame without anything that transmits (`lookup.glassLayer` 1: the
+  cutout programs cut every `kMaterialTransmits` row), shaded by the same
+  MaterialShading into `glassBehindLayer_`;
+- a solid glass's back faces alone (`glassLayer` 2: every other row cut,
+  and the faces culling would drop kept instead of dropped).
+
+The frame's shading then drops a transmitting pixel's samples through itself
+(`refractScreen`), and `shadeRefraction` adds what passes: the eye's ray bent
+in by the row's index (`transmissionIndex`), followed to the exit layer where
+it lands (the eye's own ray's exit first, then the bent ray's, twice), bent
+out by that face's normal or turned back past the critical angle, and
+marched through the behind layer's view z as the reflections march theirs --
+lengths as a share of the glass pixel's own view z, so a 66 mm pawn and a
+building march alike. Weighed by the exact dielectric Fresnel at each face
+and the row's tint once a face; where the march meets nothing, the domes
+along the ray. A thin wall sends the ray on straight, weighed by
+1 - 2R/(1+R).
+
+**The bench** (`athenea-renders/refraction/scene/make_scene.py`): the
+OpenChessSet pawn (glass head, standard_surface, transmission colour
+(0.30, 0.50, 0.45)), a checker floor and wall, five balls (red behind the
+head, blue, green, chrome, gold), the autoshop dome, 960 x 540; the
+reference is the path tracer at 1024 paths and 8 bounces (crossings free).
+
+**Measured** (head only; luminance means against the path trace, and the
+relMSE after matching means, smoothed -- the glass metric):
+
+| | inner mean | rim mean | relMSE sigma 2 | relMSE sigma 4 |
+|---|---|---|---|---|
+| raster as it was | 1.760 | 1.844 | 0.251 | 0.080 |
+| with the refraction | 1.078 | 1.354 | 0.485 | 0.128 |
+
+The brightness comes right and the balls behind stand where the path trace
+has them; the shape error grows: the checker seen through the head is finer
+and harsher than the path trace's, and the reflection's sample speckle (the
+same as before) now lies over a picture rather than a flat sky. Not yet
+understood which of the far face's guess, the march's thickness or the
+missing blur of a 1024-path reference it is; the next step.
+
+**Cost** (M5 Pro, release, 1920 x 1080, median of 29 frames, `--frames 30
+--no-readback`): 15.78 ms without, 28.45 ms with -- the meshes shaded twice
+and two visibility passes. Shading the behind layer only under the glass's
+own pixels is what would take most of it back.
+
+**Not done:** more than two faces (glass in glass); splats behind the glass
+(the behind layer is the meshes'); a rough glass's blur; a cloud's glass
+(the exit layer is a mesh's back faces); the off-screen fallback beyond the
+domes (a live cube capture); tests.

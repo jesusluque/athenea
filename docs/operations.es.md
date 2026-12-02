@@ -780,6 +780,7 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--no-cloud-shadows` | flag | sombras de nube encendidas | |
 | `--no-dome-prefilter` | flag | prefiltrado | raster: un domo ilumina una malla con una muestra por píxel y un rayo de sombra |
 | `--screen-space-reflections` | flag | apagado | raster: `athenea:screenSpaceReflections` |
+| `--screen-space-refraction` | flag | apagado | raster: `athenea:screenSpaceRefraction` |
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, muestras por píxel de las que se resuelven los bordes de las mallas; 0 es una muestra por píxel |
 | `--cloud-shadow-texels` | entero | `1024` | por lado, por luz |
 | `--cloud-shadow-density` | número | `1.0` | multiplicador de la profundidad óptica de la nube |
@@ -2457,6 +2458,7 @@ en un panel; el segundo se lee donde se encuentre y no sale.
 | `athenea:meshLightSamples` | int | `0` | raster: 0 ilumina las mallas por las luces de malla en forma cerrada; de 1 a 64, por tantas muestras por píxel a través de su árbol, cada una con un rayo de sombra (§4.3, *Luces de malla*) |
 | `athenea:domeVisible` | bool | `true` | toda técnica: se dibuja un dome detrás del frame; apagado, los píxeles que nada cubre quedan transparentes (alfa 0), como pide la película transparente de un host, y el dome sigue iluminando el frame |
 | `athenea:screenSpaceReflections` | bool | `false` | raster: las mallas que reflejan muestran lo que tienen las mallas del frame a lo largo de su reflejo (§4.3, *Reflejos en espacio de pantalla*) |
+| `athenea:screenSpaceRefraction` | bool | `false` | raster: una malla que transmite muestra el frame dibujado sin ella, desviado en sus caras (§4.3, *Refracción en espacio de pantalla*) |
 | `athenea:meshAntialias` | int | `0` | raster: los bordes de las mallas se resuelven de 4, 8 o 16 muestras por píxel, un número intermedio redondeado hacia arriba; 0 y 1 dibujan una muestra por píxel (§4.3, *Bordes de malla antialiasados*) |
 | `athenea:splatView` | int | `0` | el raster: un parámetro de las gaussianas dibujado en lugar de su luz, mezclado por su opacidad -- 1 albedo, 2 roughness (la que lee el especular), 3 metallic, 4 transmission, 5 ior (`ior - 1`, un gris), 6 normal (del mundo, `n / 2 + 1/2`), 7 opacidad, 8 tamaño (el eje mayor, una rampa de azul a 10 µm a rojo a 10 cm, una década cada cuarto), 9 visibilidad del cielo (el cielo visto por el transfer ponderado por el coseno, 1 sin nada delante), 10 rebote (la mitad indirecta bajo un cielo blanco), 11 celdas abiertas (la fracción de direcciones de un transfer TX que salen de la escena), 12 emisión, 13 campo reflejado (su media bajo un cielo blanco), 14 la luz que lleva la nube, 15 la roughness propia del material (0 donde no la lleva); una nube que no se reilumina muestra su luz, su opacidad y su tamaño y nada más. 0 dibuja la luz |
 | `athenea:glassShadows` | bool | `true` | rt y sus bakes: el rayo de sombra de una luz sigue a través de hasta 4 caras de vidrio cuya transmisión es una delta (una pared fina; un sólido de rugosidad especular constante por debajo de 0.03), teñido por cada una; apagado, el vidrio lo detiene |
@@ -2999,6 +3001,29 @@ iluminado sólo por domes).
 Lo que la pantalla no tiene no se refleja: lo que está detrás de la cámara o
 pasado el borde del frame se desvanece, y los splats no se reflejan. Sólo en
 la ruta de raster.
+
+**Refracción en espacio de pantalla** (`athenea:screenSpaceRefraction`, un
+render setting, apagado por defecto; `StageRenderer::setScreenSpaceRefraction`;
+`athenea stage --screen-space-refraction`): una malla cuyo material transmite
+muestra lo que tiene detrás, desviado, en lugar de solo los domes. Las mallas
+del frame se dibujan una segunda vez sin nada que transmita, y se sombrean; las
+caras traseras de un vidrio sólido se dibujan una tercera vez, solas. Un píxel
+de vidrio dobla el rayo del ojo al entrar por el índice del material, busca
+dónde el rayo doblado llega a la cara lejana del vidrio, lo dobla al salir (o lo
+devuelve hacia dentro pasado el ángulo crítico) y lo recorre por la profundidad
+del segundo dibujo, hasta seis veces la distancia del propio vidrio al ojo;
+donde no encuentra nada, los domes en esa dirección. Un vidrio de pared fina
+deja seguir el rayo recto. Lo que pasa se pesa por lo que no refleja cada cara
+(Fresnel) y por el color de la transmisión una vez por cara. Los dos dibujos se
+hacen en cada frame, así que lo que se mueve o se deforma detrás del vidrio, o
+el propio vidrio, se ve en ese frame; no se hornea nada.
+
+Lo que no hace: la cara lejana es la cara trasera más cercana, así que un rayo
+que cruza más de dos caras (vidrio dentro de vidrio) se dobla dos veces; lo que
+la pantalla no tiene detrás del vidrio muestra los domes; los splats que hay
+detrás de un vidrio no se ven a través de él; un vidrio rugoso se dibuja
+nítido. El coste es un segundo sombreado de las mallas del frame y dos pasadas
+de visibilidad. Sólo en la ruta de raster.
 
 **Bordes de malla antialiasados** (`athenea:meshAntialias`, un render
 setting, 0 -- apagado -- salvo que lo ponga un host; `athenea stage`, `athenea

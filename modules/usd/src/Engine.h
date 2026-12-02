@@ -562,6 +562,10 @@ public:
     /// Whether a dome is drawn behind the frame (true) or its pixels are left
     /// transparent (false); either way the dome lights what the frame holds.
     void setScreenSpaceReflections(bool on);
+    /// Screen-space refraction (`athenea:screenSpaceRefraction`): on the
+    /// raster route, a transmitting mesh shows the frame drawn without it,
+    /// bent at its two faces, in place of the domes alone.
+    void setScreenSpaceRefraction(bool on);
     /// athenea:meshAntialias: the raster mesh layer's edges resolved from
     /// `samples` sub-samples a pixel (technique::MeshAntialias): 4, 8 or 16,
     /// a count between rounded up to the next; 0 or 1, the default, draws one
@@ -973,6 +977,7 @@ private:
     std::atomic<float>                        rayMargin_{1.0e-3F};
     std::atomic<bool>                         domeVisible_{true};
     std::atomic<bool>                         screenSpaceReflections_{false};
+    std::atomic<bool>                         screenSpaceRefraction_{false};
     std::atomic<uint32_t>                     meshAntialias_{0};
     std::atomic<bool>                         transferIndirect_{true};
     std::atomic<bool>                         displayBlend_{false};
@@ -1079,6 +1084,7 @@ private:
     [[nodiscard]] uint64_t categoryMask(const std::vector<pxr::TfToken>& names);
     bool                                      materialsChanged_ = true;
     bool                                      materialCutouts_ = false;   ///< a material in the frame cuts samples away
+    bool                                      materialTransmits_ = false;   ///< a material in the frame transmits (kMaterialTransmits)
     bool                                      materialGlass_ = false;     ///< a material in the frame lets a shadow ray through, tinted (kMaterialGlassShadow)
     std::vector<bool>                         materialRowUniform_;
     gpu::Buffer                               materialUnlit_;             ///< by row: the first texture's id and sampler, for an unlit mesh        ///< by row: flagged kMaterialUniform (row 0, the fallback, is not)
@@ -1172,6 +1178,10 @@ private:
                                                uint32_t height, bool meshDepth, render::RenderTargets& targets);
     std::optional<gpu::ComputeKernel>          plateComposite_;
     technique::VisibilityTargets              visibility_;
+    /// Screen-space refraction's layers: the frame's visibility without what
+    /// transmits, and a solid glass's back faces alone; and the first, shaded.
+    technique::VisibilityTargets              glassBehindVisibility_;
+    technique::VisibilityTargets              glassExitVisibility_;
     FrameCounters                             counters_;
     /// The Gaussians panel's numbers (`gaussianStats`), and what gathers them.
     std::atomic<bool>                         countSplats_{false};
@@ -1214,6 +1224,7 @@ private:
     technique::AovBuffers                     aovs_;
     bool                                      aovsValid_ = false;
     render::RenderTargets                     meshLayer_;
+    render::RenderTargets                     glassBehindLayer_;
     render::RenderTargets                     opaqueLayer_;
 };
 
