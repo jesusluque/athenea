@@ -27828,20 +27828,37 @@ relMSE after matching means, smoothed -- the glass metric):
 |---|---|---|---|---|
 | raster as it was | 1.760 | 1.844 | 0.251 | 0.080 |
 | with the refraction | 1.078 | 1.354 | 0.485 | 0.128 |
+| and the glass's reflection prefiltered, rough blur | 1.046 | 1.354 | 0.174 | 0.069 |
 
-The brightness comes right and the balls behind stand where the path trace
-has them; the shape error grows: the checker seen through the head is finer
-and harsher than the path trace's, and the reflection's sample speckle (the
-same as before) now lies over a picture rather than a flat sky. Not yet
-understood which of the far face's guess, the march's thickness or the
-missing blur of a 1024-path reference it is; the next step.
+The first version brought the brightness right and the balls behind where
+the path trace has them, but the shape error grew. The error map put 81% of
+it on the rim and in isolated bright dots, not in the checker: the glass's
+reflection of the dome, drawn by one lobe sample a pixel (a roughness near
+0.15 from the pawn's texture), was noise that the flat sky had hidden and a
+picture behind did not. With `--light-samples 16` the same frame read 0.254.
+So a glass whose transmission shadeRefraction draws now reads the domes as
+a stack that only reflects does -- prefiltered, in closed form
+(dome_shade.slang) -- with only what its lobes reflect in the albedo
+(`stackRefractsOrReflects`, `writeDomeSurface`); its dome samples, lobe and
+light, are dropped as for those stacks.
+
+The rough glass's blur: the dielectric lobe's GGX alpha spreads the bent ray
+by about 0.6 alpha radians over both faces (1 - 1/ior entering, ior - 1
+leaving, at 1.5), and the behind layer is read over a disk that wide where
+the march lands, 16 taps on Vogel's spiral. On this head (alpha around
+0.02, discs of 3 to 6 pixels) it moves the metric by less than 0.01; ten
+times the spread moved it by 0.013, so the checker's sharpness was never
+the error.
 
 **Cost** (M5 Pro, release, 1920 x 1080, median of 29 frames, `--frames 30
 --no-readback`): 15.78 ms without, 28.45 ms with -- the meshes shaded twice
-and two visibility passes. Shading the behind layer only under the glass's
+and two visibility passes. With the prefiltered reflection and the blur, in
+a later run on a warmer machine (`--frames 30`, readback on): 27.11 ms
+without, 39.75 ms with; the same 12.6 ms added. Shading the behind layer only under the glass's
 own pixels is what would take most of it back.
 
 **Not done:** more than two faces (glass in glass); splats behind the glass
-(the behind layer is the meshes'); a rough glass's blur; a cloud's glass
+(the behind layer is the meshes'); a rough glass's blur off screen (the
+domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); the off-screen fallback beyond the
 domes (a live cube capture); tests.

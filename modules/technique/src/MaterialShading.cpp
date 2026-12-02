@@ -285,6 +285,19 @@ void weighTransparent(MaterialRecord m) {
     gAtheneaResult.emission /= kept;
 }
 
+/// Whether every lobe of the stack reflects, or is a dielectric's that also
+/// lets through: a glass whose transmission is drawn elsewhere.
+bool stackRefractsOrReflects() {
+    for (uint k = 0; k < gAtheneaResult.count; ++k) {
+        const uint kind = gAtheneaResult.lobes[k].kind;
+        if (kind != kLobeDielectric && kind != kLobeSchlick && kind != kLobeOrenNayar && kind != kLobeBurley &&
+            kind != kLobeSheen && kind != kLobeConductor) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// WHETHER EVERY LOBE OF THE STACK ONLY REFLECTS, as evaluateMaterial left
 /// it: what a dome read prefiltered can answer (kDomePrefilter). Read in
 /// place, never copied -- the stack is a kilobyte of thread memory.
@@ -592,14 +605,24 @@ void writeDomeSurface(uint2 tid, bool closed, float3 wo, float3 p, float coverag
     float3 normal = float3(0.0);
     for (uint k = 0; k < gAtheneaResult.count; ++k) {
         const uint kind = gAtheneaResult.lobes[k].kind;
-        const float3 albedo = gAtheneaResult.lobes[k].weight * lobeAlbedo(gAtheneaResult.lobes[k], wo);
+        // Only what a lobe reflects: what a glass lets through is the
+        // screen-space refraction's (refractedHere), and a stack that only
+        // reflects has nothing else.
+        Lobe lobe = gAtheneaResult.lobes[k];
+        if ((kind == kLobeDielectric || kind == kLobeSchlick) && lobe.scatter != kScatterReflect) {
+            if (lobe.scatter == kScatterTransmit) {
+                continue;
+            }
+            lobe.scatter = kScatterReflect;
+        }
+        const float3 albedo = lobe.weight * lobeAlbedo(lobe, wo);
         if (k == 0) {
-            normal = gAtheneaResult.lobes[k].normal;
+            normal = lobe.normal;
         }
         if (kind == kLobeOrenNayar || kind == kLobeBurley || kind == kLobeSheen) {
             diffuse += albedo;
         } else {
-            const float2 a = gAtheneaResult.lobes[k].alpha;
+            const float2 a = lobe.alpha;
             const float share = max(dot(albedo, float3(0.2126, 0.7152, 0.0722)), 0.0);
             glossy += albedo;
             alphaSum += share * sqrt(max(a.x * a.y, 0.0));
@@ -997,6 +1020,10 @@ static const uint  kRefractSteps = 64;
 static const uint  kRefractRefine = 6;
 static const float kRefractReach = 6.0;        // the march's length, in the glass's own view z
 static const float kRefractThickness = 0.08;   // how deep behind a surface still counts, as a share of its view z
+static const uint  kRefractTaps = 16;
+/// A crossing's spread per unit of the lobe's GGX alpha, in radians: the
+/// two faces' (1 - 1/ior and ior - 1 of a normal's tilt at 1.5) together.
+static const float kRefractSpread = 0.6;
 
 float2 refractPixel(float3 q) {
     return float2(q.x / q.z * camera.focalX + camera.centreX, q.y / q.z * camera.focalY + camera.centreY);
@@ -1064,9 +1091,37 @@ float3 domesAlong(float3 p, float3 wi) {
     return sum;
 }
 
+/// The behind layer around pixel `p`, over a disk `radius` pixels wide:
+/// a rough glass's spread, Vogel's spiral of kRefractTaps.
+float3 behindAround(float2 p, float radius) {
+    if (radius < 0.75) {
+        const uint2 at = uint2(clamp(p, float2(0.0), float2(camera.width - 1, camera.height - 1)));
+        return behindColour[at.y * camera.width + at.x].rgb;
+    }
+    float3 sum = float3(0.0);
+    float weight = 0.0;
+    for (uint k = 0; k < kRefractTaps; ++k) {
+        const float r = radius * sqrt((float(k) + 0.5) / float(kRefractTaps));
+        const float a = float(k) * 2.39996323;
+        const float2 q = p + r * float2(cos(a), sin(a));
+        if (!onScreen(q)) {
+            continue;
+        }
+        const uint i = uint(q.y) * camera.width + uint(q.x);
+        if (behindDepth[i] <= 0.0) {
+            continue;
+        }
+        sum += behindColour[i].rgb;
+        weight += 1.0;
+    }
+    return weight > 0.0 ? sum / weight : float3(0.0);
+}
+
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void shadeRefraction(uint3 tid: SV_DispatchThreadID) {
+void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
+    // In quad order, as the shading kernel: bump's derivatives.
+    const uint2 tid = atheneaQuadPixel(group.xy, index);
     if (tid.x >= camera.width || tid.y >= camera.height || camera.orthographic != 0) {
         return;
     }
@@ -1084,6 +1139,18 @@ void shadeRefraction(uint3 tid: SV_DispatchThreadID) {
     const float ior = max(transmissionIndex(m), 1.0001);
     const float3 tint = transmissionTint(m);
     const float3 v = normalize(s.viewPosition);
+    // The dielectric lobe's alpha: how far a rough glass spreads what it
+    // lets through.
+    const MaterialInputs inputs = materialInputsAt(camera, toWorld, tid.x, tid.y, s, lookup.time);
+    evaluateMaterial(m.function, inputs, m.blob);
+    float alpha = 0.0;
+    for (uint k = 0; k < gAtheneaResult.count; ++k) {
+        if (gAtheneaResult.lobes[k].kind == kLobeDielectric) {
+            const float2 a = gAtheneaResult.lobes[k].alpha;
+            alpha = sqrt(max(a.x * a.y, 0.0));
+            break;
+        }
+    }
     float3 n = s.normal;
     if (dot(n, v) > 0.0) {
         n = -n;
@@ -1172,9 +1239,9 @@ void shadeRefraction(uint3 tid: SV_DispatchThreadID) {
                     lo = mid;
                 }
             }
-            const float2 hp = clamp(refractPixel(origin + direction * hi), float2(0.0),
-                                    float2(camera.width - 1, camera.height - 1));
-            seenThere = behindColour[uint(hp.y) * camera.width + uint(hp.x)].rgb;
+            const float3 hq = origin + direction * hi;
+            const float spread = (thin ? 0.5 : 1.0) * kRefractSpread * alpha;
+            seenThere = behindAround(refractPixel(hq), spread * hi * camera.focalX / hq.z);
             found = true;
         }
         previous = t;
@@ -1617,7 +1684,10 @@ void shadeMaterials(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
     const uint lightSampleCount = max(lighting.samples, 1u);
     // A dome this stack lets be read prefiltered is left out of both kinds of
     // sample below and added in closed form by dome_shade.slang (kDomePrefilter).
-    const bool domeClosed = kDomePrefiltered && stackReflectsOnly() &&
+    // A glass whose transmission shadeRefraction draws reflects the domes
+    // as a stack that only reflects does: prefiltered, with no sample's noise.
+    const bool refractedHere = refractScreen != 0 && (m.flags & kMaterialTransmits) != 0 && stackRefractsOrReflects();
+    const bool domeClosed = kDomePrefiltered && (stackReflectsOnly() || refractedHere) &&
                             domesReach(s.instance.categoriesLo, s.instance.categoriesHi);
     // Nor is a lobe sample drawn where only domes are left at infinity for it
     // to meet: drawLobes and traceShadows skip the same pixels.
