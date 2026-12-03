@@ -3680,13 +3680,8 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 rayTracingScene_.emplace(std::move(*accel));
             }
             if (visibility != MeshVisibility::Rays) {
-                {
-                    const PhaseTime phase("engine.rtScene.build");
-                    {
                 const PhaseTime phase("engine.rtScene.build");
-                ATHENEA_TRY(rayTracingScene_->build(*scene_));
-            }   // the rays route builds it in the pass below
-                }
+                ATHENEA_TRY(rayTracingScene_->build(*scene_));   // the rays route builds it in the pass below
             }
             raysWanted = true;
         }
@@ -3830,7 +3825,10 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 if (!made) return std::move(made).error();
                 visibilityTrace_.emplace(std::move(*made));
             }
-            ATHENEA_TRY(rayTracingScene_->build(*scene_));
+            {
+                const PhaseTime phase("engine.rtScene.build");
+                ATHENEA_TRY(rayTracingScene_->build(*scene_));
+            }
             ATHENEA_TRY(visibilityTrace_->render(batch, *rayTracingScene_, projection, settings.width,
                                              settings.height, visibility_, cutouts));
             break;
