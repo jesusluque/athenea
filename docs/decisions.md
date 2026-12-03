@@ -27880,8 +27880,7 @@ own pixels is what would take most of it back.
 (the behind layer is the meshes'); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); the off-screen fallback beyond the
-domes (a live cube capture); a test of where the bent ray lands (the
-test below holds only what comes through).
+domes (a live cube capture).
 
 **Tested** (`lrt_usd_tests`, "the raster route's refraction passes what the
 path tracer does through a slab and a wall", in test_glass_tint.cpp): the
@@ -27891,3 +27890,16 @@ refraction. A solid 10 cm slab passes red 0.6195 against the path tracer's
 0.0159 (two tints); a thin wall 0.7473 against 1 - 2R / (1 + R) times tR,
 0.7495. Without the refraction the raster passes nothing there (no dome to
 sample through it).
+
+And where the bent ray lands ("... shifts what a tilted slab shows where the
+path tracer does"): a lamp's edge seen through a slab 0.5 deep turned 30
+degrees moves from column 96.00 to 105.77 path traced, 105.95 rasterised.
+That test found the exit layer wrong for a double-sided mesh: it kept the
+glass's near faces, so the ray came out where it went in and only bent
+once. The visibility pass tells a mesh's back from the winding, and every
+instance is mirrored in view space (the view flips z), which a single-sided
+mesh carries as cullBack 2; a double-sided one carried 0 and lost it. It now
+carries 3 when mirrored, which nothing culls by, and the exit layer keeps
+the faces culling would drop for either. The pawn's head is single-sided:
+its frame does not move. A solid glass ball (single-sided) in front of a
+lamp's corners shows the inverted picture the path tracer does.

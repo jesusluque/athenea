@@ -20,7 +20,10 @@ public struct VertexOut {
     public float4 position : SV_Position;
     public nointerpolation uint instance : INSTANCE;
     public nointerpolation uint triangle : TRIANGLE;
-    public nointerpolation uint cullBack : CULL;   // 1: single sided, keep the front only
+    /// 1: single sided, keep the front only; 2: the same, mirrored; 0: double
+    /// sided; 3: double sided and mirrored (which side is the back still
+    /// matters to the exit layer of screen-space refraction).
+    public nointerpolation uint cullBack : CULL;
 };
 
 /// A draw starts at its mesh's first index corner and its first instance record.
@@ -42,7 +45,7 @@ public VertexOut visibilityVertexOf(CameraParams camera, uint vertex, uint insta
     // right-handed mesh, and turned round when its transform mirrors it.
     const float3x3 linear = float3x3(record.view0.xyz, record.view1.xyz, record.view2.xyz);
     const bool mirrored = determinant(linear) < 0.0;
-    out.cullBack = (record.flags & 1u) == 0 ? (mirrored ? 2u : 1u) : 0u;
+    out.cullBack = (record.flags & 1u) == 0 ? (mirrored ? 2u : 1u) : (mirrored ? 3u : 0u);
     return out;
 }
 

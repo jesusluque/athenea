@@ -336,3 +336,108 @@ TEST_CASE("the raster route's refraction passes what the path tracer does throug
         CHECK(slab.mean[2] == Catch::Approx(traced.mean[2]).epsilon(0.05));
     }
 }
+
+// And where the bent ray lands: a lamp's left half-plane seen through a slab
+// 0.5 deep turned 30 degrees about y, which shifts its edge sideways by
+// t sin(a) (1 - cos(a) / sqrt(n^2 - sin^2(a))), some 0.11 at index 1.6. The
+// edge's column is read from a band's mean over the level of light inside it.
+namespace {
+
+fs::path tiltedStage(const std::string& name, bool glass) {
+    const fs::path path = scratch(name);
+    std::ofstream out(path);
+    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+           "def Mesh \"Lamp\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+           "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+           "    point3f[] points = [(-3, -2, -4.5), (0, -2, -4.5), (0, 2, -4.5), (-3, 2, -4.5)]\n"
+           "    uniform token subdivisionScheme = \"none\"\n"
+           "    uniform bool doubleSided = 1\n"
+           "    rel material:binding = </Materials/Glow>\n}\n";
+    if (glass) {
+        out << "def Mesh \"Slab\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+               "    double3 xformOp:translate = (0, 0, -3)\n"
+               "    float xformOp:rotateY = 30\n"
+               "    uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateY\"]\n"
+               "    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]\n"
+               "    int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 4, 7, 3, 1, 2, 6, 5, 0, 1, 5, 4, 3, 7, 6, 2]\n"
+               "    point3f[] points = [(-1, -1, -0.25), (1, -1, -0.25), (1, 1, -0.25), (-1, 1, -0.25),\n"
+               "                        (-1, -1, 0.25), (1, -1, 0.25), (1, 1, 0.25), (-1, 1, 0.25)]\n"
+               "    uniform token subdivisionScheme = \"none\"\n"
+               "    uniform bool doubleSided = 1\n"
+               "    rel material:binding = </Materials/Glass>\n}\n";
+    }
+    out << "def Scope \"Materials\"\n{\n"
+           "    def Material \"Glow\"\n    {\n"
+           "        token outputs:mtlx:surface.connect = </Materials/Glow/Surface.outputs:out>\n"
+           "        def Shader \"Surface\"\n        {\n"
+           "            uniform token info:id = \"ND_surface_unlit\"\n"
+           "            float inputs:emission = 1\n"
+           "            color3f inputs:emission_color = (1, 1, 1)\n"
+           "            token outputs:out\n        }\n    }\n"
+           "    def Material \"Glass\"\n    {\n"
+           "        token outputs:mtlx:surface.connect = </Materials/Glass/Surface.outputs:out>\n"
+           "        def Shader \"Surface\"\n        {\n"
+           "            uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n"
+           "            float inputs:transmission_weight = 1\n"
+           "            float inputs:specular_roughness = 0\n"
+           "            float inputs:specular_ior = 1.6\n"
+           "            token outputs:out\n        }\n    }\n}\n"
+           "def Camera \"Camera\"\n{\n"
+           "    float focalLength = 50\n"
+           "    float horizontalAperture = 24.576\n    float verticalAperture = 18.432\n"
+           "    float2 clippingRange = (0.1, 1000)\n}\n";
+    return path;
+}
+
+constexpr uint32_t kEdgeWidth = 192;
+constexpr uint32_t kEdgeHeight = 144;
+
+/// The lamp's edge, in pixels from the frame's left: a band of rows across
+/// the middle, its mean over a band wholly lit at its left.
+double edgeColumn(test::Gpu* gpu, const fs::path& path, const char* technique, bool refract) {
+    auto renderer = usd::StageRenderer::open(path);
+    if (!renderer) FAIL(renderer.error().toString());
+    renderer.value()->setScreenSpaceRefraction(refract);
+    (*renderer)->setPathSamples(64);
+    (*renderer)->setPathTotal(64);
+    (*renderer)->setPathBounces(4);
+    auto image = (*renderer)->render("/Camera", 0.0, kEdgeWidth, kEdgeHeight, technique);
+    if (!image) FAIL(image.error().toString());
+    gpu::BufferDesc desc;
+    desc.bytes = image->rgba.size() * sizeof(float);
+    desc.elementBytes = 16;
+    auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
+    REQUIRE(made);
+    const uint32_t top = kEdgeHeight / 2 - 8;
+    const uint32_t bottom = kEdgeHeight / 2 + 8;
+    const uint32_t litFrom = kEdgeWidth / 2 - 40;
+    const uint32_t litTo = kEdgeWidth / 2 - 24;
+    const uint32_t bandFrom = kEdgeWidth / 2 - 24;
+    const uint32_t bandTo = kEdgeWidth / 2 + 24;
+    auto lit = render::imageStats(*gpu->library, *made, kEdgeWidth, kEdgeHeight, litFrom, top, litTo, bottom);
+    auto band = render::imageStats(*gpu->library, *made, kEdgeWidth, kEdgeHeight, bandFrom, top, bandTo, bottom);
+    REQUIRE(lit);
+    REQUIRE(band);
+    REQUIRE(lit->mean[0] > 0.1);
+    return double(bandFrom) + double(bandTo - bandFrom) * band->mean[0] / lit->mean[0];
+}
+
+}   // namespace
+
+TEST_CASE("the raster route's refraction shifts what a tilted slab shows where the path tracer does",
+          "[usd][gpu][mesh][raster][emissive][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!tracesRays(gpu)) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const fs::path bare = tiltedStage("tilted_bare.usda", false);
+    const fs::path slab = tiltedStage("tilted_slab.usda", true);
+    const double open = edgeColumn(gpu, bare, "raster", false);
+    const double traced = edgeColumn(gpu, slab, "rt", false);
+    const double raster = edgeColumn(gpu, slab, "raster", true);
+    std::printf("  the lamp's edge: bare %.2f px, through the tilted slab path traced %.2f, raster refracted %.2f\n",
+                open, traced, raster);
+    CHECK(std::abs(open - double(kEdgeWidth) / 2.0) < 0.75);
+    CHECK(std::abs(traced - open) > 4.0);   // the slab moves it: the test means something
+    CHECK(raster == Catch::Approx(traced).margin(1.0));
+}
