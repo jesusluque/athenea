@@ -140,6 +140,10 @@ struct MaterialFrame {
     /// bent ray that leaves the screen. Null: such a ray reads the domes.
     const render::RenderTargets*  glassWide = nullptr;
     render::Projection            glassWideProjection{};
+    /// The refraction is left to `MaterialShading::refract`, called once the
+    /// frame's splats are drawn alone; the shading still drops the glass's
+    /// own samples through itself.
+    bool                          refractLater = false;
     /// Whether any material of the frame cuts samples away: a shadow ray then
     /// asks each surface it meets whether it is there.
     bool                          cutouts = false;

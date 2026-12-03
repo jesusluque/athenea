@@ -27877,7 +27877,8 @@ What is left is the two visibility passes and the march; a glass that
 fills the screen still pays the whole shading.
 
 **Not done:** more than two faces (glass in glass); splats behind the glass
-(the behind layer is the meshes'); a rough glass's blur off screen (the
+in the guard band, or where the frame also has points (the glass then bends
+the meshes alone); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); a bent ray that turns back
 towards the eye, or past the guard band, still reads the domes (a live cube
@@ -27935,3 +27936,43 @@ Tested ("... turns a glass ball's view over as the path tracer does"): the
 ball 0.5 across at 3, the lamps' corners at 6, 256 x 192; the two lit
 quarters near the rim read 0.802 and 0.784 against the path tracer's 0.873
 and 0.852 (margin 0.12), and 0.45 without the band.
+
+**Splats behind the glass.** The splats are drawn after the meshes are
+shaded, over them, and the glass's own depth hid those behind it: a cloud
+behind the pawn's head was never in what the refraction read. Drawing the
+splats before the mesh shading would have needed everything the frame
+prepares for them (their lights, their shadows, a medium's light); instead
+the refraction waits for them. With splats in the frame (and no points),
+the mesh shading runs with `MaterialFrame::refractLater`, dropping the
+glass's samples through itself as before but adding nothing; once the
+splats' lights and settings are ready, a second rasteriser draws them alone
+(`glassSplats_`: no layer under them, depth the alpha-weighted mean) into
+`glassSplatLayer_`, and `MaterialShading::refract` runs the same kernel onto
+the mesh layer before the frame's splats are blended over it. The march
+takes the nearer of the meshes behind and the splats past the glass that
+cover a pixel by 0.3 or more (`behindDepthOf`), and where it stops lays the
+splats standing at that depth over what it found there (`splatsOver`) --
+not those nearer the eye at that pixel, which hide the surface from the eye
+and not from the ray (the first version laid them over too, a fault the
+mesh twin below did not show).
+
+Checked against a twin (pawn scene, a ball of 60,000 gaussians behind the
+head, and the same ball as an unlit mesh of the radius the gaussians show,
+960 x 540): the cyan seen through the head overlaps the mesh twin's by 0.88
+(intersection over union; 0.96 for the two seen directly). The path tracer
+is no reference here: it does not trace a cloud through a mesh's glass. The
+pawn without splats takes the road it took (head metric unchanged,
+0.1512). Cost, one session, alternating builds, 1920 x 1080, `--frames 30
+--no-readback`, the pawn with the ball:
+
+| | without the refraction | with |
+|---|---|---|
+| before | 21.63 ms | 27.67 ms |
+| splats behind the glass | 21.10 ms | 31.82 ms |
+
+the splats drawn twice, 4.2 ms for 60,000.
+
+Tested ("... bends splats behind the glass as it bends meshes"): a wall of
+gaussians, grey 0.6 and linear, at z -4.5 behind a clear slab 0.1 deep of
+index 1.5; the middle of the frame passes 0.9201 of the bare wall (the two
+faces' Fresnel, 0.9216). Without the late refraction it passes nothing.

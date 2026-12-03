@@ -3409,6 +3409,9 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         return Error(ErrorCode::Unsupported, "mesh visibility by rays: the device has no ray tracing");
     }
     const bool meshLayer = drawMeshes || volumesInFrame;
+    // A frame whose glass refracts and that has splats to draw: the
+    // refraction waits for the splats drawn alone (MaterialFrame::refractLater).
+    std::optional<technique::MaterialFrame> refractLater;
     // WHAT THE FRAME'S IDS ARE CALLED, before anything is drawn: the mesh
     // pass reads the table, and a frame of splats alone has no mesh pass at
     // all while its manifest is still what a reader needs.
@@ -4077,8 +4080,15 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 frame.glassMask = &glassBehindMasked_;
                 frame.glassExit = &glassExitVisibility_;
                 frame.glassBehind = &glassBehindLayer_;
+                // Splats behind the glass are met once they are drawn, which
+                // is after this; points take the frame's other road, where
+                // the glass bends the meshes alone.
+                frame.refractLater = !splats.empty() && points.empty() && flattenRequest_ == nullptr;
             }
             ATHENEA_TRY(materialShading_->shade(batch, visibility_, projection, frame, meshLayer_));
+            if (frame.refractLater) {
+                refractLater = frame;
+            }
             // The edges, from the shaded layer and the ids alone, before
             // anything composites it (athenea:meshAntialias).
             if (const uint32_t samples = meshAntialias_.load(); samples > 1) {
@@ -4410,6 +4420,29 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
     }
     // The counts the frame already had, kept for whoever draws a panel: the
     // rasteriser hands them back and nothing here measures anything for it.
+    // SPLATS BEHIND THE GLASS: the frame's splats drawn alone, no layer
+    // under them and their depth the mean, and then the refraction onto the
+    // mesh layer, which meets them as it meets the meshes behind the glass.
+    if (refractLater.has_value() && under == &meshLayer_) {
+        if (!glassSplats_.has_value()) {
+            auto made = render::TileRasterizer::create(*library_);
+            if (!made) return std::move(made).error();
+            glassSplats_.emplace(std::move(*made));
+        }
+        render::RenderSettings alone = splatSettings;
+        alone.cryptomatte = false;
+        alone.countSplats = false;
+        alone.timeStages = false;
+        alone.flatten = nullptr;
+        alone.depth = render::RenderSettings::Depth::Mean;
+        alone.background = {0.0F, 0.0F, 0.0F, 0.0F};
+        auto drawnAlone = glassSplats_->render(projection, splats, alone, glassSplatLayer_, {}, nullptr, &splatLights);
+        if (!drawnAlone) return std::move(drawnAlone).error();
+        gpu::CommandBatch batch(*device_);
+        ATHENEA_TRY(materialShading_->refract(batch, visibility_, projection, *refractLater, meshLayer_,
+                                              &glassSplatLayer_));
+        ATHENEA_TRY(batch.submit());
+    }
     const auto drawn = under != nullptr
                            ? rasterizer_->render(projection, splats, splatSettings, targets, {}, under, &splatLights)
                            : rasterizer_->render(projection, splats, splatSettings, targets, points, nullptr,

@@ -26,7 +26,9 @@
 
 #include <pxr/base/plug/registry.h>
 
+#include "athenea/io/RawSplats.h"
 #include "athenea/render/ReferenceRenderer.h"
+#include "athenea/usd/Export.h"
 #include "athenea/usd/StageRenderer.h"
 
 using namespace athenea;
@@ -562,4 +564,85 @@ TEST_CASE("the raster route's refraction turns a glass ball's view over as the p
         CHECK(raster[q] == Catch::Approx(traced[q]).margin(0.12));
     }
     CHECK(lit > 0.4);   // some quarter is lit: the test means something
+}
+
+// SPLATS BEHIND THE GLASS: a wall of gaussians at z -4.5, grey 0.6 and
+// linear, behind a colourless slab 0.1 deep of index 1.5 at z -3. The bent
+// ray meets the splats drawn alone (Engine's glassSplatLayer_) as it meets
+// meshes, so the middle of the frame passes the two faces' Fresnel,
+// (1 - 0.04)^2, of what the wall shows bare. Before, the splats were not in
+// what the refraction read, and the glass showed the domes alone (none).
+namespace {
+
+fs::path splatWallStage(test::Gpu* gpu, bool glass) {
+    const fs::path cloudPath = scratch("splat_wall.usda");
+    if (!fs::exists(cloudPath)) {
+        io::RawSplats raw;
+        raw.source = "glass tint synthetic";
+        raw.linear = true;
+        io::SplatEncoding& e = raw.encoding;
+        e.floatsPerRecord = 14;
+        e.x = 0; e.y = 1; e.z = 2; e.opacity = 3; e.scale0 = 4; e.scale1 = 5; e.scale2 = 6;
+        e.rotW = 7; e.rotX = 8; e.rotY = 9; e.rotZ = 10; e.dc0 = 11; e.dc1 = 12; e.dc2 = 13;
+        const float dc = (0.6F - 0.5F) / 0.28209479F;
+        for (int j = -48; j <= 48; ++j) {
+            for (int i = -60; i <= 60; ++i) {
+                const float r[14] = {0.025F * float(i), 0.025F * float(j), -4.5F, 5.0F, std::log(0.02F),
+                                     std::log(0.02F), std::log(0.002F), 1.0F, 0.0F, 0.0F, 0.0F, dc, dc, dc};
+                raw.records.insert(raw.records.end(), r, r + 14);
+                raw.count += 1;
+            }
+        }
+        usd::ExportOptions options;
+        options.addCamera = false;
+        options.metersPerUnit = 1.0;
+        REQUIRE(usd::writeParticleFieldStage(*gpu->library, raw, cloudPath, options));
+    }
+    const fs::path path = scratch(glass ? "splat_wall_glass.usda" : "splat_wall_bare.usda");
+    std::ofstream out(path);
+    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n    subLayers = [@./splat_wall.usda@]\n)\n";
+    if (glass) {
+        out << "def Mesh \"Lens\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+               "    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]\n"
+               "    int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 4, 7, 3, 1, 2, 6, 5, 0, 1, 5, 4, 3, 7, 6, 2]\n"
+               "    point3f[] points = [(-1, -1, -3.1), (1, -1, -3.1), (1, 1, -3.1), (-1, 1, -3.1),\n"
+               "                        (-1, -1, -3), (1, -1, -3), (1, 1, -3), (-1, 1, -3)]\n"
+               "    uniform token subdivisionScheme = \"none\"\n"
+               "    uniform bool doubleSided = 1\n"
+               "    rel material:binding = </Materials/Clear>\n}\n"
+               "def Scope \"Materials\"\n{\n"
+               "    def Material \"Clear\"\n    {\n"
+               "        token outputs:mtlx:surface.connect = </Materials/Clear/Surface.outputs:out>\n"
+               "        def Shader \"Surface\"\n        {\n"
+               "            uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n"
+               "            float inputs:transmission_weight = 1\n"
+               "            float inputs:specular_roughness = 0\n"
+               "            float inputs:specular_ior = 1.5\n"
+               "            token outputs:out\n        }\n    }\n}\n";
+    }
+    out << "def Camera \"Camera\"\n{\n"
+           "    float focalLength = 50\n"
+           "    float horizontalAperture = 24.576\n    float verticalAperture = 18.432\n"
+           "    float2 clippingRange = (0.1, 1000)\n}\n";
+    return path;
+}
+
+}   // namespace
+
+TEST_CASE("the raster route's refraction bends splats behind the glass as it bends meshes",
+          "[usd][gpu][mesh][raster][splat][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!gpu->device->caps().rasterization) {
+        SKIP("needs rasterisation");
+    }
+    const render::ImageStats bare = middleRaster(gpu, splatWallStage(gpu, false), true);
+    const render::ImageStats through = middleRaster(gpu, splatWallStage(gpu, true), true);
+    const render::ImageStats unbent = middleRaster(gpu, splatWallStage(gpu, true), false);
+    report("raster, the splat wall bare", bare);
+    report("raster, refracted, through a clear slab", through);
+    report("raster, the slab without the refraction", unbent);
+    REQUIRE(bare.mean[0] > 0.2);
+    CHECK(through.mean[0] / bare.mean[0] == Catch::Approx(0.96 * 0.96).epsilon(0.03));
+    CHECK(through.mean[2] / through.mean[0] == Catch::Approx(1.0).epsilon(0.02));
+    CHECK(unbent.mean[0] < 0.1 * bare.mean[0]);
 }

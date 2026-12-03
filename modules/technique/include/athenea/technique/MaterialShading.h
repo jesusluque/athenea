@@ -70,6 +70,15 @@ public:
                                      const render::Projection& projection, const MaterialFrame& frame,
                                      render::RenderTargets& out);
 
+    /// The screen-space refraction alone, onto `out` as `shade` left it, for
+    /// a frame that shaded with `refractLater`: `splats` is the frame's
+    /// splats drawn alone (premultiplied colour, mean view z), which the bent
+    /// ray meets as it meets the meshes behind the glass. Nothing where the
+    /// frame does not refract.
+    [[nodiscard]] Result<void> refract(gpu::CommandBatch& batch, const VisibilityTargets& targets,
+                                       const render::Projection& projection, const MaterialFrame& frame,
+                                       render::RenderTargets& out, const render::RenderTargets* splats);
+
     /// ATHENEA_STAGES: submit and wait after each kernel, and keep how long
     /// each took (milliseconds), so a frame can say where its meshes went.
     struct StageTimes {
@@ -84,6 +93,9 @@ public:
     [[nodiscard]] const StageTimes& stageTimes() const noexcept { return times_; }
 
 private:
+    [[nodiscard]] Result<void> dispatchRefraction(gpu::CommandBatch& batch, const VisibilityTargets& targets,
+                                                  const render::Projection& projection, const MaterialFrame& frame,
+                                                  render::RenderTargets& out, const render::RenderTargets* splats);
     gpu::ShaderLibrary*              library_ = nullptr;
     gpu::Device*                     device_ = nullptr;
     std::optional<gpu::ComputeKernel> kernel_;
