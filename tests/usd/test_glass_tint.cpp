@@ -17,6 +17,7 @@
 #include <catch2/catch_approx.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -440,4 +441,125 @@ TEST_CASE("the raster route's refraction shifts what a tilted slab shows where t
     CHECK(std::abs(open - double(kEdgeWidth) / 2.0) < 0.75);
     CHECK(std::abs(traced - open) > 4.0);   // the slab moves it: the test means something
     CHECK(raster == Catch::Approx(traced).margin(1.0));
+}
+
+// A GLASS BALL TURNS THE VIEW OVER, and its rim looks far to the side: a
+// ball 0.5 across at 3 in front of two lamp corners at 6, the lamps
+// reaching well past the frame's edges. What the ball shows of a corner
+// comes from the opposite one, much of it from beyond the screen, which
+// the refraction reads from its guard band (the same frame without the
+// glass, three times as wide). Each quarter of the ball's middle is
+// compared with the path tracer's: without the guard band the two lit ones
+// read 0.45 where the path tracer has 0.86.
+namespace {
+
+fs::path ballStage() {
+    const fs::path path = scratch("raster_ball_lens.usda");
+    std::ofstream out(path);
+    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+           "def Mesh \"Lamp\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+           "    int[] faceVertexCounts = [4, 4]\n    int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7]\n"
+           "    point3f[] points = [(-4, -0.3, -6), (0, -0.3, -6), (0, 4, -6), (-4, 4, -6),\n"
+           "                        (0.3, -4, -6), (4, -4, -6), (4, -0.6, -6), (0.3, -0.6, -6)]\n"
+           "    uniform token subdivisionScheme = \"none\"\n"
+           "    uniform bool doubleSided = 1\n"
+           "    rel material:binding = </Materials/Glow>\n}\n";
+    constexpr int kU = 64;
+    constexpr int kV = 32;
+    out << "def Mesh \"Ball\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+           "    int[] faceVertexCounts = [";
+    for (int k = 0; k < kU * kV; ++k) out << (k ? ", 4" : "4");
+    out << "]\n    int[] faceVertexIndices = [";
+    for (int j = 0; j < kV; ++j) {
+        for (int i = 0; i < kU; ++i) {
+            const int a = j * (kU + 1) + i;
+            const int b = a + kU + 1;
+            out << (j || i ? ", " : "") << a << ", " << a + 1 << ", " << b + 1 << ", " << b;
+        }
+    }
+    out << "]\n    point3f[] points = [";
+    for (int j = 0; j <= kV; ++j) {
+        const double th = M_PI * j / kV;
+        for (int i = 0; i <= kU; ++i) {
+            const double ph = 2.0 * M_PI * i / kU;
+            out << (j || i ? ", " : "") << "(" << 0.5 * std::sin(th) * std::cos(ph) << ", " << 0.5 * std::cos(th)
+                << ", " << -3.0 + 0.5 * std::sin(th) * std::sin(ph) << ")";
+        }
+    }
+    out << "]\n    uniform token subdivisionScheme = \"none\"\n"
+           "    rel material:binding = </Materials/Glass>\n}\n"
+           "def Scope \"Materials\"\n{\n"
+           "    def Material \"Glow\"\n    {\n"
+           "        token outputs:mtlx:surface.connect = </Materials/Glow/Surface.outputs:out>\n"
+           "        def Shader \"Surface\"\n        {\n"
+           "            uniform token info:id = \"ND_surface_unlit\"\n"
+           "            float inputs:emission = 1\n"
+           "            color3f inputs:emission_color = (1, 1, 1)\n"
+           "            token outputs:out\n        }\n    }\n"
+           "    def Material \"Glass\"\n    {\n"
+           "        token outputs:mtlx:surface.connect = </Materials/Glass/Surface.outputs:out>\n"
+           "        def Shader \"Surface\"\n        {\n"
+           "            uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n"
+           "            float inputs:transmission_weight = 1\n"
+           "            float inputs:specular_roughness = 0\n"
+           "            float inputs:specular_ior = 1.5\n"
+           "            token outputs:out\n        }\n    }\n}\n"
+           "def Camera \"Camera\"\n{\n"
+           "    float focalLength = 50\n"
+           "    float horizontalAperture = 24.576\n    float verticalAperture = 18.432\n"
+           "    float2 clippingRange = (0.1, 1000)\n}\n";
+    return path;
+}
+
+constexpr uint32_t kBallWidth = 256;
+constexpr uint32_t kBallHeight = 192;
+
+/// The mean of each quarter of the ball out towards its rim, 35 to 60
+/// pixels from its centre each way (its radius is some 88): there the bent
+/// rays land past the screen's edge.
+std::array<double, 4> ballQuarters(test::Gpu* gpu, const fs::path& path, const char* technique) {
+    auto renderer = usd::StageRenderer::open(path);
+    if (!renderer) FAIL(renderer.error().toString());
+    renderer.value()->setScreenSpaceRefraction(true);
+    (*renderer)->setPathSamples(64);
+    (*renderer)->setPathTotal(64);
+    (*renderer)->setPathBounces(6);
+    auto image = (*renderer)->render("/Camera", 0.0, kBallWidth, kBallHeight, technique);
+    if (!image) FAIL(image.error().toString());
+    gpu::BufferDesc desc;
+    desc.bytes = image->rgba.size() * sizeof(float);
+    desc.elementBytes = 16;
+    auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
+    REQUIRE(made);
+    std::array<double, 4> means{};
+    const uint32_t cx = kBallWidth / 2;
+    const uint32_t cy = kBallHeight / 2;
+    for (uint32_t q = 0; q < 4; ++q) {
+        const uint32_t x0 = (q & 1) ? cx + 35 : cx - 60;
+        const uint32_t y0 = (q & 2) ? cy + 35 : cy - 60;
+        auto stats = render::imageStats(*gpu->library, *made, kBallWidth, kBallHeight, x0, y0, x0 + 25, y0 + 25);
+        REQUIRE(stats);
+        means[q] = stats->mean[0];
+    }
+    return means;
+}
+
+}   // namespace
+
+TEST_CASE("the raster route's refraction turns a glass ball's view over as the path tracer does",
+          "[usd][gpu][mesh][raster][emissive][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!tracesRays(gpu)) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const fs::path ball = ballStage();
+    const std::array<double, 4> traced = ballQuarters(gpu, ball, "rt");
+    const std::array<double, 4> raster = ballQuarters(gpu, ball, "raster");
+    double lit = 0.0;
+    for (uint32_t q = 0; q < 4; ++q) {
+        std::printf("  the ball's quarter %u: path traced %.3f, raster refracted %.3f\n", q, traced[q], raster[q]);
+        lit = std::max(lit, traced[q]);
+        CHECK(raster[q] == Catch::Approx(traced[q]).margin(0.12));
+    }
+    CHECK(lit > 0.4);   // some quarter is lit: the test means something
 }

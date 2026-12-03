@@ -1183,6 +1183,7 @@ private:
     technique::VisibilityTargets              glassBehindVisibility_;
     technique::VisibilityTargets              glassExitVisibility_;
     technique::VisibilityTargets              glassBehindMasked_;   ///< the behind ids under the glass alone (maskGlass)
+    technique::VisibilityTargets              glassWideVisibility_; ///< the guard band: behind, wider and smaller
     FrameCounters                             counters_;
     /// The Gaussians panel's numbers (`gaussianStats`), and what gathers them.
     std::atomic<bool>                         countSplats_{false};
@@ -1226,6 +1227,7 @@ private:
     bool                                      aovsValid_ = false;
     render::RenderTargets                     meshLayer_;
     render::RenderTargets                     glassBehindLayer_;
+    render::RenderTargets                     glassWideLayer_;
     render::RenderTargets                     opaqueLayer_;
 };
 

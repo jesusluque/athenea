@@ -135,6 +135,11 @@ struct MaterialFrame {
     const render::RenderTargets*  glassBehind = nullptr;
     /// maskGlass's ids: which pixels of glassBehind were shaded.
     const VisibilityTargets*      glassMask = nullptr;
+    /// The guard band: the same frame without what transmits, drawn wider
+    /// than the screen and smaller, through `glassWideProjection`, for a
+    /// bent ray that leaves the screen. Null: such a ray reads the domes.
+    const render::RenderTargets*  glassWide = nullptr;
+    render::Projection            glassWideProjection{};
     /// Whether any material of the frame cuts samples away: a shadow ray then
     /// asks each surface it meets whether it is there.
     bool                          cutouts = false;

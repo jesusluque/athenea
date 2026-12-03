@@ -27829,6 +27829,7 @@ relMSE after matching means, smoothed -- the glass metric):
 | raster as it was | 1.760 | 1.844 | 0.251 | 0.080 |
 | with the refraction | 1.078 | 1.354 | 0.485 | 0.128 |
 | and the glass's reflection prefiltered, rough blur | 1.046 | 1.354 | 0.174 | 0.069 |
+| and the guard band (below) | 1.046 | 1.269 | 0.151 | 0.060 |
 
 The first version brought the brightness right and the balls behind where
 the path trace has them, but the shape error grew. The error map put 81% of
@@ -27873,14 +27874,15 @@ picture does not move (against the version before: largest difference
 | under the glass alone | 14.10 ms | 17.95 ms | 3.9 ms |
 
 What is left is the two visibility passes and the march; a glass that
-fills the screen still pays the whole shading. Shading the behind layer only under the glass's
-own pixels is what would take most of it back.
+fills the screen still pays the whole shading.
 
 **Not done:** more than two faces (glass in glass); splats behind the glass
 (the behind layer is the meshes'); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
-(the exit layer is a mesh's back faces); the off-screen fallback beyond the
-domes (a live cube capture).
+(the exit layer is a mesh's back faces); a bent ray that turns back
+towards the eye, or past the guard band, still reads the domes (a live cube
+capture would answer it); rays that bounce inside a ball's rim more than
+once (the path tracer lights a thin ring there that the raster does not).
 
 **Tested** (`lrt_usd_tests`, "the raster route's refraction passes what the
 path tracer does through a slab and a wall", in test_glass_tint.cpp): the
@@ -27903,3 +27905,33 @@ carries 3 when mirrored, which nothing culls by, and the exit layer keeps
 the faces culling would drop for either. The pawn's head is single-sided:
 its frame does not move. A solid glass ball (single-sided) in front of a
 lamp's corners shows the inverted picture the path tracer does.
+
+**The guard band.** A ball turns the view over, and towards its rim the
+bent ray leaves at a steep angle: in front of two lamp corners reaching
+past the frame, most of what the ball's outer quarters show lies beyond the
+screen, where the march stopped and read the domes (black there). Drawn
+again with a 10 mm lens, every lamp on screen, the same quarters came out
+right, so it was the screen's edge and not the bending. The behind layer
+is now drawn a second time, `glassWideLayer_`: the same camera with three
+times the field each way at half the pixels each way, wholly shaded, and
+the march goes on in it once a step leaves the screen (`behindDepthOf`),
+reading one texel where it lands. On the pawn the head's rim mean went
+from 1.354 to 1.269 and relMSE sigma 2 from 0.174 to 0.151 (table above);
+the rim's reflections of the walls past the frame were domes before.
+
+Its first timing added 12 ms: shading at two sizes in one frame rebuilt
+the three dome textures and the evaluated mask at every change of size.
+They are now kept at the largest size asked (the kernels read them by
+pixel), and the band costs 2.5 ms. One session, alternating builds,
+1920 x 1080, `--frames 30 --no-readback`:
+
+| | without | with the refraction |
+|---|---|---|
+| before the band | 14.10 ms | 18.65 / 18.61 ms |
+| with the band (textures rebuilt) | 14.37 ms | 31.90 / 29.95 ms |
+| with the band | 14.44 ms | 20.90 / 21.67 ms |
+
+Tested ("... turns a glass ball's view over as the path tracer does"): the
+ball 0.5 across at 3, the lamps' corners at 6, 256 x 192; the two lit
+quarters near the rim read 0.802 and 0.784 against the path tracer's 0.873
+and 0.852 (margin 0.12), and 0.45 without the band.

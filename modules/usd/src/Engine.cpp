@@ -4049,6 +4049,31 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                                                         behind, glassBehindMasked_));
                 ATHENEA_TRY(materialShading_->shade(batch, glassBehindMasked_, projection, behind,
                                                     glassBehindLayer_));
+                // THE GUARD BAND: the behind layer again, kGuardField times
+                // the screen's field each way at half its pixels, for a bent
+                // ray that leaves the screen (a ball turns the view over, and
+                // its rim looks far to the side).
+                constexpr double kGuardField = 3.0;
+                const uint32_t wideW = std::max(settings.width / 2, 1u);
+                const uint32_t wideH = std::max(settings.height / 2, 1u);
+                render::Projection wide = projection;
+                const double shrink = double(wideW) / double(settings.width) / kGuardField;
+                wide.focalX *= shrink;
+                wide.focalY *= shrink;
+                wide.centreX = (projection.centreX - 0.5 * settings.width) * shrink + 0.5 * wideW;
+                wide.centreY = (projection.centreY - 0.5 * settings.height) * shrink + 0.5 * wideH;
+                wide.distortionK1 = 0.0;
+                wide.distortionK2 = 0.0;
+                if (!wide.orthographic) {
+                    behind.glassLayer = 1;
+                    ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, wide, wideW, wideH, glassWideVisibility_,
+                                                          &behind));
+                    ATHENEA_TRY(batch.submit());
+                    behind.glassLayer = 0;
+                    ATHENEA_TRY(materialShading_->shade(batch, glassWideVisibility_, wide, behind, glassWideLayer_));
+                    frame.glassWide = &glassWideLayer_;
+                    frame.glassWideProjection = wide;
+                }
                 frame.glassMask = &glassBehindMasked_;
                 frame.glassExit = &glassExitVisibility_;
                 frame.glassBehind = &glassBehindLayer_;

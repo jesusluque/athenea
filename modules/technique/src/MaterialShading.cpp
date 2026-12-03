@@ -1016,6 +1016,10 @@ StructuredBuffer<float4> behindColour;    // premultiplied, bottom row first; sh
 StructuredBuffer<float>  behindDepth;     // view z, 0 where nothing
 Texture2D<uint4>         behindMask;      // maskGlass's: 1 in the fourth word under the glass, row 0 on top
 Texture2D<uint4>         exitVisibility;  // (instance + 1, triangle), row 0 on top
+StructuredBuffer<float4> wideColour;      // the guard band's: wider than the screen, bottom row first
+StructuredBuffer<float>  wideDepth;
+uniform float4           wideLens;        // its focalX, focalY, centreX, centreY
+uniform uint2            wideSize;        // its pixels; 0 when there is none
 
 static const uint  kRefractSteps = 64;
 static const uint  kRefractRefine = 6;
@@ -1032,6 +1036,14 @@ float2 refractPixel(float3 q) {
 
 bool onScreen(float2 p) {
     return all(p >= 0.0) && p.x < float(camera.width) && p.y < float(camera.height);
+}
+
+/// Where view point `q` lands in the guard band, and whether it is there.
+float2 widePixel(float3 q) {
+    return float2(q.x / q.z * wideLens.x + wideLens.z, q.y / q.z * wideLens.y + wideLens.w);
+}
+bool onWide(float2 p) {
+    return wideSize.x != 0 && all(p >= 0.0) && p.x < float(wideSize.x) && p.y < float(wideSize.y);
 }
 
 float3 viewDirToWorld(float3 d) {
@@ -1105,6 +1117,21 @@ float behindDepthAt(uint2 p) {
 float3 behindColourAt(uint2 p) {
     const uint i = p.y * camera.width + p.x;
     return underGlass(p) ? behindColour[i].rgb : colour[i].rgb;
+}
+
+/// The view z of what stands behind the glass where view point `q`
+/// projects -- the frame on the screen, the guard band past its edges --
+/// 0 where nothing does, -1 where neither reaches.
+float behindDepthOf(float3 q) {
+    const float2 p = refractPixel(q);
+    if (onScreen(p)) {
+        return behindDepthAt(uint2(p));
+    }
+    const float2 w = widePixel(q);
+    if (onWide(w)) {
+        return wideDepth[uint(w.y) * wideSize.x + uint(w.x)];
+    }
+    return -1.0;
 }
 
 /// The behind layer around pixel `p`, over a disk `radius` pixels wide:
@@ -1236,19 +1263,17 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         if (q.z <= camera.nearZ) {
             break;
         }
-        const float2 p = refractPixel(q);
-        if (!onScreen(p)) {
+        const float surface = behindDepthOf(q);
+        if (surface < 0.0) {
             break;
         }
-        const float surface = behindDepthAt(uint2(p));
         if (surface > 0.0 && q.z > surface && q.z - surface < kRefractThickness * surface) {
             float lo = previous;
             float hi = t;
             for (uint k = 0; k < kRefractRefine; ++k) {
                 const float mid = 0.5 * (lo + hi);
                 const float3 mq = origin + direction * mid;
-                const float2 mp = clamp(refractPixel(mq), float2(0.0), float2(camera.width - 1, camera.height - 1));
-                const float ms = behindDepthAt(uint2(mp));
+                const float ms = behindDepthOf(mq);
                 if (ms > 0.0 && mq.z > ms) {
                     hi = mid;
                 } else {
@@ -1257,7 +1282,13 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
             }
             const float3 hq = origin + direction * hi;
             const float spread = (thin ? 0.5 : 1.0) * kRefractSpread * alpha;
-            seenThere = behindAround(refractPixel(hq), spread * hi * camera.focalX / hq.z);
+            const float2 hp = refractPixel(hq);
+            if (onScreen(hp)) {
+                seenThere = behindAround(hp, spread * hi * camera.focalX / hq.z);
+            } else {
+                const float2 w = widePixel(hq);
+                seenThere = wideColour[uint(w.y) * wideSize.x + uint(w.x)].rgb;
+            }
             found = true;
         }
         previous = t;
@@ -2253,15 +2284,17 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
     const uint64_t pixels = uint64_t{targets.width} * targets.height;
     const bool refracting = frame.glassBehind != nullptr && frame.glassExit != nullptr && frame.glassMask != nullptr &&
                             refraction_.has_value();
-    // What the shading kernel leaves the dome kernel, a texel a pixel.
-    if (domes && (!domeDiffuse_.valid() || domeDiffuse_.width() != targets.width ||
-                  domeDiffuse_.height() != targets.height)) {
+    // What the shading kernel leaves the dome kernel, a texel a pixel; kept
+    // at the largest size asked, since one frame may shade at two (the
+    // refraction's guard band).
+    if (domes && (!domeDiffuse_.valid() || domeDiffuse_.width() < targets.width ||
+                  domeDiffuse_.height() < targets.height)) {
         const auto make = [&](gpu::Texture& into, rhi::ComPtr<rhi::ITextureView>& view,
                               const char* label) -> Result<void> {
             gpu::TextureDesc desc;
             desc.type = rhi::TextureType::Texture2D;
-            desc.width = targets.width;
-            desc.height = targets.height;
+            desc.width = std::max(targets.width, domeDiffuse_.valid() ? domeDiffuse_.width() : 0u);
+            desc.height = std::max(targets.height, domeDiffuse_.valid() ? domeDiffuse_.height() : 0u);
             desc.format = rhi::Format::RGBA32Float;
             desc.usage = rhi::TextureUsage::UnorderedAccess | rhi::TextureUsage::ShaderResource;
             desc.label = label;
@@ -2486,11 +2519,13 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
     }
     // Then the pixels that only reflect but are not the same everywhere
     // (shadeEvaluated), which the shading kernel skips by the mask.
-    if (domes && (evaluatedMask_.width() != targets.width || evaluatedMask_.height() != targets.height)) {
+    // Kept at the largest size asked, as the dome textures are.
+    if (domes && (!evaluatedMask_.valid() || evaluatedMask_.width() < targets.width ||
+                  evaluatedMask_.height() < targets.height)) {
         gpu::TextureDesc desc;
         desc.type = rhi::TextureType::Texture2D;
-        desc.width = targets.width;
-        desc.height = targets.height;
+        desc.width = std::max(targets.width, evaluatedMask_.valid() ? evaluatedMask_.width() : 0u);
+        desc.height = std::max(targets.height, evaluatedMask_.valid() ? evaluatedMask_.height() : 0u);
         desc.format = rhi::Format::R32Uint;
         desc.usage = rhi::TextureUsage::UnorderedAccess | rhi::TextureUsage::ShaderResource;
         desc.label = "materials.evaluatedMask";
@@ -2652,6 +2687,17 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
             cursor["behindColour"].setBinding(frame.glassBehind->colour.rhi());
             cursor["behindDepth"].setBinding(frame.glassBehind->depth.rhi());
             cursor["behindMask"].setBinding((*maskIds).get());
+            // The guard band, or the behind layer again under a size of 0.
+            const render::RenderTargets* wide = frame.glassWide;
+            const bool hasWide = wide != nullptr && wide->colour.valid();
+            const render::Projection& wp = frame.glassWideProjection;
+            cursor["wideColour"].setBinding((hasWide ? wide : frame.glassBehind)->colour.rhi());
+            cursor["wideDepth"].setBinding((hasWide ? wide : frame.glassBehind)->depth.rhi());
+            const std::array<float, 4> lens = {static_cast<float>(wp.focalX), static_cast<float>(wp.focalY),
+                                               static_cast<float>(wp.centreX), static_cast<float>(wp.centreY)};
+            cursor["wideLens"].setData(lens);
+            const std::array<uint32_t, 2> size = {hasWide ? wide->width : 0u, hasWide ? wide->height : 0u};
+            cursor["wideSize"].setData(size);
             setCamera(cursor["camera"], projection, targets.width, targets.height);
         });
         ATHENEA_TRY(stage(times_.refraction));
