@@ -177,6 +177,12 @@ struct BakeSplit {
     uint32_t    coefficients = 1;
     uint64_t    extraPoints = 0;   ///< gaussians traced again, summed over the extra passes
     uint32_t    extraPasses = 0;   ///< passes after the first that traced anything
+    /// Where the time went, in ms: the stage put on the device, the first
+    /// pass over every point, the adaptive passes, the fit.
+    double prepareMs = 0.0;
+    double firstMs = 0.0;
+    double extraMs = 0.0;
+    double fitMs = 0.0;
 };
 
 /// THE EXTRA PASSES EACH GAUSSIAN IS WORTH, from the sums of a first pass

@@ -2305,6 +2305,8 @@ Result<void> Converter::bake(const std::string& stage, double time, const usd::B
     ATHENEA_TRY(spanRays());
     auto renderer = usd::StageRenderer::open(stage, context_->deviceShared());
     if (!renderer) return std::move(renderer).error();
+    const double opened =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (defaultLights) {
         ATHENEA_TRY((*renderer)->setDefaultLights(true));
     }
@@ -2361,6 +2363,9 @@ Result<void> Converter::bake(const std::string& stage, double time, const usd::B
     }
     cli::out("mesh2splat: traced in %.0f ms, filtered in %.0f ms (%u passes)\n", traced, filtered,
                 filter != nullptr ? options_->bakeFilter : 0u);
+    cli::out("mesh2splat: the bake's time: stage opened %.0f ms, put on the device %.0f ms, first pass %.0f ms, "
+             "adaptive passes %.0f ms, fit %.0f ms\n",
+             opened, split->prepareMs, split->firstMs, split->extraMs, split->fitMs);
     if (found * 2 < count_) {
         cli::err(
                      "mesh2splat: more than half the gaussians found no surface under them; the bake "

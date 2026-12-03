@@ -1,6 +1,8 @@
 // Copyright (c) 2026 jesus luque.
 #include "Engine.h"
 
+#include "athenea/core/PhaseTime.h"
+
 #include <bit>
 #include <cstring>
 #include <string_view>
@@ -1155,6 +1157,7 @@ std::set<const SplatEntry*> Engine::lodLevelsFor(const render::Projection& proje
 }
 
 Result<size_t> Engine::commit() {
+    const PhaseTime phase("engine.commit");
     // How long the commit took, for ATHENEA_STAGES: every return passes here.
     struct Clock {
         std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -2079,6 +2082,7 @@ constexpr const char* kPlaceDependent[] = {"gAtheneaInputs.", "atheneaPrimvar", 
 }   // namespace
 
 Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvars) {
+    const PhaseTime phase("engine.prepareMaterials");
     if (!scene_.has_value()) {
         auto scene = world::GpuScene::create(*library_);
         if (!scene) return std::move(scene).error();
@@ -2442,6 +2446,7 @@ Result<void> Engine::writeAov(const render::RenderTargets& targets, AovSource ao
 /// splats has no such layer, and both routes that draw one -- the tile
 /// rasteriser and the ray tracer -- ask for the same table.
 Result<void> Engine::prepareLightImages(std::vector<light::Light>& lamps) {
+    const PhaseTime phase("engine.prepareLightImages");
     // A dome's image goes through the same texture table the materials
     // sample, so it is requested here and committed before the frame's
     // records are uploaded.
@@ -2711,6 +2716,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                             render::RenderTargets& targets, Technique technique, bool settleStreams,
                             const pxr::TfTokenVector* renderTags, const AovRequest& aovRequest,
                             MeshVisibility visibility, const BakeRequest* bake) {
+    const PhaseTime phase("engine.render");
     // ANTIALIASING, WHERE A FRAME IS GATHERED OVER PASSES.
     //
     // Every ray of this engine goes through the middle of its pixel, and the
@@ -3674,7 +3680,13 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 rayTracingScene_.emplace(std::move(*accel));
             }
             if (visibility != MeshVisibility::Rays) {
-                ATHENEA_TRY(rayTracingScene_->build(*scene_));   // the rays route builds it in the pass below
+                {
+                    const PhaseTime phase("engine.rtScene.build");
+                    {
+                const PhaseTime phase("engine.rtScene.build");
+                ATHENEA_TRY(rayTracingScene_->build(*scene_));
+            }   // the rays route builds it in the pass below
+                }
             }
             raysWanted = true;
         }
@@ -3831,7 +3843,10 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 if (!made) return std::move(made).error();
                 visibilityBvh_.emplace(std::move(*made));
             }
-            ATHENEA_TRY(bvhScene_->build(*scene_));
+            {
+                const PhaseTime phase("engine.bvhScene.build");
+                ATHENEA_TRY(bvhScene_->build(*scene_));
+            }
             ATHENEA_TRY(visibilityBvh_->render(batch, *scene_, *bvhScene_, projection, settings.width,
                                            settings.height, visibility_, cutouts));
             break;

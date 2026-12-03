@@ -1,5 +1,6 @@
 // Copyright (c) 2026 jesus luque.
 #include "Material.h"
+#include "athenea/core/PhaseTime.h"
 
 #include <MaterialXFormat/XmlIo.h>
 
@@ -275,6 +276,7 @@ void applyColourSpaces(HdSceneDelegate* sceneDelegate, const SdfPath& id,
 }   // namespace
 
 void HdAtheneaMaterial::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam, HdDirtyBits* dirtyBits) {
+    const athenea::PhaseTime phase("material.sync");
     auto* engine = static_cast<HdAtheneaRenderParam*>(renderParam)->GetEngine();
     if (engine == nullptr || (*dirtyBits & (DirtyResource | DirtyParams)) == 0) {
         *dirtyBits = Clean;

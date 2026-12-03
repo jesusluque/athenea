@@ -1,6 +1,8 @@
 // Copyright (c) 2026 jesus luque.
 #include "athenea/usd/StageRenderer.h"
 
+#include "athenea/core/PhaseTime.h"
+
 #include "athenea/core/Log.h"
 
 #include <map>
@@ -1947,12 +1949,18 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     if (!impl.delegate->HasEngine()) {
         return Error(ErrorCode::DeviceFailure, "bake: the render delegate has no GPU");
     }
+    const auto clock = [] { return std::chrono::steady_clock::now(); };
+    const auto since = [&](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(clock() - from).count();
+    };
+    auto mark = clock();
     // The stage on the device first, as bakePointsOnDevice puts it there.
     impl.delegate->SetRenderSetting(TfToken("athenea:settleStreams"), VtValue(true));
     auto framing = framingCamera(time, 35.0, "rt");
     if (!framing) return std::move(framing).error();
     ATHENEA_TRY(aim(*framing, time, 1, 1, "rt"));
     ATHENEA_TRY(execute(1, 1));
+    const double prepareMs = since(mark);
 
     athenea::usd::Engine& engine = impl.delegate->GetEngine();
     gpu::Device& device = engine.device();
@@ -2066,7 +2074,11 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
         }
         return ok();
     };
+    split.prepareMs = prepareMs;
+    mark = clock();
     ATHENEA_TRY(tracePass(rays, count, std::max(options.samples, 1u), options.seed, false, nullptr));
+    split.firstMs = since(mark);
+    mark = clock();
 
     if (options.extraSamples > 0 && options.passSamples > 0 && options.maxPasses > 0) {
         // WHERE THE REST OF THE BUDGET GOES. Each gaussian weighed from its
@@ -2104,6 +2116,8 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
         }
     }
 
+    split.extraMs = since(mark);
+    mark = clock();
     // Each half fitted over every path its gaussian took.
     auto direct = make(uint64_t{count} * coefficients, 16, "bake.direct");
     if (!direct) return std::move(direct).error();
@@ -2123,6 +2137,7 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
         cursor["params"]["count"].setData(count);
     });
     ATHENEA_TRY(fit.submit(true));
+    split.fitMs = since(mark);
     return split;
 }
 
@@ -2258,7 +2273,10 @@ Result<void> StageRenderer::execute(uint32_t width, uint32_t height) {
     impl.controller->SetFraming(CameraUtilFraming(
         GfRect2i(GfVec2i(0), static_cast<int>(width), static_cast<int>(height))));
     HdTaskSharedPtrVector tasks = impl.controller->GetRenderingTasks();
-    impl.engine.Execute(impl.index, &tasks);
+    {
+        const PhaseTime phase("hydra.execute");
+        impl.engine.Execute(impl.index, &tasks);
+    }
     // THE FRAME'S ONE WAIT. The render pass submits its passes without
     // waiting between them -- each comes after the last on the one queue --
     // and the image is finished here, where a host takes it: a caller of
