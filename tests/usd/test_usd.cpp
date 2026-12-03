@@ -7995,6 +7995,110 @@ TEST_CASE("a bake split into direct and indirect sums to the bake whole", "[usd]
     CHECK(indirect == kCount);
 }
 
+// THE EXTRA PASSES' BOUNCES MAY END IN WHAT THE FIRST PASS FOUND.
+//
+// `BakeOptions::bounceCache`: after the first pass every point's light is
+// gathered into the cells of six cubes over the stage, and an extra pass's
+// bounce that lands in a cell holding any takes it and ends. A floor and
+// the wall beside it under a dome, points on both (the wall's are what the
+// floor's bounces land on): the bake with the cache must agree with the bake
+// that traces every bounce to within the noise of their paths.
+TEST_CASE("a bake whose extra passes end their bounces in the first pass's light agrees with one that traces them",
+          "[usd][gpu][mesh][bake][cache]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const gpu::Caps& caps = gpu->device->caps();
+    if (!caps.accelerationStructure || !(caps.rayQuery || caps.rayTracing)) {
+        SKIP("needs ray tracing");
+    }
+    const fs::path path = scratch("bake_cache.usda");
+    {
+        std::ofstream out(path);
+        out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+               "def Mesh \"Floor\"\n{\n"
+               "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+               "    point3f[] points = [(-4, -4, 0), (4, -4, 0), (4, 4, 0), (-4, 4, 0)]\n"
+               "    normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (interpolation = \"vertex\")\n"
+               "    uniform token subdivisionScheme = \"none\"\n}\n"
+               "def Mesh \"Wall\"\n{\n"
+               "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+               "    point3f[] points = [(-4, 0.5, 0), (4, 0.5, 0), (4, 0.5, 4), (-4, 0.5, 4)]\n"
+               "    normal3f[] normals = [(0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (interpolation = \"vertex\")\n"
+               "    uniform token subdivisionScheme = \"none\"\n}\n"
+               "def DomeLight \"Sky\"\n{\n    float inputs:intensity = 1\n}\n";
+    }
+    // A grid of points over the floor in front of the wall, and one over the wall.
+    constexpr uint32_t kSide = 32;
+    constexpr uint32_t kCount = 2 * kSide * kSide;
+    std::vector<float> rays(size_t{kCount} * 12, 0.0F);
+    for (uint32_t k = 0; k < kSide * kSide; ++k) {
+        const float u = (static_cast<float>(k % kSide) + 0.5F) / static_cast<float>(kSide);
+        const float v = (static_cast<float>(k / kSide) + 0.5F) / static_cast<float>(kSide);
+        float* floor = rays.data() + size_t{k} * 12;
+        floor[0] = -3.5F + 7.0F * u;
+        floor[1] = 0.5F - 4.0F * v;
+        floor[3] = 1.0e-3F;
+        floor[6] = 1.0F;
+        float* wall = rays.data() + size_t{kSide * kSide + k} * 12;
+        wall[0] = -3.5F + 7.0F * u;
+        wall[1] = 0.5F;
+        wall[2] = 4.0F * v;
+        wall[3] = 1.0e-3F;
+        wall[5] = -1.0F;
+    }
+    gpu::Device& device = *gpu->device;
+    gpu::BufferDesc desc;
+    desc.bytes = rays.size() * sizeof(float);
+    desc.elementBytes = 16;
+    desc.label = "test.rays";
+    auto rayBuffer = gpu::Buffer::create(device, desc, rays.data());
+    REQUIRE(rayBuffer);
+    auto compare = gpu::ComputeKernel::create(*gpu->library, "athenea/test/mesh2splat_host_check", "m2sAnswerCompare");
+    REQUIRE(compare);
+    auto renderer = usd::StageRenderer::open(path, gpu->device);
+    if (!renderer) FAIL(renderer.error().toString());
+    usd::BakeOptions options;
+    options.samples = 256;
+    options.bounces = 3;
+    options.degree = 0;
+    options.extraSamples = 512;
+    options.passSamples = 256;
+    options.maxPasses = 8;
+    auto traced = (*renderer)->bakeSplitOnDevice(*rayBuffer, kCount, 0.0, options);
+    if (!traced) FAIL(traced.error().toString());
+    auto tracedAnswer = (*renderer)->combineBake(*traced, *rayBuffer);
+    if (!tracedAnswer) FAIL(tracedAnswer.error().toString());
+    options.bounceCache = 32;
+    auto cached = (*renderer)->bakeSplitOnDevice(*rayBuffer, kCount, 0.0, options);
+    if (!cached) FAIL(cached.error().toString());
+    auto cachedAnswer = (*renderer)->combineBake(*cached, *rayBuffer);
+    if (!cachedAnswer) FAIL(cachedAnswer.error().toString());
+    gpu::Buffer counts = test::uintBuffer(device, 4, "counts");
+    {
+        gpu::CommandBatch batch(device);
+        compare->dispatch(batch, {kCount, 1, 1}, [&](rhi::ShaderCursor cursor) {
+            cursor["a"].setBinding(tracedAnswer->rhi());
+            cursor["b"].setBinding(cachedAnswer->rhi());
+            cursor["counts"].setBinding(counts.rhi());
+            cursor["params"]["count"].setData(kCount);
+            cursor["params"]["tolerance"].setData(0.05F);
+        });
+        REQUIRE(batch.submit(true));
+    }
+    uint32_t got[3] = {0, 0, 0};
+    REQUIRE(counts.read(device, 0, sizeof(got), got));
+    float worst = 0.0F;
+    std::memcpy(&worst, &got[2], sizeof(worst));
+    std::printf("  cached against traced: %u points, %u apart by 0.05, worst %.3g; %u and %u extra passes, the "
+                "cache %u cells a side (%.0f and %.0f ms of extra passes)\n",
+                got[0], got[1], static_cast<double>(worst), traced->extraPasses, cached->extraPasses,
+                cached->cacheSide, traced->extraMs, cached->extraMs);
+    CHECK(got[0] == kCount);
+    CHECK(cached->cacheSide == 32);
+    CHECK(traced->cacheSide == 0);
+    CHECK(cached->extraPasses > 0);
+    CHECK(got[1] <= kCount / 100);
+}
+
 // THE EXTRA PATHS GO WHERE THE NOISE IS.
 //
 // `allotBakePasses` shares a budget out by sqrt(relative variance / cost). On

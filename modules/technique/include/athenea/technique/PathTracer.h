@@ -91,6 +91,10 @@ struct PathSettings {
     uint32_t             cachePlanes = 0;
     std::array<float, 3> cacheMin{0.0F, 0.0F, 0.0F};
     float                cacheCell = 0.0F;
+    /// The planes are six cubes, one a way a surface faces (a bake's bounce
+    /// cache, athenea/usd/bake_cache): `cachePlanes` is then 6 and no group
+    /// rides in them.
+    bool                 cacheFacings = false;
     uint64_t             cacheRevision = 0;
 };
 

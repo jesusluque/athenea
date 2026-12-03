@@ -244,6 +244,7 @@ struct Options {
     /// where the relative variance per cost says they are worth most.
     uint32_t                 bakeExtra = 128;
     uint32_t                 bakePassSamples = 64;
+    uint32_t                 bakeBounceCache = 96;
     /// A-TROUS PASSES of the splat bake filter (0: none), over the whole
     /// light unless `bakeFilterIndirectOnly`.
     uint32_t                 bakeFilter = 3;
@@ -2366,6 +2367,10 @@ Result<void> Converter::bake(const std::string& stage, double time, const usd::B
     cli::out("mesh2splat: the bake's time: stage opened %.0f ms, put on the device %.0f ms, first pass %.0f ms, "
              "adaptive passes %.0f ms, fit %.0f ms\n",
              opened, split->prepareMs, split->firstMs, split->extraMs, split->fitMs);
+    if (split->cacheSide > 0) {
+        cli::out("mesh2splat: the extra passes' bounces ended in a cache of %u cells a side, gathered in %.0f ms\n",
+                 split->cacheSide, split->cacheMs);
+    }
     if (found * 2 < count_) {
         cli::err(
                      "mesh2splat: more than half the gaussians found no surface under them; the bake "
@@ -3159,6 +3164,10 @@ void addMesh2Splat(CLI::App& app) {
     cmd->add_option("--bake-extra", o->bakeExtra,
                     "adaptive: paths a gaussian on average added after the first pass, shared out by "
                     "sqrt(relative variance / cost)");
+    cmd->add_option("--bake-bounce-cache", o->bakeBounceCache,
+                    "adaptive passes end a bounce in what the first pass found: cells a side of the cube that "
+                    "holds it (0: every bounce traced)")
+        ->check(CLI::Range(0u, 256u));
     cmd->add_option("--bake-pass-samples", o->bakePassSamples, "paths a gaussian in each adaptive pass")
         ->check(CLI::Range(1u, 4096u));
     cmd->add_option("--bake-filter", o->bakeFilter,
@@ -3518,6 +3527,7 @@ void addMesh2Splat(CLI::App& app) {
                     bake.degree = std::min(o->bakeDegree, 3u);
                     bake.extraSamples = o->bakeExtra;
                     bake.passSamples = o->bakePassSamples;
+                    bake.bounceCache = o->bakeBounceCache;
                     if (o->bakeToward.size() == 3) {
                         bake.toward = true;
                         bake.towardPoint = {o->bakeToward[0], o->bakeToward[1], o->bakeToward[2]};

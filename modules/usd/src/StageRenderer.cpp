@@ -2031,6 +2031,13 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     // ONE PASS of `samples` paths at the points `from` holds (the cloud's own
     // rays, or a packed selection of them), in batches, its sums written at
     // their gaussians or added to them.
+    // The extra passes' cache of what a bounce meets (BakeOptions::bounceCache),
+    // made after the first pass.
+    gpu::Buffer bounceCells;
+    uint64_t cacheRevision = 0;
+    uint32_t cacheSide = 0;
+    std::array<float, 3> cacheMin{0.0F, 0.0F, 0.0F};
+    float cacheCell = 0.0F;
     const auto tracePass = [&](const gpu::Buffer& from, uint32_t points, uint32_t samples, uint32_t seed,
                                bool accumulate, const gpu::Buffer* slots) -> Result<void> {
         for (uint32_t first = 0; first < points; first += perPass) {
@@ -2056,6 +2063,13 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
             // A batch draws its own paths too: the batch's grid restarts at
             // zero, and the seed is what keeps it from repeating the first.
             bake.seed = seed + first * 31u;
+            if (bounceCells.valid()) {
+                bake.cache = &bounceCells;
+                bake.cacheSide = cacheSide;
+                bake.cacheMin = cacheMin;
+                bake.cacheCell = cacheCell;
+                bake.cacheRevision = cacheRevision;
+            }
             bake.out = &out;
             ATHENEA_TRY(engine.bakePoints(bake, projection, settings));
             if (!out.colour.valid()) {
@@ -2074,6 +2088,62 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
         }
         return ok();
     };
+    // WHAT THE FIRST PASS FOUND, WHERE A LATER BOUNCE LANDS: each gaussian's
+    // light gathered into the cells of six cubes over the stage (the
+    // revision tells the tracer to copy them in).
+    const auto gatherCache = [&]() -> Result<void> {
+        {
+            const auto from = clock();
+            auto box = bounds();
+            if (!box) return std::move(box).error();
+            if (box->has_value()) {
+                const scene::Bounds& b = **box;
+                float widest = 0.0F;
+                for (int k = 0; k < 3; ++k) {
+                    widest = std::max(widest, b.max[k] - b.min[k]);
+                }
+                cacheSide = std::clamp(options.bounceCache, 8u, 256u);
+                // A margin of half a cell, so nothing stands on the cube's faces.
+                cacheCell = widest > 0.0F ? widest / static_cast<float>(cacheSide - 1) : 1.0F;
+                for (size_t k = 0; k < 3; ++k) {
+                    cacheMin[k] = b.min[k] - 0.5F * cacheCell;
+                }
+                const uint64_t cellsIn = uint64_t{6} * cacheSide * cacheSide * cacheSide;   // a cube a facing
+                auto gathered = make(cellsIn * 4, 4, "bake.cacheGathered");
+                if (!gathered) return std::move(gathered).error();
+                auto cells = make(cellsIn, 16, "bake.cacheCells");
+                if (!cells) return std::move(cells).error();
+                auto gather = gpu::ComputeKernel::create(library, "athenea/usd/bake_cache", "bakeCacheGather");
+                if (!gather) return std::move(gather).error();
+                auto resolve = gpu::ComputeKernel::create(library, "athenea/usd/bake_cache", "bakeCacheResolve");
+                if (!resolve) return std::move(resolve).error();
+                const auto bindCache = [&](rhi::ShaderCursor cursor) {
+                    cursor["sums"].setBinding(split.sums.rhi());
+                    cursor["rays"].setBinding(rays.rhi());
+                    cursor["gathered"].setBinding(gathered->rhi());
+                    cursor["cells"].setBinding(cells->rhi());
+                    cursor["params"]["count"].setData(count);
+                    cursor["params"]["coefficients"].setData(coefficients);
+                    cursor["params"]["side"].setData(cacheSide);
+                    cursor["params"]["cell"].setData(cacheCell);
+                    cursor["params"]["minX"].setData(cacheMin[0]);
+                    cursor["params"]["minY"].setData(cacheMin[1]);
+                    cursor["params"]["minZ"].setData(cacheMin[2]);
+                };
+                gpu::CommandBatch batch(device);
+                batch.encoder()->clearBuffer(gathered->rhi(), 0, cellsIn * 16);
+                batch.markDirty();
+                gather->dispatch(batch, {count, 1, 1}, bindCache);
+                resolve->dispatch(batch, {static_cast<uint32_t>(cellsIn), 1, 1}, bindCache);
+                ATHENEA_TRY(batch.submit(true));
+                bounceCells = std::move(*cells);
+                ++cacheRevision;
+                split.cacheSide = cacheSide;
+            }
+            split.cacheMs += since(from);
+        }
+        return ok();
+    };
     split.prepareMs = prepareMs;
     mark = clock();
     ATHENEA_TRY(tracePass(rays, count, std::max(options.samples, 1u), options.seed, false, nullptr));
@@ -2084,6 +2154,9 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
         // WHERE THE REST OF THE BUDGET GOES. Each gaussian weighed from its
         // first pass, the weights summed, and its share in whole passes.
         ATHENEA_TRY(allotBakePasses(library, split.sums, count, coefficients, options, split.allot));
+        if (options.bounceCache > 0) {
+            ATHENEA_TRY(gatherCache());
+        }
         auto slots = make(count, 4, "bake.slots");
         if (!slots) return std::move(slots).error();
         auto packed = make(uint64_t{count} * 3, 16, "bake.selectedRays");

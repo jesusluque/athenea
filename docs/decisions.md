@@ -28089,7 +28089,57 @@ compiles every program again (the option is in slang-rhi's key), and a run
 after the machine has sat idle for half a minute took 6.4 and 7.4 s to put
 the stage on the device, with the cache or without: not looked into.
 
+**The added passes' bounces end in what the first pass found.** The path
+tracer already had a cache of what a bounce meets
+(`PathSettings::sceneCache`, a cube of cells riding after the planes of its
+`sum`, filled by a frame's discovery), shut for a bake by two guards. A
+bake now fills one itself (`BakeOptions::bounceCache`,
+`--bake-bounce-cache`, 96 cells a side by default): after the first pass,
+`athenea/usd/bake_cache` gathers each gaussian's mean light -- direct plus
+indirect, its sums against the constant harmonic over its paths -- into
+the cell it stands in, atomically in fixed point, and the mean of each cell
+is what an added pass's bounce takes where it lands, ending there (a broad
+lobe's bounce only, as for a frame; a cell with no gaussian traces on).
+Six cubes, one a way a surface faces (`cacheFacings`: the normal's largest
+axis and its sign, the side the ray met), so a wall thinner than a cell
+keeps its two sides apart.
+
+The pawn, 64 paths and 128 more a gaussian in passes of 64, 3 bounces; the
+clouds drawn from one camera at 960 x 540 and compared with today's bake
+(luminance; relMSE smoothed at sigma 2):
+
+| | mean | relMSE | relMSE sigma 2 | added passes | whole run |
+|---|---|---|---|---|---|
+| today's bake again (the noise between two runs) | 1.001 | 0.0123 | 0.0062 | 7.3 s | 20.5 s |
+| the cache, 64 a side, no facings | 0.993 | 0.0112 | 0.0057 | 3.2 s | |
+| the cache, 64 a side | 0.993 | 0.0113 | 0.0057 | 3.2 s | 16.3 s |
+| the cache, 128 a side | 0.994 | 0.0113 | 0.0057 | | |
+| the cache, 96 a side (the default) | | | | 3.1 s | 15.5 s |
+
+As far from today's bake as today's bake is from itself, and 0.7 % darker
+in the mean. Gathering takes 30 ms once its kernels are compiled.
+
+The first pass ending its bounces there too -- a quarter of its paths
+traced whole, the cache gathered, the rest in passes ending in it -- took
+that pass from 3.6 to 2.0 s and was taken out: the mean fell to 0.962.
+The cache was not the cause. The same split with every bounce traced gave
+0.948 (two passes of 32 for one of 64), 16 + 48 gave 0.962, 8 + 56 0.967:
+a pass whose count of paths is no square bakes darker (the directions are
+laid on a square grid over the hemisphere), which is true of
+`--bake-samples 32` today and is not mended here. With squares only (four
+passes of 16) the mean was 0.982 and relMSE sigma 2 0.0089, over the
+noise: sixteen directions a pass fit worse than sixty-four.
+
+Also seen and not looked into: today's bake of 64 + 128 paths draws 17 %
+darker than one pass of 1024 (mean 0.825).
+
+Tested (`athenea_usd_tests`, "a bake whose extra passes end their bounces
+in the first pass's light agrees with one that traces them"): a floor and a
+wall under a dome, 2048 points over both, 256 + 512 paths; no point apart
+by 0.05, the worst 0.023.
+
 Not done: the same on an NVIDIA device (CUDA's global session keeps its own
 folder by the backend's name); the documents' product kept on disk;
-what the light images' 0.9 s is; a bounce that reads the gaussians' own
-light instead of going on.
+what the light images' 0.9 s is; the cache as a hash of the cells that
+hold anything, for a stage too wide for 96 cells a side; the first pass
+ending in it; a bounce shaded by a cheaper material.

@@ -153,6 +153,12 @@ struct BakeOptions {
     /// not infinitely noisy in relative terms.
     float    meanFloor = 0.01F;
     uint32_t seed = 0;         ///< the first pass's paths; extra passes draw others
+    /// THE EXTRA PASSES' BOUNCES END IN WHAT THE FIRST PASS FOUND: cells an
+    /// axis of a cube over the stage that holds, where gaussians stand, the
+    /// light the first pass gave them (athenea/usd/bake_cache). A bounce
+    /// off a broad lobe that lands in such a cell takes it and ends. 0: every
+    /// bounce traced, as the first pass's are.
+    uint32_t bounceCache = 0;
     /// SEEN FROM ONE PLACE (`mesh2splat --bake-toward`): every path of a
     /// gaussian that faces it looks from a point within `towardRadius` of
     /// `towardPoint` (world units), with the whole material -- its polish
@@ -183,6 +189,8 @@ struct BakeSplit {
     double firstMs = 0.0;
     double extraMs = 0.0;
     double fitMs = 0.0;
+    double cacheMs = 0.0;      ///< the bounce cache gathered (BakeOptions::bounceCache)
+    uint32_t cacheSide = 0;    ///< its cells an axis; 0: none
 };
 
 /// THE EXTRA PASSES EACH GAUSSIAN IS WORTH, from the sums of a first pass

@@ -317,6 +317,16 @@ struct BakeRequest {
     uint32_t           seed = 0;
     /// Where the answer lands: one `float4` a point, the radiance in rgb.
     render::RenderTargets* out = nullptr;
+    /// WHAT A BOUNCE MEETS, KNOWN ALREADY (technique::PathSettings::sceneCache),
+    /// for this bake's paths: a cube of `cacheSide` cells an axis from
+    /// `cacheMin`, each `cacheCell` across, six times over -- a cube a way a
+    /// surface faces (PathSettings::cacheFacings) -- a `float4` a cell. None:
+    /// every bounce is traced.
+    const gpu::Buffer*   cache = nullptr;
+    uint32_t             cacheSide = 0;
+    std::array<float, 3> cacheMin{0.0F, 0.0F, 0.0F};
+    float                cacheCell = 0.0F;
+    uint64_t             cacheRevision = 0;
     /// SEEN FROM ONE PLACE (`mesh2splat --bake-toward`): every path of a
     /// gaussian that faces it looks from a point within `towardRadius` of
     /// `towardPoint` (world units), with the whole material -- its polish

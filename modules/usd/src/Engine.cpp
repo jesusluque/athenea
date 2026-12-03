@@ -4012,6 +4012,15 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 points.towardPoint = bake->towardPoint;
                 points.towardRadius = bake->towardRadius;
                 paths.seed = bake->seed;
+                // The bake's own cache of what a bounce meets, or none: never
+                // the one a frame's discovery keeps.
+                paths.sceneCache = bake->cache;
+                paths.cacheSide = bake->cache != nullptr ? bake->cacheSide : 0u;
+                paths.cachePlanes = bake->cache != nullptr ? 6u : 0u;
+                paths.cacheFacings = bake->cache != nullptr;
+                paths.cacheMin = bake->cacheMin;
+                paths.cacheCell = bake->cacheCell;
+                paths.cacheRevision = bake->cacheRevision;
                 paths.accumulate = false;
                 paths.adaptive = false;
                 // A bake has no camera, so it cannot have a headlight: what

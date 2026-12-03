@@ -129,6 +129,10 @@ struct PathParams {
     float cacheMinY;
     float cacheMinZ;
     float cacheCell;
+    // 1: six cubes of cells, one a way a surface faces (its normal's largest
+    // axis and sign), so the two sides of a wall thinner than a cell keep
+    // their own light. They take the planes' place: no groups then.
+    uint  cacheFacings;
     // THE PATHS KEPT FOR A DISPATCH OF THEIR OWN (kKept): how many `moments`
     // has room for after its planes (0: none are kept), which of the two
     // dispatches this is (0: the pixels'; 1: the kept paths', one a thread),
@@ -2625,17 +2629,27 @@ R"(                    }
             // no light, no further bounce. Only for a direction drawn from a
             // broad lobe, which gathers over a hemisphere and does not see a
             // cell's edge; a mirror's ray is shaded as ever.
-            if (path.cachePlanes != 0u && !lightStep && bounce >= 1u && previousBroad && found.valid && !kBake &&
-                !resumed) {
+            if (path.cachePlanes != 0u && !lightStep && bounce >= 1u && previousBroad && found.valid && !resumed) {
                 const float3 at = (found.positionWorld - float3(path.cacheMinX, path.cacheMinY, path.cacheMinZ)) / path.cacheCell;
                 if (all(at >= float3(0.0)) && all(at < float3(float(path.cacheSide)))) {
                     const uint3 c = uint3(at);
                     const uint cellsIn = path.cacheSide * path.cacheSide * path.cacheSide;
-                    const uint slot = path.cacheBase + (c.z * path.cacheSide + c.y) * path.cacheSide + c.x;
+                    uint slot = path.cacheBase + (c.z * path.cacheSide + c.y) * path.cacheSide + c.x;
+                    if (path.cacheFacings != 0u) {
+                        // The side the ray met: the triangle's normal, turned
+                        // to where the ray came from.
+                        float3 facing = normalize(applyRows(toWorld, found.s.geometricNormal, 0.0));
+                        if (dot(facing, found.eye - found.positionWorld) < 0.0) {
+                            facing = -facing;
+                        }
+                        const float3 a = abs(facing);
+                        const uint axis = a.x >= a.y && a.x >= a.z ? 0u : (a.y >= a.z ? 1u : 2u);
+                        slot += (axis * 2u + (facing[axis] < 0.0 ? 1u : 0u)) * cellsIn;
+                    }
                     const float4 known = sum[slot];
                     if (known.a > 0.0) {
                         carried += throughput * known.rgb;
-                        for (uint g = 1u; kLightGroups && g < path.cachePlanes; ++g) {
+                        for (uint g = 1u; kLightGroups && path.cacheFacings == 0u && g < path.cachePlanes; ++g) {
                             const float3 of = sum[slot + g * cellsIn].rgb;
                             carried += throughput * of;
                             addGroup(groups, g, throughput * of * opacity);
@@ -3888,7 +3902,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
     // And, after them, the cells of what a bounce meets (PathSettings::sceneCache): this kernel is at the
     // number of buffers a Metal kernel binds, so they ride in this one.
     const bool cached = settings.sceneCache != nullptr && settings.sceneCache->valid() && settings.cacheSide > 0 &&
-                        settings.cachePlanes > 0 && settings.cacheCell > 0.0F && bake == nullptr;
+                        settings.cachePlanes > 0 && settings.cacheCell > 0.0F;
     const uint64_t cacheEntries =
         cached ? uint64_t{settings.cacheSide} * settings.cacheSide * settings.cacheSide * settings.cachePlanes : 0;
     // THE PATHS KEPT (kKept): room for them after the moments' planes, where
@@ -4034,6 +4048,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         cursor["path"]["cacheMinY"].setData(settings.cacheMin[1]);
         cursor["path"]["cacheMinZ"].setData(settings.cacheMin[2]);
         cursor["path"]["cacheCell"].setData(cached ? settings.cacheCell : 1.0F);
+        cursor["path"]["cacheFacings"].setData(uint32_t{cached && settings.cacheFacings ? 1u : 0u});
         cursor["path"]["keptCapacity"].setData(keptCapacity);
         cursor["path"]["keptPhase"].setData(uint32_t{0});
         cursor["path"]["keptAcross"].setData(uint32_t{256});
