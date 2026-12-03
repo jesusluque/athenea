@@ -27979,6 +27979,21 @@ gaussians, grey 0.6 and linear, at z -4.5 behind a clear slab 0.1 deep of
 index 1.5; the middle of the frame passes 0.9201 of the bare wall (the two
 faces' Fresnel, 0.9216). Without the late refraction it passes nothing.
 
+**More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
+the pawn with a rook and a knight, a clear and an amber glass ball and a
+glass cube (OpenPBR, index 1.5) on the checker floor, 960 x 540, against
+1024 paths. Head-style metric over each glass (relMSE, means matched,
+sigma 2): the pawn's head 0.173 without the refraction and 0.104 with, the
+clear ball 0.764 and 0.438, the amber ball 0.247 and 0.148, the cube 0.045
+and 0.084. The cube is not the refraction's fault: through it the floor's
+checker shows, finer than a pixel, which one sample a pixel aliases and the
+path tracer averages -- at sigma 4 the cube reads 0.026 without and 0.016
+with. What is left in every glass is brightness (1.19 to 1.29 of the path
+trace), and it is the floor's own: the rasterised floor is 1.22 of the path
+traced one in the open and 2.9 between the pawn and the cube, where the
+dome is shadowed and the raster lights it whole. 1920 x 1080: 20.4 ms
+without the refraction, 31.6 ms with. Published as lucab.co.uk/reflex.
+
 **Bounces inside the glass.** The far face passed what it did not reflect
 and dropped the rest; past the critical angle, the ray was turned back and
 read outside along that turn. Now each face the ray meets passes its share,
