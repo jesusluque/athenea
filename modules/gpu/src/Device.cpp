@@ -284,7 +284,16 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
         // cache written without them is not this one.
         directory /= std::string(platform::env("ATHENEA_CUDA_LDG") == "1" ? "gen1-ldg" : "gen1") + kPlatformGeneration;
         device->shaderCache_.attach(new DiskShaderCache(directory));
+        // THE MODULES' FRONT END, KEPT TOO. That cache holds a linked
+        // program's target code; every process still parsed and checked each
+        // module it loads, seconds of a short run. Slang's binary modules
+        // are kept beside it (a folder a backend, below), read back while
+        // they are up to date with their sources, which Slang checks.
+        if (platform::env("ATHENEA_MODULE_CACHE") != "0") {
+            device->moduleCache_ = directory / "modules";
+        }
     }
+    const std::filesystem::path moduleCacheRoot = device->moduleCache_;
 
     std::string failures;
     for (Backend backend : order) {
@@ -296,8 +305,21 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
         rhiDesc.deviceType = toRhi(backend);
         rhiDesc.enableValidation = validate;
         rhiDesc.debugCallback = &gDebugLog;
-        rhiDesc.slang.searchPaths = searchPaths.data();
-        rhiDesc.slang.searchPathCount = static_cast<uint32_t>(searchPaths.size());
+        // The binary modules' folder first, so a module is found there
+        // before its source; the sources stay on the path, which is what
+        // lets Slang tell a stale binary.
+        std::string backendModules;
+        std::vector<const char*> backendPaths;
+        if (!moduleCacheRoot.empty()) {
+            device->moduleCache_ = moduleCacheRoot / toString(backend);
+            std::error_code made;
+            std::filesystem::create_directories(device->moduleCache_, made);
+            backendModules = device->moduleCache_.string();
+            backendPaths.push_back(backendModules.c_str());
+        }
+        backendPaths.insert(backendPaths.end(), searchPaths.begin(), searchPaths.end());
+        rhiDesc.slang.searchPaths = backendPaths.data();
+        rhiDesc.slang.searchPathCount = static_cast<uint32_t>(backendPaths.size());
         rhiDesc.slang.optimizationLevel = SLANG_OPTIMIZATION_LEVEL_HIGH;
 #if defined(__APPLE__) && TARGET_OS_IPHONE
         rhiDesc.slang.preprocessorMacros = kPlatformMacros;
@@ -371,6 +393,20 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
                 log::warn("ATHENEA_METAL_LOCALS is 'zero' or 'pattern', not '{}': ignored", locals);
             }
         }
+        // One list of options for the session: the backend's own above, and
+        // the switch that lets a module load from its binary.
+        std::vector<slang::CompilerOptionEntry> sessionEntries(
+            rhiDesc.slang.compilerOptionEntries,
+            rhiDesc.slang.compilerOptionEntries + rhiDesc.slang.compilerOptionEntryCount);
+        if (!moduleCacheRoot.empty()) {
+            slang::CompilerOptionEntry binary{};
+            binary.name = slang::CompilerOptionName::UseUpToDateBinaryModule;
+            binary.value.kind = slang::CompilerOptionValueKind::Int;
+            binary.value.intValue0 = 1;
+            sessionEntries.push_back(binary);
+        }
+        rhiDesc.slang.compilerOptionEntries = sessionEntries.data();
+        rhiDesc.slang.compilerOptionEntryCount = static_cast<uint32_t>(sessionEntries.size());
         rhiDesc.persistentShaderCache = device->shaderCache_.get();
 
         rhi::ComPtr<rhi::IDevice> made;

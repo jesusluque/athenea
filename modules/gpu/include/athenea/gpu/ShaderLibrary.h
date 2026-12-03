@@ -64,6 +64,11 @@ private:
 
     std::shared_ptr<Device>                                   device_;
     std::map<std::string, std::string>                        sources_;   ///< generated module name -> source
+    /// The session's modules already kept as binaries (Device::moduleCache),
+    /// by how many it had loaded when they were last gone through.
+    SlangInt                                                  keptModules_ = 0;
+    void keepModules();
+    slang::IModule* loadGenerated(const std::string& name, const std::string& source, slang::IBlob** diag);
     std::mutex                                                guard_;
     std::map<std::string, std::shared_ptr<const Program>>     programs_;
 };

@@ -28051,7 +28051,45 @@ cost 945 ms with it and 940 ms without. The sampler stretches code that
 runs on the CPU and not the waits on the device; the timers are what to
 read.
 
-Not done: the same on an NVIDIA device; the modules' front end kept
-between runs (Slang's binary modules); the documents' product kept on disk;
+**The modules' front end kept between runs.** The shader cache holds a
+linked program's target code, so a second process compiled nothing for the
+device and still parsed and checked every module it loaded: over the pawn's
+conversion, 3.9 s in 118 `loadModule` calls and 1.7 s in the 24 generated
+modules (`slang.loadModule`, `slang.loadSource` under
+`ATHENEA_PHASE_TIMES`). Slang's binary modules are now kept under the
+shader cache (`modules/<backend>/`, the session's first search path, with
+`UseUpToDateBinaryModule` among its options): `ShaderLibrary::keepModules`
+serialises each module the session loaded from a source of the shader
+folders, and a generated module is kept by a hash of its name, its source
+and the compiler's build tag, its source whole at the file's head
+(`loadGenerated`, `loadModuleFromIRBlob`). Slang decides whether a binary
+is still good (its sources' and imports' digests, the compiler, the
+options), so a stale one costs a compile; it is written again when its own
+source is newer. A module whose import changed and whose own text did not
+is compiled every run until its source is touched or the folder emptied:
+writing every module Slang had loaded from source was tried, and made the
+next process find others stale, run after run (the first frame back at
+4.6 s).
+`ATHENEA_MODULE_CACHE=0` turns it off. 151 modules, 38 MB.
+
+One binary, the cache on and off, the pawn at 64 paths, wall time of the
+whole conversion (`/usr/bin/time` inside guard.sh):
+
+| | stage opened | put on the device | whole run |
+|---|---|---|---|
+| off | 1.1 - 2.4 s | 4.4 - 6.9 s | 22.9 / 24.2 / 27.5 / 27.6 s |
+| on, warm | 0.22 - 0.29 s | 2.2 - 2.3 s | 17.7 / 17.7 / 18.5 / 18.5 s |
+
+From an empty folder it takes a few runs to settle (26.8, 20.3, 21.0, 18.8,
+17.5 s): a run keeps what it loaded from source, and the next finds some
+of those stale against the binaries written since. The Reflex frame
+rasterised and a 16-path trace of it are the same to the bit with the
+cache on and off. The first run after the option is added
+compiles every program again (the option is in slang-rhi's key), and a run
+after the machine has sat idle for half a minute took 6.4 and 7.4 s to put
+the stage on the device, with the cache or without: not looked into.
+
+Not done: the same on an NVIDIA device (CUDA's global session keeps its own
+folder by the backend's name); the documents' product kept on disk;
 what the light images' 0.9 s is; a bounce that reads the gaussians' own
 light instead of going on.

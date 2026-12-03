@@ -116,6 +116,10 @@ public:
     [[nodiscard]] rhi::IDevice* rhi() const noexcept { return device_.get(); }
     [[nodiscard]] rhi::ICommandQueue* queue() const noexcept { return queue_.get(); }
     [[nodiscard]] slang::ISession* slangSession() const noexcept { return session_.get(); }
+    /// Where Slang's binary modules are kept between runs (ShaderLibrary
+    /// writes them, the session's first search path reads them); empty where
+    /// the shader cache is off or ATHENEA_MODULE_CACHE is 0.
+    [[nodiscard]] const std::filesystem::path& moduleCache() const noexcept { return moduleCache_; }
 
     /// The directories Slang searches, in order, engine shaders first.
     [[nodiscard]] const std::vector<std::string>& shaderSearchPaths() const noexcept {
@@ -194,6 +198,7 @@ private:
     Backend                         backend_ = Backend::Metal;
     Caps                            caps_;
     std::vector<std::string>        searchPaths_;
+    std::filesystem::path           moduleCache_;   ///< Slang binary modules, kept between runs; empty: none
     rhi::ComPtr<rhi::IPersistentCache> shaderCache_;
     rhi::ComPtr<rhi::IDevice>       device_;
     rhi::ComPtr<rhi::ICommandQueue> queue_;
