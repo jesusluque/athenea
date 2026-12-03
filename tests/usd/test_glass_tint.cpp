@@ -280,3 +280,59 @@ TEST_CASE("a thin-walled standard_surface glass is a thin wall, as OpenPBR's",
     CHECK(walls.mean[2] / walls.mean[0] == Catch::Approx((tB / tR) * (tB / tR)).epsilon(0.02));
     CHECK(solidBox.mean[0] == Catch::Approx(tR * tR * kFace * kFace).epsilon(0.03));
 }
+
+// THE RASTER ROUTE'S SCREEN-SPACE REFRACTION (`athenea:screenSpaceRefraction`,
+// docs/decisions.md, "Glass that bends what stands behind it, on the raster
+// route"): the same slabs drawn by the rasteriser, the emitter read from the
+// frame drawn without the glass, through the solid's two faces found by the
+// exit layer, or the thin wall's one. At normal incidence what comes through
+// is what the path tracer passes: each face's Fresnel and tint once.
+render::ImageStats middleRaster(test::Gpu* gpu, const fs::path& path, bool refract) {
+    auto renderer = usd::StageRenderer::open(path);
+    if (!renderer) FAIL(renderer.error().toString());
+    (*renderer)->setScreenSpaceRefraction(refract);
+    auto image = (*renderer)->render("/Camera", 0.0, kWidth, kHeight, "raster");
+    if (!image) FAIL(image.error().toString());
+    gpu::BufferDesc desc;
+    desc.bytes = image->rgba.size() * sizeof(float);
+    desc.elementBytes = 16;
+    auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
+    REQUIRE(made);
+    auto stats = render::imageStats(*gpu->library, *made, kWidth, kHeight, kWidth / 3, kHeight / 3,
+                                    2 * kWidth / 3, 2 * kHeight / 3);
+    REQUIRE(stats);
+    return *stats;
+}
+
+TEST_CASE("the raster route's refraction passes what the path tracer does through a slab and a wall",
+          "[usd][gpu][mesh][raster][emissive][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!gpu->device->caps().rasterization) {
+        SKIP("needs rasterisation");
+    }
+    const double tR = 0.8319;
+    const double tB = 0.1049;
+    SlabScene thick;
+    thick.thickness = 0.1F;
+    SlabScene sheet;
+    sheet.sheet = true;
+    const fs::path slabPath = stage("raster_slab_10cm.usda", thick);
+    const fs::path sheetPath = stage("raster_sheet.usda", sheet);
+    const render::ImageStats slab = middleRaster(gpu, slabPath, true);
+    const render::ImageStats wall = middleRaster(gpu, sheetPath, true);
+    const render::ImageStats without = middleRaster(gpu, slabPath, false);
+    report("raster, refracted, a 10 cm red slab", slab);
+    report("raster, refracted, a thin red wall", wall);
+    report("raster, the slab without the refraction", without);
+    CHECK(slab.mean[0] == Catch::Approx(tR * tR * kFace * kFace).epsilon(0.03));
+    CHECK(slab.mean[1] / slab.mean[0] < 1.0e-3);
+    CHECK(slab.mean[2] / slab.mean[0] == Catch::Approx((tB / tR) * (tB / tR)).epsilon(0.03));
+    CHECK(wall.mean[0] == Catch::Approx(tR * (1.0 - 2.0 * kReflect / (1.0 + kReflect))).epsilon(0.03));
+    CHECK(wall.mean[2] / wall.mean[0] == Catch::Approx(tB / tR).epsilon(0.03));
+    if (tracesRays(gpu)) {
+        const render::ImageStats traced = middle(gpu, slabPath);
+        report("path traced, the same slab", traced);
+        CHECK(slab.mean[0] == Catch::Approx(traced.mean[0]).epsilon(0.03));
+        CHECK(slab.mean[2] == Catch::Approx(traced.mean[2]).epsilon(0.05));
+    }
+}

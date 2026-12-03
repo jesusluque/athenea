@@ -27880,4 +27880,14 @@ own pixels is what would take most of it back.
 (the behind layer is the meshes'); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); the off-screen fallback beyond the
-domes (a live cube capture); tests.
+domes (a live cube capture); a test of where the bent ray lands (the
+test below holds only what comes through).
+
+**Tested** (`lrt_usd_tests`, "the raster route's refraction passes what the
+path tracer does through a slab and a wall", in test_glass_tint.cpp): the
+red slabs of the glass tint test, drawn by the rasteriser with the
+refraction. A solid 10 cm slab passes red 0.6195 against the path tracer's
+0.6221 and the analytic (tR (1 - R))^2 0.620, blue over red 0.0162 against
+0.0159 (two tints); a thin wall 0.7473 against 1 - 2R / (1 + R) times tR,
+0.7495. Without the refraction the raster passes nothing there (no dome to
+sample through it).
