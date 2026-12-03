@@ -27830,6 +27830,7 @@ relMSE after matching means, smoothed -- the glass metric):
 | with the refraction | 1.078 | 1.354 | 0.485 | 0.128 |
 | and the glass's reflection prefiltered, rough blur | 1.046 | 1.354 | 0.174 | 0.069 |
 | and the guard band (below) | 1.046 | 1.269 | 0.151 | 0.060 |
+| and the bounces inside (below) | 1.046 | 1.286 | 0.146 | 0.060 |
 
 The first version brought the brightness right and the balls behind where
 the path trace has them, but the shape error grew. The error map put 81% of
@@ -27882,8 +27883,9 @@ the meshes alone); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); a bent ray that turns back
 towards the eye, or past the guard band, still reads the domes (a live cube
-capture would answer it); rays that bounce inside a ball's rim more than
-once (the path tracer lights a thin ring there that the raster does not).
+capture would answer it); a ray inside the glass that the two layers lose
+(it crosses pixels where something stands in front of the glass, or leaves
+the screen) is read along its turn, not followed.
 
 **Tested** (`lrt_usd_tests`, "the raster route's refraction passes what the
 path tracer does through a slab and a wall", in test_glass_tint.cpp): the
@@ -27976,3 +27978,33 @@ Tested ("... bends splats behind the glass as it bends meshes"): a wall of
 gaussians, grey 0.6 and linear, at z -4.5 behind a clear slab 0.1 deep of
 index 1.5; the middle of the frame passes 0.9201 of the bare wall (the two
 faces' Fresnel, 0.9216). Without the late refraction it passes nothing.
+
+**Bounces inside the glass.** The far face passed what it did not reflect
+and dropped the rest; past the critical angle, the ray was turned back and
+read outside along that turn. Now each face the ray meets passes its share,
+bent out and marched, and sends the rest back in to the next face, for two
+more faces while it carries 0.02 or more (`kInsideBounces`,
+`kInsideFloor`). The next face is found by marching inside the glass
+(`leaveGlass`, 24 steps over three times the first chord, refined six
+times): a point is inside while its view z lies past the frame's own glass
+at its pixel and short of the exit layer; past the exit layer it leaves by
+the far side, short of the frame's glass by the near side, whose normal the
+frame's visibility gives.
+
+The first version dropped what the layers lost and what was left after the
+last face. The metric liked it (rim 1.176, relMSE sigma 2 0.133), but the
+head's edge went black where the path trace shows a pale ring: near the
+silhouette the march crosses pixels off the glass and loses the ray. What
+is left is now read along the ray's last turn, as the critical angle was
+before. The picture keeps the path trace's pale edge, and the metric moves
+a little (table above: rim 1.269 to 1.286, sigma 2 0.151 to 0.146). The
+ball test's lit quarters read 0.804 and 0.787 (0.802 and 0.784 before).
+One session, alternating builds, 1920 x 1080, `--frames 30 --no-readback`,
+the pawn (one run of 318 ms, stopped by the thermal guard, left out):
+
+| | without the refraction | with |
+|---|---|---|
+| before | 16.56 / 15.74 / 16.36 ms | 29.43 / 23.05 / 23.90 ms |
+| bounces inside | 16.27 / 16.60 / 16.73 ms | 22.99 / 23.73 / 23.57 ms |
+
+No cost the frame shows: only the rim's pixels carry enough to march again.

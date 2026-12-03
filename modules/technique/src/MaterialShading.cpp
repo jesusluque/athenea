@@ -1003,8 +1003,9 @@ void shadeReflections(uint3 tid: SV_DispatchThreadID) {
 /// bends twice: in at the surface, and out at its far side, which the exit
 /// layer holds (the back faces of the solid glass, its own visibility ids):
 /// the bent ray is followed to the exit layer where it lands, refined twice,
-/// and bent out by that face's normal -- or turned back inside past the
-/// critical angle. A thin wall sends the ray on straight. The bent ray is
+/// and bent out by that face's normal; what that face reflects goes on
+/// inside, between the frame's own glass and the exit layer, to the next
+/// face, for kInsideBounces more. A thin wall sends the ray on straight. The bent ray is
 /// then marched through the behind layer's view z, as the reflections march
 /// theirs; where it meets nothing on the screen, the domes along it.
 /// Weighed by what the faces do not reflect (exact dielectric Fresnel) and
@@ -1035,6 +1036,11 @@ static const float kRefractSpread = 0.6;
 /// How much of a pixel the splats must cover for a bent ray to stop at
 /// them; fainter, they still tint what it meets behind.
 static const float kSplatStops = 0.3;
+/// A ray the far side reflects goes on inside the glass for this many more
+/// faces, while what it still carries is worth kInsideFloor or more.
+static const uint  kInsideBounces = 2;
+static const uint  kInsideSteps = 24;
+static const float kInsideFloor = 0.02;
 
 float2 refractPixel(float3 q) {
     return float2(q.x / q.z * camera.focalX + camera.centreX, q.y / q.z * camera.focalY + camera.centreY);
@@ -1197,103 +1203,14 @@ float3 behindAround(float2 p, float radius) {
     return weight > 0.0 ? sum / weight : float3(0.0);
 }
 
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
-    // In quad order, as the shading kernel: bump's derivatives.
-    const uint2 tid = atheneaQuadPixel(group.xy, index);
-    if (tid.x >= camera.width || tid.y >= camera.height || camera.orthographic != 0) {
-        return;
-    }
-    const uint4 seen = visibility.Load(int3(int(tid.x), int(camera.height - 1 - tid.y), 0));
-    if (seen.x == 0) {
-        return;
-    }
-    const Surface s = surfaceAt(camera, tid.x, tid.y, seen);
-    const MaterialRecord m = materials[materialRowOf(s)];
-    if ((m.flags & kMaterialTransmits) == 0) {
-        return;
-    }
-    const uint at = tid.y * camera.width + tid.x;
-    const bool thin = (m.flags & kMaterialThinGlass) != 0;
-    const float ior = max(transmissionIndex(m), 1.0001);
-    const float3 tint = transmissionTint(m);
-    const float3 v = normalize(s.viewPosition);
-    // The dielectric lobe's alpha: how far a rough glass spreads what it
-    // lets through.
-    const MaterialInputs inputs = materialInputsAt(camera, toWorld, tid.x, tid.y, s, lookup.time);
-    evaluateMaterial(m.function, inputs, m.blob);
-    float alpha = 0.0;
-    for (uint k = 0; k < gAtheneaResult.count; ++k) {
-        if (gAtheneaResult.lobes[k].kind == kLobeDielectric) {
-            const float2 a = gAtheneaResult.lobes[k].alpha;
-            alpha = sqrt(max(a.x * a.y, 0.0));
-            break;
-        }
-    }
-    float3 n = s.normal;
-    if (dot(n, v) > 0.0) {
-        n = -n;
-    }
-    const float cosIn = saturate(dot(-v, n));
-    const float scale = s.depth;
-    float3 origin;
-    float3 direction;
-    float3 through;
-    if (thin) {
-        // A sheet reflects 2R / (1 + R) of what reaches it and sends the
-        // rest on straight.
-        const float r = faceReflects(cosIn, ior);
-        through = (1.0 - 2.0 * r / (1.0 + r)) * tint;
-        direction = v;
-        origin = s.viewPosition + v * (1.0e-3 * scale);
-    } else {
-        const float3 inside = refract(v, n, 1.0 / ior);
-        float3 bent = inside;
-        float outReflects = 0.0;
-        Surface e;
-        float3 exitPoint = s.viewPosition;
-        float3 exitNormal = -n;
-        // Where the eye's own ray leaves, then where the bent ray does.
-        if (exitNear(s.viewPosition + v * (1.0e-4 * scale), e)) {
-            float d = length(e.viewPosition - s.viewPosition);
-            exitNormal = e.normal;
-            for (uint k = 0; k < 2; ++k) {
-                Surface f;
-                if (!exitNear(s.viewPosition + inside * d, f)) {
-                    break;
-                }
-                d = max(dot(f.viewPosition - s.viewPosition, inside), 0.0);
-                exitNormal = f.normal;
-            }
-            exitPoint = s.viewPosition + inside * d;
-        }
-        // The far face's normal, facing the way the ray goes out.
-        if (dot(exitNormal, inside) < 0.0) {
-            exitNormal = -exitNormal;
-        }
-        const float cosOut = saturate(dot(inside, exitNormal));
-        outReflects = faceReflects(cosOut, 1.0 / ior);
-        bent = refract(inside, -exitNormal, ior);
-        if (all(bent == float3(0.0))) {
-            // Past the critical angle: turned back into the glass, and read
-            // along that turn as the nearest guess of where it comes out.
-            bent = reflect(inside, exitNormal);
-            outReflects = 0.0;
-        }
-        through = (1.0 - faceReflects(cosIn, ior)) * (1.0 - outReflects) * tint * tint;
-        direction = normalize(bent);
-        origin = exitPoint + direction * (1.0e-3 * scale);
-    }
-    if (!any(through > float3(1.0e-4))) {
-        return;
-    }
-    // The march, through what stands behind the glass.
-    float3 seenThere = float3(0.0);
-    bool found = false;
+/// What a ray leaving the glass from view point `origin` along `direction`
+/// meets: marched through what stands behind the glass, as the reflections
+/// march theirs; where it meets nothing, the domes along it. `spread` is a
+/// rough glass's, in radians.
+float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
     float previous = 0.0;
     const float reach = kRefractReach * scale;
-    for (uint i = 1; i <= kRefractSteps && !found; ++i) {
+    for (uint i = 1; i <= kRefractSteps; ++i) {
         const float u = float(i) / float(kRefractSteps);
         const float t = reach * u * u;
         const float3 q = origin + direction * t;
@@ -1318,24 +1235,199 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
                 }
             }
             const float3 hq = origin + direction * hi;
-            const float spread = (thin ? 0.5 : 1.0) * kRefractSpread * alpha;
             const float2 hp = refractPixel(hq);
             if (onScreen(hp)) {
-                seenThere = splatsOver(uint2(hp), behindAround(hp, spread * hi * camera.focalX / hq.z), hq.z,
-                                       scale);
-            } else {
-                const float2 w = widePixel(hq);
-                seenThere = wideColour[uint(w.y) * wideSize.x + uint(w.x)].rgb;
+                return splatsOver(uint2(hp), behindAround(hp, spread * hi * camera.focalX / hq.z), hq.z, scale);
             }
-            found = true;
+            const float2 w = widePixel(hq);
+            return wideColour[uint(w.y) * wideSize.x + uint(w.x)].rgb;
         }
         previous = t;
     }
-    if (!found) {
-        seenThere = domesAlong(viewPointToWorld(origin), normalize(viewDirToWorld(direction)));
+    return domesAlong(viewPointToWorld(origin), normalize(viewDirToWorld(direction)));
+}
+
+/// Where view point `q` stands against a solid glass: 0 inside it (past the
+/// frame's own glass at its pixel and short of the exit layer), 1 past its
+/// far side, 2 short of its near side, 3 where neither layer answers (off the
+/// screen, off the glass, or something else in front of it).
+uint glassSide(float3 q) {
+    if (q.z <= camera.nearZ) {
+        return 3;
     }
-    const float4 here = colour[at];
-    colour[at] = float4(here.rgb + through * seenThere, here.a);
+    const float2 p = refractPixel(q);
+    if (!onScreen(p)) {
+        return 3;
+    }
+    const uint2 a = uint2(p);
+    if (!underGlass(a)) {
+        return 3;
+    }
+    if (q.z < depth[a.y * camera.width + a.x]) {
+        return 2;
+    }
+    Surface e;
+    if (!exitNear(q, e)) {
+        return 3;
+    }
+    return q.z > e.viewPosition.z ? 1 : 0;
+}
+
+/// Where a ray inside a solid glass, from view point `origin` along
+/// `direction`, meets its surface within `reach`: the point, and that face's
+/// normal turned the way the ray goes. False where the layers lose it.
+bool leaveGlass(float3 origin, float3 direction, float reach, out float3 at, out float3 normal) {
+    at = origin;
+    normal = direction;
+    float previous = 0.0;
+    for (uint i = 1; i <= kInsideSteps; ++i) {
+        const float t = reach * float(i) / float(kInsideSteps);
+        const uint side = glassSide(origin + direction * t);
+        if (side == 0) {
+            previous = t;
+            continue;
+        }
+        if (side == 3) {
+            return false;
+        }
+        float lo = previous;
+        float hi = t;
+        for (uint k = 0; k < kRefractRefine; ++k) {
+            const float mid = 0.5 * (lo + hi);
+            if (glassSide(origin + direction * mid) == 0) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        at = origin + direction * hi;
+        Surface f;
+        if (side == 1) {
+            if (!exitNear(at, f)) {
+                return false;
+            }
+        } else {
+            const uint2 a = uint2(refractPixel(at));
+            const uint4 seen = visibility.Load(int3(int(a.x), int(camera.height - 1 - a.y), 0));
+            if (seen.x == 0) {
+                return false;
+            }
+            f = surfaceAt(camera, a.x, a.y, seen);
+        }
+        normal = dot(f.normal, direction) < 0.0 ? -f.normal : f.normal;
+        return true;
+    }
+    return false;
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
+    // In quad order, as the shading kernel: bump's derivatives.
+    const uint2 tid = atheneaQuadPixel(group.xy, index);
+    if (tid.x >= camera.width || tid.y >= camera.height || camera.orthographic != 0) {
+        return;
+    }
+    const uint4 seen = visibility.Load(int3(int(tid.x), int(camera.height - 1 - tid.y), 0));
+    if (seen.x == 0) {
+        return;
+    }
+    const Surface s = surfaceAt(camera, tid.x, tid.y, seen);
+    const MaterialRecord m = materials[materialRowOf(s)];
+    if ((m.flags & kMaterialTransmits) == 0) {
+        return;
+    }
+    const uint pixelAt = tid.y * camera.width + tid.x;
+    const bool thin = (m.flags & kMaterialThinGlass) != 0;
+    const float ior = max(transmissionIndex(m), 1.0001);
+    const float3 tint = transmissionTint(m);
+    const float3 v = normalize(s.viewPosition);
+    // The dielectric lobe's alpha: how far a rough glass spreads what it
+    // lets through.
+    const MaterialInputs inputs = materialInputsAt(camera, toWorld, tid.x, tid.y, s, lookup.time);
+    evaluateMaterial(m.function, inputs, m.blob);
+    float alpha = 0.0;
+    for (uint k = 0; k < gAtheneaResult.count; ++k) {
+        if (gAtheneaResult.lobes[k].kind == kLobeDielectric) {
+            const float2 a = gAtheneaResult.lobes[k].alpha;
+            alpha = sqrt(max(a.x * a.y, 0.0));
+            break;
+        }
+    }
+    float3 n = s.normal;
+    if (dot(n, v) > 0.0) {
+        n = -n;
+    }
+    const float cosIn = saturate(dot(-v, n));
+    const float scale = s.depth;
+    const float spread = (thin ? 0.5 : 1.0) * kRefractSpread * alpha;
+    float3 seenThere = float3(0.0);
+    if (thin) {
+        // A sheet reflects 2R / (1 + R) of what reaches it and sends the
+        // rest on straight.
+        const float r = faceReflects(cosIn, ior);
+        const float3 through = (1.0 - 2.0 * r / (1.0 + r)) * tint;
+        if (any(through > float3(1.0e-4))) {
+            seenThere = through * seenAlong(s.viewPosition + v * (1.0e-3 * scale), v, scale, spread);
+        }
+    } else {
+        const float3 inside = refract(v, n, 1.0 / ior);
+        float3 exitPoint = s.viewPosition;
+        float3 exitNormal = -n;
+        Surface e;
+        // Where the eye's own ray leaves, then where the bent ray does.
+        if (exitNear(s.viewPosition + v * (1.0e-4 * scale), e)) {
+            float d = length(e.viewPosition - s.viewPosition);
+            exitNormal = e.normal;
+            for (uint k = 0; k < 2; ++k) {
+                Surface f;
+                if (!exitNear(s.viewPosition + inside * d, f)) {
+                    break;
+                }
+                d = max(dot(f.viewPosition - s.viewPosition, inside), 0.0);
+                exitNormal = f.normal;
+            }
+            exitPoint = s.viewPosition + inside * d;
+        }
+        // The far face's normal, facing the way the ray goes out.
+        if (dot(exitNormal, inside) < 0.0) {
+            exitNormal = -exitNormal;
+        }
+        // Each face it meets passes what it does not reflect, bent out, and
+        // turns the rest back inside -- all of it past the critical angle --
+        // to the next face: the bright ring a ball's rim shows.
+        const float chord = length(exitPoint - s.viewPosition);
+        const float reach = 3.0 * max(chord, 0.01 * scale);
+        float3 carried = (1.0 - faceReflects(cosIn, ior)) * tint;
+        float3 at = exitPoint;
+        float3 d = inside;
+        float3 face = exitNormal;
+        for (uint b = 0; b <= kInsideBounces; ++b) {
+            carried *= tint;
+            const float reflects = faceReflects(saturate(dot(d, face)), 1.0 / ior);
+            const float3 bent = refract(d, -face, ior);
+            if (reflects < 1.0 && any(bent != float3(0.0))) {
+                const float3 out = normalize(bent);
+                seenThere += carried * (1.0 - reflects) * seenAlong(at + out * (1.0e-3 * scale), out, scale, spread);
+            }
+            carried *= reflects;
+            if (all(carried < float3(kInsideFloor))) {
+                break;
+            }
+            d = reflect(d, face);
+            float3 next;
+            if (b == kInsideBounces || !leaveGlass(at + d * (1.0e-4 * scale), d, reach, next, face)) {
+                // Where the layers lose it, or past the last face followed,
+                // what it still carries is read along its turn, the nearest
+                // guess of where it comes out.
+                seenThere += carried * seenAlong(at + d * (1.0e-3 * scale), d, scale, spread);
+                break;
+            }
+            at = next;
+        }
+    }
+    const float4 here = colour[pixelAt];
+    colour[pixelAt] = float4(here.rgb + seenThere, here.a);
 }
 )";
 
