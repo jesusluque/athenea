@@ -30,6 +30,7 @@
 #include <vector>
 
 #include <pxr/base/tf/token.h>
+#include <pxr/base/work/dispatcher.h>
 #include <pxr/usd/sdf/path.h>
 
 #include "athenea/gpu/Device.h"
@@ -429,6 +430,12 @@ public:
     /// A material's network as a MaterialX document (null where hdMtlx could not
     /// read it: its meshes show displayColor). Compiled at the next commit.
     void setMaterial(const pxr::SdfPath& id, std::shared_ptr<void> mtlxDocument);
+    /// A material's document made off the Sync thread: `build` (which ends
+    /// in setMaterial) runs on a worker, several at once, and commit() waits
+    /// for them all -- as does awaitMaterials(), for a caller that sets the
+    /// same material again or removes it.
+    void deferMaterial(std::function<void()> build);
+    void awaitMaterials();
     /// An `aofx://` texture filled from the host's device buffer (see
     /// TextureStore::updateExternal). On the rendering thread, before the
     /// frame that samples it.
@@ -812,6 +819,8 @@ private:
     render::RenderTargets                     pointLayer_;
 
     mutable std::mutex                        guard_;
+    std::unique_ptr<pxr::WorkDispatcher>      materialBuilds_;   ///< deferMaterial's workers
+    std::mutex                                materialBuildsGuard_;
     std::map<pxr::SdfPath, SplatEntry>        splats_;
     std::map<pxr::SdfPath, PointsEntry>       points_;
     std::map<pxr::SdfPath, MeshEntry>         meshes_;

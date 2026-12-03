@@ -283,6 +283,10 @@ void HdAtheneaMaterial::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* rend
         return;
     }
     const SdfPath& id = GetId();
+    if (_deferred) {
+        engine->awaitMaterials();   // this material's earlier build must land before this one's
+        _deferred = false;
+    }
     std::shared_ptr<void> document;
     const VtValue resource = sceneDelegate->GetMaterialResource(id);
     if (resource.IsHolding<HdMaterialNetworkMap>()) {
@@ -384,27 +388,48 @@ void HdAtheneaMaterial::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* rend
             const SdfPath& surfacePath = terminal->second.upstreamNode;
             const auto surface = network.nodes.find(surfacePath);
             if (surface != network.nodes.end()) {
-                try {
-                    HdMtlxTexturePrimvarData data;
-                    MaterialX::DocumentPtr mtlx = HdMtlxCreateMtlxDocumentFromHdNetwork(
-                        network, surface->second, surfacePath, id, HdMtlxStdLibraries(), &data);
-                    matchDeclaredTypes(mtlx);
-                    clampWeightsToSpec(mtlx, id);
-                    applyColourSpaces(sceneDelegate, id, mtlx);
-                    // What the delegate handed MaterialX, on disk, when
-                    // ATHENEA_MTLX_DUMP names a directory: the same switch
-                    // ATHENEA_SHADER_DUMP is, one file a material, for the days
-                    // when a material arrives grey and the question is whose
-                    // fault it is.
-                    if (const char* into = std::getenv("ATHENEA_MTLX_DUMP"); into != nullptr) {
-                        std::string name = id.GetString();
-                        std::replace(name.begin(), name.end(), '/', '_');
-                        MaterialX::writeToXmlFile(mtlx, std::string(into) + name + ".mtlx");
+                // THE DOCUMENT IS MADE OFF THIS THREAD. Hydra syncs materials
+                // one after another, and HdMtlx copies MaterialX's whole
+                // standard library into each document and validates it,
+                // 0.1 s and more a material: the engine's workers make them
+                // side by side, and its commit waits for them.
+                auto shared = std::make_shared<HdMaterialNetwork2>(std::move(network));
+                const SdfPath materialId = id;
+                _deferred = true;
+                engine->deferMaterial([engine, sceneDelegate, shared, surfacePath = SdfPath(surfacePath), materialId] {
+                    const athenea::PhaseTime building("material.document");
+                    std::shared_ptr<void> made;
+                    try {
+                        HdMtlxTexturePrimvarData data;
+                        MaterialX::DocumentPtr mtlx = HdMtlxCreateMtlxDocumentFromHdNetwork(
+                            *shared, shared->nodes.at(surfacePath), surfacePath, materialId, HdMtlxStdLibraries(),
+                            &data);
+                        matchDeclaredTypes(mtlx);
+                        clampWeightsToSpec(mtlx, materialId);
+                        applyColourSpaces(sceneDelegate, materialId, mtlx);
+                        // What the delegate handed MaterialX, on disk, when
+                        // ATHENEA_MTLX_DUMP names a directory: the same switch
+                        // ATHENEA_SHADER_DUMP is, one file a material, for the
+                        // days when a material arrives grey and the question
+                        // is whose fault it is.
+                        if (const char* into = std::getenv("ATHENEA_MTLX_DUMP"); into != nullptr) {
+                            std::string name = materialId.GetString();
+                            std::replace(name.begin(), name.end(), '/', '_');
+                            MaterialX::writeToXmlFile(mtlx, std::string(into) + name + ".mtlx");
+                        }
+                        made = mtlx;
+                    } catch (const std::exception& e) {
+                        athenea::log::warn("hdAthenea: material {}: {}", materialId.GetString(), e.what());
                     }
-                    document = mtlx;
-                } catch (const std::exception& e) {
-                    athenea::log::warn("hdAthenea: material {}: {}", id.GetString(), e.what());
-                }
+                    if (!made) {
+                        athenea::log::warn("hdAthenea: material {}: no surface or volume network MaterialX reads; "
+                                           "its meshes show displayColor",
+                                           materialId.GetString());
+                    }
+                    engine->setMaterial(materialId, std::move(made));
+                });
+                *dirtyBits = Clean;
+                return;
             }
         }
     }

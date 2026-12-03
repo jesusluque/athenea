@@ -16,6 +16,9 @@ public:
     void Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam, HdDirtyBits* dirtyBits) override;
     HdDirtyBits GetInitialDirtyBitsMask() const override { return AllDirty; }
     void Finalize(HdRenderParam* renderParam) override;
+
+private:
+    bool _deferred = false;   ///< its document is being made on a worker (Engine::deferMaterial)
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -28008,3 +28008,50 @@ the pawn (one run of 318 ms, stopped by the thermal guard, left out):
 | bounces inside | 16.27 / 16.60 / 16.73 ms | 22.99 / 23.73 / 23.57 ms |
 
 No cost the frame shows: only the rim's pixels carry enough to march again.
+
+## mesh2splat: where the time goes, and the materials' documents made side by side
+
+A bake's "traced in" held the stage's opening and its first frame, so 64
+paths and 256 looked alike. `mesh2splat` now prints the phases apart, and
+`ATHENEA_PHASE_TIMES` prints the parts of a frame to stderr (Hydra's
+execute, each material's sync and document, the engine's commit, materials
+and light images, the ray scene). The pawn bench
+(`athenea-renders/refraction/scene/pawn_refraction.usda`, 426,589
+gaussians, 64 paths, 3 bounces, degree 2, M5 Pro, release):
+
+| phase | time |
+|---|---|
+| stage opened | 1.3 s |
+| put on the device (the first frame) | 6.0 to 6.9 s |
+| first pass, 64 paths (16: 1.0 s, 256: 13.0 s) | 3.4 s |
+| adaptive passes, 54.6 M paths | 6.6 s |
+| fit | 0.08 s |
+
+About 8 M paths a second, and at 64 paths more of the run is fixed cost
+than tracing. Inside the first frame: the eleven materials' syncs 1.5 s
+(0.1 to 0.17 s each: HdMtlx copies MaterialX's standard library into every
+document and validates it), `prepareMaterials` 1.8 s (the materials'
+modules through Slang's front end), the light images 0.8 to 0.9 s, the
+commit 0.8 s.
+
+**The documents made side by side.** Hydra syncs materials one after
+another. `HdAtheneaMaterial::Sync` now keeps what needs its thread (the
+network, its renames) and hands the rest -- HdMtlx's document, the declared
+types, the weights, the colour spaces -- to `Engine::deferMaterial`, a
+`WorkDispatcher` whose tasks end in `setMaterial`; `Engine::commit` waits
+for them, as do a second sync of the same material and its removal. The
+first frame went from 6.0 - 6.9 s to 4.3 - 5.7 s over five runs (the wait
+in commit 0.4 to 0.6 s where the syncs took 1.5 s), and the Reflex frame
+is the same to the bit.
+
+A reader of this engine's own for Radiance pictures (the run-length coding
+undone on the CPU, the floats made in the decode kernel) was tried for the
+4K sky, which a sampling profile blamed, and took out: the light images
+cost 945 ms with it and 940 ms without. The sampler stretches code that
+runs on the CPU and not the waits on the device; the timers are what to
+read.
+
+Not done: the same on an NVIDIA device; the modules' front end kept
+between runs (Slang's binary modules); the documents' product kept on disk;
+what the light images' 0.9 s is; a bounce that reads the gaussians' own
+light instead of going on.

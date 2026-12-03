@@ -470,6 +470,21 @@ void Engine::removeInstancer(const pxr::SdfPath& id) {
     revision_.fetch_add(1);
 }
 
+void Engine::deferMaterial(std::function<void()> build) {
+    const std::lock_guard<std::mutex> held(materialBuildsGuard_);
+    if (!materialBuilds_) {
+        materialBuilds_ = std::make_unique<pxr::WorkDispatcher>();
+    }
+    materialBuilds_->Run(std::move(build));
+}
+
+void Engine::awaitMaterials() {
+    const std::lock_guard<std::mutex> held(materialBuildsGuard_);
+    if (materialBuilds_) {
+        materialBuilds_->Wait();
+    }
+}
+
 void Engine::setMaterial(const pxr::SdfPath& id, std::shared_ptr<void> mtlxDocument) {
     const std::lock_guard<std::mutex> held(guard_);
     MaterialEntry& entry = materials_[id];
@@ -858,6 +873,7 @@ void Engine::removeLight(const pxr::SdfPath& id) {
 }
 
 void Engine::removeMaterial(const pxr::SdfPath& id) {
+    awaitMaterials();   // a build still running would put it back
     const std::lock_guard<std::mutex> held(guard_);
     materials_.erase(id);
     materialsChanged_ = true;
@@ -1158,6 +1174,10 @@ std::set<const SplatEntry*> Engine::lodLevelsFor(const render::Projection& proje
 
 Result<size_t> Engine::commit() {
     const PhaseTime phase("engine.commit");
+    {
+        const PhaseTime waiting("engine.awaitMaterials");
+        awaitMaterials();
+    }
     // How long the commit took, for ATHENEA_STAGES: every return passes here.
     struct Clock {
         std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
