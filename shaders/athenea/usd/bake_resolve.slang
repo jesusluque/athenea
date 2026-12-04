@@ -150,6 +150,24 @@ void bakeWeigh(uint3 tid: SV_DispatchThreadID, uint3 lid: SV_GroupThreadID, uint
     }
 }
 
+/// The weights as they stand summed by workgroup again, after something
+/// else rewrote them (athenea/usd/bake_cache's bakeWeighSpread).
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void bakeWeighSum(uint3 tid: SV_DispatchThreadID, uint3 lid: SV_GroupThreadID, uint3 gid: SV_GroupID) {
+    gWeigh[lid.x] = tid.x < params.count ? weights[tid.x] : 0.0;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 128; stride > 0; stride >>= 1) {
+        if (lid.x < stride) {
+            gWeigh[lid.x] += gWeigh[lid.x + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lid.x == 0) {
+        partials[1 + gid.x] = gWeigh[0];
+    }
+}
+
 /// The workgroups' sums into partials[0]: one workgroup, each thread a
 /// stride of them, then the tree.
 [shader("compute")]

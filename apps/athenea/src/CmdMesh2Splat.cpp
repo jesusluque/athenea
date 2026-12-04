@@ -3553,6 +3553,7 @@ void addMesh2Splat(CLI::App& app) {
                     bake.passSamples = o->bakePassSamples;
                     bake.bounceCache = o->bakeBounceCache;
                     bake.bounceLead = !o->bakeTraceFirstPass;
+                    bake.allotByCells = true;
                     if (o->bakeToward.size() == 3) {
                         bake.toward = true;
                         bake.towardPoint = {o->bakeToward[0], o->bakeToward[1], o->bakeToward[2]};

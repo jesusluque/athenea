@@ -15,6 +15,13 @@
 //   bakeCacheGather   a gaussian's mean light into its cell: sums in fixed
 //                     point, so they add atomically.
 //   bakeCacheResolve  a cell's mean, alpha 1 where it held any.
+//
+// And the same cells for the allotment of a bake's added passes
+// (`allotBakePasses`): a gaussian's worth is its neighbours', not its own.
+//
+//   bakeWeighGather   each gaussian's weight, squared, into its cell.
+//   bakeWeighSpread   a gaussian's weight again: the root of its cell's mean
+//                     with its own left out.
 module bake_cache;
 
 struct CacheParams {
@@ -32,6 +39,7 @@ StructuredBuffer<float4>   sums;      // 2C + 3 a gaussian (bake_resolve)
 StructuredBuffer<float4>   rays;      // 3 a gaussian: point, surface normal, own facing
 RWStructuredBuffer<uint>   gathered;  // 4 a cell of each of the six cubes: r, g, b in fixed point, gaussians
 RWStructuredBuffer<float4> cells;     // a cell: its mean light, alpha 1 where known
+RWStructuredBuffer<float>  weights;   // a gaussian's worth (bake_resolve's bakeWeigh), rewritten by bakeWeighSpread
 ConstantBuffer<CacheParams> params;
 
 /// Fixed point of a gaussian's light: 1/256, no more than 4000 a channel, so
@@ -92,4 +100,65 @@ void bakeCacheResolve(uint3 tid: SV_DispatchThreadID) {
     }
     const float3 total = float3(float(gathered[tid.x * 4]), float(gathered[tid.x * 4 + 1]), float(gathered[tid.x * 4 + 2]));
     cells[tid.x] = float4(total / (kCacheScale * float(n)), 1.0);
+}
+
+/// The cube and the cell gaussian `k` stands in, as bakeCacheGather picks
+/// them; false outside the cubes.
+bool slotOf(uint k, out uint slot) {
+    slot = 0;
+    const float3 at = (rays[k * 3].xyz - float3(params.minX, params.minY, params.minZ)) / params.cell;
+    if (any(at < float3(0.0)) || any(at >= float3(float(params.side)))) {
+        return false;
+    }
+    const uint3 c = uint3(at);
+    const float3 facing = rays[k * 3 + 1].xyz;
+    const float3 a = abs(facing);
+    const uint axis = a.x >= a.y && a.x >= a.z ? 0u : (a.y >= a.z ? 1u : 2u);
+    const uint cube = axis * 2u + (facing[axis] < 0.0 ? 1u : 0u);
+    const uint cellsIn = params.side * params.side * params.side;
+    slot = (cube * cellsIn + (c.z * params.side + c.y) * params.side + c.x) * 4;
+    return true;
+}
+
+/// A weight squared in fixed point: 1/4096, no more than 2^18 a gaussian.
+static const float kWeighScale = 4096.0;
+static const float kWeighMost = 64.0;
+
+uint weighFixed(float w) {
+    return uint(min(w * w, kWeighMost) * kWeighScale + 0.5);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void bakeWeighGather(uint3 tid: SV_DispatchThreadID) {
+    const uint k = tid.x;
+    uint slot;
+    if (k >= params.count || !slotOf(k, slot)) {
+        return;
+    }
+    InterlockedAdd(gathered[slot], weighFixed(weights[k]));
+    InterlockedAdd(gathered[slot + 3], 1u);
+}
+
+/// A GAUSSIAN'S WORTH IS ITS NEIGHBOURS', WITH ITS OWN LEFT OUT. The paths a
+/// gaussian is given must not depend on the paths it already took, which
+/// then enter its mean: one whose first paths missed the light looked
+/// settled, was given no more, and stayed dark (Kirk and Arvo 1991). What
+/// its cell's other gaussians found says how hard the place is, and their
+/// paths are not its own. Alone in its cell it keeps the mean worth of
+/// nothing known: its own, which is all there is.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void bakeWeighSpread(uint3 tid: SV_DispatchThreadID) {
+    const uint k = tid.x;
+    uint slot;
+    if (k >= params.count || !slotOf(k, slot)) {
+        return;
+    }
+    const uint n = gathered[slot + 3];
+    if (n < 2u) {
+        return;
+    }
+    const uint others = gathered[slot] - weighFixed(weights[k]);
+    weights[k] = sqrt(float(others) / (kWeighScale * float(n - 1u)));
 }

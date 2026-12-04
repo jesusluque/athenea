@@ -8001,8 +8001,11 @@ TEST_CASE("a bake split into direct and indirect sums to the bake whole", "[usd]
 // gathered into the cells of six cubes over the stage, and an extra pass's
 // bounce that lands in a cell holding any takes it and ends. A floor and
 // the wall beside it under a dome, points on both (the wall's are what the
-// floor's bounces land on): the bake with the cache must agree with the bake
-// that traces every bounce to within the noise of their paths.
+// floor's bounces land on): the bake with the cache -- its first pass ending
+// in it past the first quarter, its added passes shared out by each
+// gaussian's neighbours' noise (BakeAllotCells) -- must agree with the bake
+// that traces every bounce and allots by each gaussian's own, to within the
+// noise of their paths.
 TEST_CASE("a bake whose extra passes end their bounces in the first pass's light agrees with one that traces them",
           "[usd][gpu][mesh][bake][cache]") {
     ATHENEA_REQUIRE_GPU(gpu);
@@ -8068,6 +8071,8 @@ TEST_CASE("a bake whose extra passes end their bounces in the first pass's light
     auto tracedAnswer = (*renderer)->combineBake(*traced, *rayBuffer);
     if (!tracedAnswer) FAIL(tracedAnswer.error().toString());
     options.bounceCache = 32;
+    options.bounceLead = true;     // the first pass ends in it too, past its first quarter
+    options.allotByCells = true;   // and the added passes are shared out by the neighbours' noise
     auto cached = (*renderer)->bakeSplitOnDevice(*rayBuffer, kCount, 0.0, options);
     if (!cached) FAIL(cached.error().toString());
     auto cachedAnswer = (*renderer)->combineBake(*cached, *rayBuffer);

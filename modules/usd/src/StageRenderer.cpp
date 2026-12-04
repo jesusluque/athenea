@@ -1886,7 +1886,8 @@ Result<gpu::Buffer> StageRenderer::bakeGroupsOnDevice(const gpu::Buffer& rays, u
 }
 
 Result<void> allotBakePasses(gpu::ShaderLibrary& library, const gpu::Buffer& sums, uint32_t count,
-                             uint32_t coefficients, const BakeOptions& options, gpu::Buffer& allot) {
+                             uint32_t coefficients, const BakeOptions& options, gpu::Buffer& allot,
+                             const BakeAllotCells* cells) {
     if (count == 0 || !sums.valid() || !allot.valid() || allot.bytes() < uint64_t{count} * 4) {
         return Error(ErrorCode::InvalidArgument, "bake: no sums to weigh, or no room for the allotment");
     }
@@ -1935,6 +1936,41 @@ Result<void> allotBakePasses(gpu::ShaderLibrary& library, const gpu::Buffer& sum
     };
     gpu::CommandBatch batch(device);
     weigh->dispatch(batch, {groups * 256, 1, 1}, bind);
+    if (cells != nullptr && cells->rays != nullptr && cells->side > 0 && cells->cell > 0.0F) {
+        // Each gaussian's worth made its neighbours' (BakeAllotCells), and
+        // the workgroups' sums made again from what that left.
+        const uint64_t cellsIn = uint64_t{6} * cells->side * cells->side * cells->side;
+        auto gathered = make(cellsIn * 4, 4, "bake.weighGathered");
+        if (!gathered) return std::move(gathered).error();
+        auto gather = gpu::ComputeKernel::create(library, "athenea/usd/bake_cache", "bakeWeighGather");
+        if (!gather) return std::move(gather).error();
+        auto spread = gpu::ComputeKernel::create(library, "athenea/usd/bake_cache", "bakeWeighSpread");
+        if (!spread) return std::move(spread).error();
+        auto again = kernel("bakeWeighSum");
+        if (!again) return std::move(again).error();
+        const auto bindCells = [&](rhi::ShaderCursor cursor) {
+            cursor["sums"].setBinding(sums.rhi());
+            cursor["rays"].setBinding(cells->rays->rhi());
+            cursor["gathered"].setBinding(gathered->rhi());
+            cursor["cells"].setBinding(sums.rhi());
+            cursor["weights"].setBinding(weights->rhi());
+            cursor["params"]["count"].setData(count);
+            cursor["params"]["coefficients"].setData(coefficients);
+            cursor["params"]["side"].setData(cells->side);
+            cursor["params"]["cell"].setData(cells->cell);
+            cursor["params"]["minX"].setData(cells->min[0]);
+            cursor["params"]["minY"].setData(cells->min[1]);
+            cursor["params"]["minZ"].setData(cells->min[2]);
+        };
+        batch.encoder()->clearBuffer(gathered->rhi(), 0, cellsIn * 16);
+        batch.markDirty();
+        gather->dispatch(batch, {count, 1, 1}, bindCells);
+        spread->dispatch(batch, {count, 1, 1}, bindCells);
+        again->dispatch(batch, {groups * 256, 1, 1}, bind);
+        total->dispatch(batch, {256, 1, 1}, bind);
+        share->dispatch(batch, {count, 1, 1}, bind);
+        return batch.submit(true);
+    }
     total->dispatch(batch, {256, 1, 1}, bind);
     share->dispatch(batch, {count, 1, 1}, bind);
     return batch.submit(true);
@@ -2123,6 +2159,7 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
                     cursor["rays"].setBinding(rays.rhi());
                     cursor["gathered"].setBinding(gathered->rhi());
                     cursor["cells"].setBinding(cells->rhi());
+                    cursor["weights"].setBinding(gathered->rhi());   // not used by these two
                     cursor["params"]["count"].setData(count);
                     cursor["params"]["coefficients"].setData(coefficients);
                     cursor["params"]["side"].setData(cacheSide);
@@ -2166,7 +2203,26 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     if (options.extraSamples > 0 && options.passSamples > 0 && options.maxPasses > 0) {
         // WHERE THE REST OF THE BUDGET GOES. Each gaussian weighed from its
         // first pass, the weights summed, and its share in whole passes.
-        ATHENEA_TRY(allotBakePasses(library, split.sums, count, coefficients, options, split.allot));
+        BakeAllotCells allotCells;
+        if (options.allotByCells) {
+            auto box = bounds();
+            if (!box) return std::move(box).error();
+            if (box->has_value()) {
+                const scene::Bounds& b = **box;
+                float widest = 0.0F;
+                for (int k = 0; k < 3; ++k) {
+                    widest = std::max(widest, b.max[k] - b.min[k]);
+                }
+                allotCells.rays = &rays;
+                allotCells.side = std::clamp(options.bounceCache > 0 ? options.bounceCache : 96u, 8u, 256u);
+                allotCells.cell = widest > 0.0F ? widest / static_cast<float>(allotCells.side - 1) : 1.0F;
+                for (size_t k = 0; k < 3; ++k) {
+                    allotCells.min[k] = b.min[k] - 0.5F * allotCells.cell;
+                }
+            }
+        }
+        ATHENEA_TRY(allotBakePasses(library, split.sums, count, coefficients, options, split.allot,
+                                    allotCells.rays != nullptr ? &allotCells : nullptr));
         if (options.bounceCache > 0) {
             ATHENEA_TRY(gatherCache());
         }

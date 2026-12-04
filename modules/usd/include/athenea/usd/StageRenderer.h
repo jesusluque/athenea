@@ -163,6 +163,10 @@ struct BakeOptions {
     /// traced whole and the cache gathered from it for the rest, then
     /// gathered again from the whole pass for the extra ones.
     bool     bounceLead = false;
+    /// THE ADDED PASSES GO WHERE A GAUSSIAN'S NEIGHBOURS ARE NOISY, its own
+    /// noise left out (BakeAllotCells): off, each gaussian's own variance
+    /// decides, as it did.
+    bool     allotByCells = false;
     /// SEEN FROM ONE PLACE (`mesh2splat --bake-toward`): every path of a
     /// gaussian that faces it looks from a point within `towardRadius` of
     /// `towardPoint` (world units), with the whole material -- its polish
@@ -202,8 +206,20 @@ struct BakeSplit {
 /// `options.extraSamples * count` paths in passes of `options.passSamples`,
 /// in proportion to sqrt(relative variance / cost) and at most
 /// `options.maxPasses`. Kernels throughout (`athenea/usd/bake_resolve`).
+/// The cells a gaussian's worth is taken from for `allotBakePasses`: its
+/// neighbours' in the cell it stands in, its own left out, so the paths it
+/// is given do not depend on the paths it took. `rays` are the bake's (three
+/// float4 a point); the cubes are athenea/usd/bake_cache's.
+struct BakeAllotCells {
+    const gpu::Buffer*   rays = nullptr;
+    uint32_t             side = 0;
+    float                cell = 0.0F;
+    std::array<float, 3> min{0.0F, 0.0F, 0.0F};
+};
+
 [[nodiscard]] Result<void> allotBakePasses(gpu::ShaderLibrary& library, const gpu::Buffer& sums, uint32_t count,
-                                           uint32_t coefficients, const BakeOptions& options, gpu::Buffer& allot);
+                                           uint32_t coefficients, const BakeOptions& options, gpu::Buffer& allot,
+                                           const struct BakeAllotCells* cells = nullptr);
 
 class StageRenderer {
 public:

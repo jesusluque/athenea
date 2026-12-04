@@ -28257,9 +28257,29 @@ costs 5 % of the mean and, smoothed, a third more error than the same
 paths shared evenly; unsmoothed the two are level. The default is left as
 it was.
 
-Not done: the allotment made from the neighbourhood's variance, or half of
-it shared evenly; choosing between 64 + 128 by variance and one pass of
-128 on more than one scene.
+**The added passes go where a gaussian's neighbours are noisy.** A
+gaussian's worth is now the root of the mean of its cell's others'
+weights squared, its own left out (`BakeAllotCells`,
+`bakeWeighGather` / `bakeWeighSpread` in athenea/usd/bake_cache, the bounce
+cache's cubes): the paths it is given no longer depend on the paths it
+took (Kirk and Arvo 1991). The pawn, 64 + 128, against 1024 unfiltered:
+
+| allotment | mean | relMSE | relMSE sigma 2 |
+|---|---|---|---|
+| by each gaussian's own variance | 0.904 | 0.0501 | 0.0214 |
+| by its neighbours' | 0.961 | 0.0521 | 0.0157 |
+| one pass of 192 (the same paths, shared evenly) | 0.963 | 0.0502 | 0.0143 |
+
+The Reflex scene (435,658 gaussians), the defaults of 128 + 128 by each
+gaussian's own variance against one pass: 0.947, 0.0299, 0.0119 by
+variance; 0.974, 0.0301, 0.0102 for one pass of 256; 0.969, 0.0341, 0.0122
+for 192; 0.967, 0.0401, 0.0151 for 128.
+
+Not done: the Reflex scene with the neighbours' allotment; whether sharing
+by variance earns its passes over an even pass once the bake is filtered
+(on the pawn it does not: level in the mean, a tenth behind smoothed) --
+a scene whose noise lies in regions wider than the filter reaches is where
+it would.
 
 **What is left outside the bake** (`m2s.*`, `export.*`, `texture.*` under
 `ATHENEA_PHASE_TIMES`): the stage read and the meshes packed 0.3 to 1.0 s,
