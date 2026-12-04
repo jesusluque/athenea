@@ -118,7 +118,7 @@ public:
     [[nodiscard]] slang::ISession* slangSession() const noexcept { return session_.get(); }
     /// Where Slang's binary modules are kept between runs (ShaderLibrary
     /// writes them, the session's first search path reads them); empty where
-    /// the shader cache is off or ATHENEA_MODULE_CACHE is 0.
+    /// ATHENEA_MODULE_CACHE is not 1 (the default) or the shader cache is off.
     [[nodiscard]] const std::filesystem::path& moduleCache() const noexcept { return moduleCache_; }
 
     /// The directories Slang searches, in order, engine shaders first.

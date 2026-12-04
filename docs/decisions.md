@@ -28103,6 +28103,29 @@ compiles every program again (the option is in slang-rhi's key), and a run
 after the machine has sat idle for half a minute took 6.4 and 7.4 s to put
 the stage on the device, with the cache or without: not looked into.
 
+**The binary modules are an experiment, off unless asked for.** The whole
+suites, run for the first time with them (the conversions above load few
+modules; a suite loads most of them in one process), failed: technique 2
+of 64 with "ambiguous reference to 'AtheneaRay'", usd with a crash drawing
+a mesh -- and that test passes with `ATHENEA_MODULE_CACHE=0`. The folder
+had binaries older than shaders edited since, so it was renamed after a
+digest of every shader file's path and text (a changed file starts an
+empty folder; another set's goes after three days unwritten). With a
+folder just made that way the usd suite failed 169 of its 189 cases, every
+one "ambiguous reference" or "ambiguous call" to names a module brought
+twice: Slang had the module once from its binary and once from its source.
+So `ATHENEA_MODULE_CACHE=1` turns them on and nothing does by default; with
+them off technique passes 64 of 64, material 16 of 16, usd 186 of 189 and
+aofx 24 of 26. The pawn's conversion is then without the 5 s they gave it.
+
+Not done: why a module is loaded both ways (which import finds its binary
+stale while another does not), and whether every module precompiled in one
+go before any is used avoids it; the three usd cases and the aofx one that
+fail with them off (a DistantLight's irradiance at no bounces off by 0.94
+and 1.00, a skinned cloud's zonal transfer, a cloud's shadow map at p99 26
+for 8, and the two zonal lobes) run on the commit before this work, to
+know whose they are.
+
 **The added passes' bounces end in what the first pass found.** The path
 tracer already had a cache of what a bounce meets
 (`PathSettings::sceneCache`, a cube of cells riding after the planes of its

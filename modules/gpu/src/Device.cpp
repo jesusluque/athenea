@@ -2,6 +2,9 @@
 #include "athenea/gpu/Device.h"
 
 #if defined(__APPLE__)
+#include <chrono>
+#include <iterator>
+#include <fstream>
 #include <TargetConditionals.h>
 #endif
 #include <algorithm>
@@ -289,8 +292,70 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
         // module it loads, seconds of a short run. Slang's binary modules
         // are kept beside it (a folder a backend, below), read back while
         // they are up to date with their sources, which Slang checks.
-        if (platform::env("ATHENEA_MODULE_CACHE") != "0") {
-            device->moduleCache_ = directory / "modules";
+        // A FOLDER A SET OF SOURCES. A binary whose source changed is found
+        // stale by Slang and compiled again, but a process that then holds
+        // some modules from binaries and others from their sources was seen
+        // to fail -- "ambiguous reference" to a type two of them brought, and
+        // a crash drawing a mesh -- once shaders had been edited under a
+        // folder of binaries. So the folder is named by a digest of every
+        // shader file's path and text: a changed file anywhere starts an
+        // empty folder, the binaries in one folder were all made from the
+        // sources that are there, and another set's folder is removed once it
+        // has gone unwritten for three days.
+        // OFF UNLESS ASKED FOR (ATHENEA_MODULE_CACHE=1). A process that loads
+        // few modules -- a conversion -- gains seconds from it; one that
+        // loads many -- the test suites -- was seen to load a module twice,
+        // once from its binary and once from its source, and fail on every
+        // name the two brought ("ambiguous reference"), 169 of 189 cases of
+        // the usd suite with a folder just made. Until that is understood
+        // it is an experiment, not a default.
+        if (platform::env("ATHENEA_MODULE_CACHE") == "1") {
+            uint64_t digest = 14695981039346656037ULL;
+            const auto mix = [&](const char* bytes, size_t count) {
+                for (size_t k = 0; k < count; ++k) {
+                    digest = (digest ^ static_cast<unsigned char>(bytes[k])) * 1099511628211ULL;
+                }
+            };
+            std::error_code ec;
+            for (const std::string& root : device->searchPaths_) {
+                std::vector<std::filesystem::path> files;
+                for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end;
+                     it.increment(ec)) {
+                    if (it->is_regular_file(ec) && it->path().extension() == ".slang") {
+                        files.push_back(it->path());
+                    }
+                }
+                std::sort(files.begin(), files.end());
+                for (const std::filesystem::path& file : files) {
+                    const std::string relative = std::filesystem::relative(file, root, ec).generic_string();
+                    mix(relative.data(), relative.size());
+                    std::ifstream in(file, std::ios::binary);
+                    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                    mix(text.data(), text.size());
+                    mix("\0", 1);
+                }
+            }
+            const std::filesystem::path all = directory / "modules";
+            const std::string own = std::format("{:016x}", digest);
+            std::filesystem::create_directories(all / own, ec);
+            for (std::filesystem::directory_iterator it(all, ec), end; !ec && it != end; it.increment(ec)) {
+                // Another set's folder goes once nothing has written to it
+                // for three days: two builds of the engine on one machine
+                // keep theirs side by side meanwhile.
+                const std::string name = it->path().filename().string();
+                if (name == own) {
+                    continue;
+                }
+                std::error_code when;
+                const auto written = std::filesystem::last_write_time(it->path(), when);
+                const bool ours = name.size() == 16 && name.find_first_not_of("0123456789abcdef") == std::string::npos;
+                if (!ours || when ||
+                    std::filesystem::file_time_type::clock::now() - written > std::chrono::hours(72)) {
+                    std::error_code gone;
+                    std::filesystem::remove_all(it->path(), gone);
+                }
+            }
+            device->moduleCache_ = all / own;
         }
     }
     const std::filesystem::path moduleCacheRoot = device->moduleCache_;
