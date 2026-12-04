@@ -28330,7 +28330,34 @@ towards nothing where they are noise, and its constant term stays"): a matt
 floor under an even dome, 16 paths, 1024 gaussians -- none whose constant
 term moved, none with a band grown, all with a band shrunk.
 
-Not done: the noise of each band measured from the paths in two halves,
+**What a budget of paths buys now.** The pawn against 4096 paths
+unfiltered, first pass + added passes (a session in which the machine ran
+warm: the first pass of 64 took 2.7 - 3.0 s where it takes 1.8 s cool):
+
+| paths | bake (first + added) | mean | relMSE | relMSE sigma 2 |
+|---|---|---|---|---|
+| 128 + 128 (the default) | 10.6 s | 0.961 | 0.0309 | 0.0074 |
+| 64 + 128 | 8.3 s | 0.960 | 0.0345 | 0.0083 |
+| 64 + 64 | 5.4 s | 0.957 | 0.0397 | 0.0099 |
+| 64 + 32 | 4.3 s | 0.954 | 0.0447 | 0.0118 |
+| 64 | 2.8 s | 0.950 | 0.0514 | 0.0143 |
+| 32 + 32 | 3.2 s | 0.945 | 0.0565 | 0.0170 |
+| 32 | 1.6 s | 0.938 | 0.0680 | 0.0224 |
+| 64 + 128 as the night began | 10.0 s | 0.722 | 0.0850 | 0.0814 |
+
+Thirty-two paths now read nearer the reference than 192 did. The defaults
+(`--bake-samples 128`, `--bake-extra 128`) are left for their owner to
+lower: 64 + 64 halves the bake for a third more error than 128 + 128.
+
+The eleven materials' documents, made side by side, take 0.5 to 0.69 s
+each where one alone takes 0.14: HdMtlx's copy of the standard library
+into each is allocation the workers contend for. The library's own first
+load is 0.1 s, in the first material's sync.
+
+Not done: the documents made without that copy (`setDataLibrary`, which
+needs HdMtlx's function copied here); a budget chosen from the noise the
+first pass shows (one decision after it, against a target); the noise of
+each band measured from the paths in two halves,
 which needs no model and no factor; a metal's band checked on its own.
 
 A bake of `--bake-bounces 0` is not a measure of the direct light's noise:
