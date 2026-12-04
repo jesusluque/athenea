@@ -28295,9 +28295,43 @@ bake at degree 1 and 0, drawn against the degree-2 bake of 1024 paths:
 degree 2 reads relMSE 0.0526 and 0.0156 smoothed, degree 1 0.0448 and
 0.0114, degree 0 0.0539 and 0.0147. At 64 + 128 paths the five
 coefficients of the second band carry more noise than light on this scene
-(marble, a checker, three small metals): a fit that shrinks a band towards
-nothing where it is not told from its noise would keep what degree 1 gains
-without losing the metals' second band. Not done.
+(marble, a checker, three small metals).
+
+**A band is shrunk where the paths do not tell it from their noise.**
+`bakeCombine` holds each band above the first, gaussian by gaussian,
+against the noise its paths leave in a coefficient -- the constant term
+squared, times E[L^2] / E[L]^2 of the paths' luminance, over their count,
+from the sums the bake already keeps -- and shrinks it by James and
+Stein's estimator, positive part: 1 - (d - 2) noise / power, d the band's
+components. The constant term is never shrunk. `--bake-band-shrink` scales
+the noise (`BakeOptions::bandShrink`, 0 for none); 0.15 by default, found
+on the pawn: the count of paths overstates the noise of directions laid on
+a sequence, and of light the filter has already smoothed.
+
+Against a bake of 4096 paths unfiltered -- the references of 1024 above
+share their first paths, sequence and seed, with what was measured against
+them, which flattered a bake of 1024 and hid this gain there:
+
+| the pawn | relMSE | relMSE sigma 2 |
+|---|---|---|
+| 64 + 128 paths, every band as fitted | 0.0428 | 0.0129 |
+| baked at degree 1 | 0.0355 | 0.0086 |
+| shrunk, 0.08 | 0.0342 | 0.0083 |
+| shrunk, 0.15 | 0.0345 | 0.0081 |
+| shrunk, 0.25 | 0.0348 | 0.0081 |
+| shrunk, 0.5 | 0.0378 | 0.0088 |
+| 1024 paths, every band as fitted | 0.0208 | 0.0045 |
+| 1024 paths, shrunk 0.15 | 0.0203 | 0.0041 |
+| the bake as the night began (mean 0.722) | 0.0850 | 0.0814 |
+
+The Reflex scene, 128 + 128, against its 1024 unfiltered: 0.0309 and
+0.0107 as fitted, 0.0258 and 0.0082 shrunk. Tested ("a bake's bands shrink
+towards nothing where they are noise, and its constant term stays"): a matt
+floor under an even dome, 16 paths, 1024 gaussians -- none whose constant
+term moved, none with a band grown, all with a band shrunk.
+
+Not done: the noise of each band measured from the paths in two halves,
+which needs no model and no factor; a metal's band checked on its own.
 
 A bake of `--bake-bounces 0` is not a measure of the direct light's noise:
 its paths cannot go on, so the lights are sampled by their image alone and

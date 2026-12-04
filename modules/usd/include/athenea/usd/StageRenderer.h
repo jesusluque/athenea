@@ -168,6 +168,10 @@ struct BakeOptions {
     /// noise left out (BakeAllotCells): off, each gaussian's own variance
     /// decides, as it did.
     bool     allotByCells = false;
+    /// THE BANDS ABOVE THE FIRST SHRUNK WHERE THE PATHS DO NOT TELL THEM FROM
+    /// THEIR NOISE (bakeCombine): how many times the noise a band is held
+    /// against. 0: every band kept as fitted.
+    float    bandShrink = 0.0F;
     /// SEEN FROM ONE PLACE (`mesh2splat --bake-toward`): every path of a
     /// gaussian that faces it looks from a point within `towardRadius` of
     /// `towardPoint` (world units), with the whole material -- its polish
@@ -198,6 +202,7 @@ struct BakeSplit {
     double firstMs = 0.0;
     double extraMs = 0.0;
     double fitMs = 0.0;
+    float  bandShrink = 0.0F;  ///< BakeOptions::bandShrink, for combineBake
     double cacheMs = 0.0;      ///< the bounce cache gathered (BakeOptions::bounceCache)
     uint32_t cacheSide = 0;    ///< its cells an axis; 0: none
 };

@@ -8104,6 +8104,90 @@ TEST_CASE("a bake whose extra passes end their bounces in the first pass's light
     CHECK(got[1] <= kCount / 100);
 }
 
+// A BAND THE PATHS DO NOT TELL FROM THEIR NOISE IS SHRUNK, AND THE LIGHT WHOLE
+// IS NOT.
+//
+// `BakeSplit::bandShrink` (BakeOptions::bandShrink): bakeCombine holds each
+// band above the first against the noise its paths leave in it and shrinks
+// it by James and Stein's estimator. The same split combined without and
+// with: no gaussian's constant term may move, no band may grow, and on a
+// matt floor under an even dome with sixteen paths -- bands that are
+// nothing but noise -- most must shrink.
+TEST_CASE("a bake's bands shrink towards nothing where they are noise, and its constant term stays",
+          "[usd][gpu][mesh][bake][shrink]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const gpu::Caps& caps = gpu->device->caps();
+    if (!caps.accelerationStructure || !(caps.rayQuery || caps.rayTracing)) {
+        SKIP("needs ray tracing");
+    }
+    const fs::path path = scratch("bake_shrink.usda");
+    {
+        std::ofstream out(path);
+        out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+               "def Mesh \"Floor\"\n{\n"
+               "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+               "    point3f[] points = [(-4, -4, 0), (4, -4, 0), (4, 4, 0), (-4, 4, 0)]\n"
+               "    normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (interpolation = \"vertex\")\n"
+               "    uniform token subdivisionScheme = \"none\"\n}\n"
+               "def Mesh \"Wall\"\n{\n"
+               "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+               "    point3f[] points = [(-4, 0.5, 0), (4, 0.5, 0), (4, 0.5, 4), (-4, 0.5, 4)]\n"
+               "    normal3f[] normals = [(0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (interpolation = \"vertex\")\n"
+               "    uniform token subdivisionScheme = \"none\"\n}\n"
+               "def DomeLight \"Sky\"\n{\n    float inputs:intensity = 1\n}\n";
+    }
+    constexpr uint32_t kCount = 1024;
+    std::vector<float> rays(size_t{kCount} * 12, 0.0F);
+    for (uint32_t k = 0; k < kCount; ++k) {
+        float* ray = rays.data() + size_t{k} * 12;
+        ray[0] = -3.5F + 7.0F * (static_cast<float>(k % 32) + 0.5F) / 32.0F;
+        ray[1] = 0.4F - 4.0F * (static_cast<float>(k / 32) + 0.5F) / 32.0F;
+        ray[3] = 1.0e-3F;
+        ray[6] = 1.0F;
+    }
+    gpu::Device& device = *gpu->device;
+    gpu::BufferDesc desc;
+    desc.bytes = rays.size() * sizeof(float);
+    desc.elementBytes = 16;
+    desc.label = "test.rays";
+    auto rayBuffer = gpu::Buffer::create(device, desc, rays.data());
+    REQUIRE(rayBuffer);
+    auto check = gpu::ComputeKernel::create(*gpu->library, "athenea/test/bake_split_check", "shrinkCheck");
+    REQUIRE(check);
+    auto renderer = usd::StageRenderer::open(path, gpu->device);
+    if (!renderer) FAIL(renderer.error().toString());
+    usd::BakeOptions options;
+    options.samples = 16;
+    options.bounces = 2;
+    options.degree = 2;
+    auto split = (*renderer)->bakeSplitOnDevice(*rayBuffer, kCount, 0.0, options);
+    if (!split) FAIL(split.error().toString());
+    auto kept = (*renderer)->combineBake(*split, *rayBuffer);
+    if (!kept) FAIL(kept.error().toString());
+    split->bandShrink = 0.15F;
+    auto shrunk = (*renderer)->combineBake(*split, *rayBuffer);
+    if (!shrunk) FAIL(shrunk.error().toString());
+    gpu::Buffer counts = test::uintBuffer(device, 4, "counts");
+    {
+        gpu::CommandBatch batch(device);
+        check->dispatch(batch, {kCount, 1, 1}, [&](rhi::ShaderCursor cursor) {
+            cursor["guides"].setBinding(kept->rhi());
+            cursor["sums"].setBinding(shrunk->rhi());
+            cursor["allot"].setBinding(counts.rhi());
+            cursor["counts"].setBinding(counts.rhi());
+            cursor["check"]["count"].setData(kCount);
+        });
+        REQUIRE(batch.submit(true));
+    }
+    uint32_t got[3] = {0, 0, 0};
+    REQUIRE(counts.read(device, 0, sizeof(got), got));
+    std::printf("  of %u gaussians: %u whose constant term moved, %u a band of which grew, %u a band of which shrank\n",
+                kCount, got[0], got[1], got[2]);
+    CHECK(got[0] == 0);
+    CHECK(got[1] == 0);
+    CHECK(got[2] > kCount / 2);
+}
+
 // THE EXTRA PATHS GO WHERE THE NOISE IS.
 //
 // `allotBakePasses` shares a budget out by sqrt(relative variance / cost). On

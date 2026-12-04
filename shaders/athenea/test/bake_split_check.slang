@@ -13,6 +13,11 @@
 //
 // allotHalves: the passes allotted to each half, summed. counts[0] the first
 // half's, counts[1] the second's.
+//
+// shrinkCheck: two answers of nine coefficients a gaussian, `guides` the one
+// combined with no shrinking and `sums` the one with (bakeCombine's bands).
+// counts[0]: gaussians whose constant term moved; counts[1]: gaussians a
+// band of which grew; counts[2]: gaussians a band of which shrank.
 module bake_split_check;
 
 struct SplitCheckParams {
@@ -67,4 +72,34 @@ void allotHalves(uint3 tid: SV_DispatchThreadID) {
         return;
     }
     InterlockedAdd(counts[k < check.count / 2 ? 0 : 1], allot[k]);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void shrinkCheck(uint3 tid: SV_DispatchThreadID) {
+    const uint k = tid.x;
+    if (k >= check.count) {
+        return;
+    }
+    if (any(abs(guides[k * 9].rgb - sums[k * 9].rgb) > 1.0e-6 * abs(guides[k * 9].rgb) + 1.0e-9)) {
+        InterlockedAdd(counts[0], 1u);
+    }
+    bool grew = false;
+    bool shrank = false;
+    for (uint band = 1; band < 3; ++band) {
+        float kept = 0.0;
+        float shrunk = 0.0;
+        for (uint j = band * band; j < (band + 1) * (band + 1); ++j) {
+            kept += dot(guides[k * 9 + j].rgb, guides[k * 9 + j].rgb);
+            shrunk += dot(sums[k * 9 + j].rgb, sums[k * 9 + j].rgb);
+        }
+        grew = grew || shrunk > kept * (1.0 + 1.0e-5) + 1.0e-12;
+        shrank = shrank || shrunk < kept * (1.0 - 1.0e-5);
+    }
+    if (grew) {
+        InterlockedAdd(counts[1], 1u);
+    }
+    if (shrank) {
+        InterlockedAdd(counts[2], 1u);
+    }
 }

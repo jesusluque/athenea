@@ -247,6 +247,7 @@ struct Options {
     uint32_t                 bakePassSamples = 64;
     uint32_t                 bakeBounceCache = 96;
     bool                     bakeTraceFirstPass = false;
+    double                   bakeBandShrink = 0.15;
     /// A-TROUS PASSES of the splat bake filter (0: none), over the whole
     /// light unless `bakeFilterIndirectOnly`.
     uint32_t                 bakeFilter = 3;
@@ -3180,6 +3181,10 @@ void addMesh2Splat(CLI::App& app) {
     cmd->add_flag("--bake-trace-first-pass", o->bakeTraceFirstPass,
                   "--bake-bounce-cache: trace every bounce of the whole first pass; without it only its first "
                   "sixteenth is (four paths at least), and the rest end in the cache gathered from that");
+    cmd->add_option("--bake-band-shrink", o->bakeBandShrink,
+                    "the harmonics above the first are shrunk where the paths do not tell them from their noise: "
+                    "how many times that noise a band is held against (0: every band kept as fitted)")
+        ->check(CLI::Range(0.0, 16.0));
     cmd->add_option("--bake-pass-samples", o->bakePassSamples, "paths a gaussian in each adaptive pass")
         ->check(CLI::Range(1u, 4096u));
     cmd->add_option("--bake-filter", o->bakeFilter,
@@ -3554,6 +3559,7 @@ void addMesh2Splat(CLI::App& app) {
                     bake.bounceCache = o->bakeBounceCache;
                     bake.bounceLead = !o->bakeTraceFirstPass;
                     bake.allotByCells = true;
+                    bake.bandShrink = static_cast<float>(o->bakeBandShrink);
                     if (o->bakeToward.size() == 3) {
                         bake.toward = true;
                         bake.towardPoint = {o->bakeToward[0], o->bakeToward[1], o->bakeToward[2]};

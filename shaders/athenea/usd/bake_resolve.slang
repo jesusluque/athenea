@@ -50,7 +50,7 @@ struct ResolveParams {
     uint  maxPasses;      ///< bakeAllot: no gaussian gets more
     float budgetPasses;   ///< bakeAllot: extra passes to share out, over all of them
     float meanFloor;      ///< bakeWeigh: a mean below this is weighed as this, so black is not infinitely noisy
-    uint  pad0;
+    float shrink;         ///< bakeCombine: the bands above the first shrunk by this many times their noise; 0: not
     uint  pad1;
 };
 
@@ -312,6 +312,39 @@ void bakeCombine(uint3 tid: SV_DispatchThreadID) {
     bakeEncodeBetween(whole, count, facingOf(k), float3(-1.0e30), float3(1.0e30));
     bakeEncode(c, count, facingOf(k), brightest.xyz);
     c[0] = max(whole[0], float3(0.0));
+    // A BAND THE PATHS DO NOT TELL FROM THEIR NOISE IS SHRUNK TOWARDS NOTHING,
+    // gaussian by gaussian (James and Stein's estimator, its positive part,
+    // a band at a time). A coefficient above the first is a sum of the
+    // paths' light against a harmonic that averages nothing, so its noise is
+    // the paths' second moment over their count -- the constant term
+    // squared, times E[L^2] / E[L]^2, over n -- whatever light there is to
+    // find; with a few hundred paths that is more than the second band holds
+    // on a matt surface (measured: the pawn baked at degree 1 read nearer
+    // the 1024-path bake of degree 2 than degree 2 did). A band that stands
+    // clear of it -- a metal's, a highlight's -- is left as it is. The
+    // constant term is never touched: the gaussian's light whole is the
+    // estimate that must not move.
+    if (params.shrink > 0.0 && count > 1) {
+        const float4 moments = sums[at + 2 * count + 1];
+        const float cross = sums[at + 2 * count + 2].x;
+        const float meanLight = (moments.x + moments.z) / n;
+        const float squares = (moments.y + moments.w + 2.0 * cross) / n;
+        const float spread = meanLight > 1.0e-12 ? squares / (meanLight * meanLight) : 1.0;
+        const float noise = params.shrink * dot(c[0], c[0]) / 3.0 * spread / n;   // a component's, squared
+        for (uint band = 1; band * band < count; ++band) {
+            const uint first = band * band;
+            const uint last = min((band + 1) * (band + 1), count);
+            float power = 0.0;
+            for (uint j = first; j < last; ++j) {
+                power += dot(c[j], c[j]);
+            }
+            const float d = float((last - first) * 3);
+            const float keep = power > 0.0 ? max(1.0 - (d - 2.0) * noise / power, 0.0) : 0.0;
+            for (uint j = first; j < last; ++j) {
+                c[j] *= keep;
+            }
+        }
+    }
     for (uint j = 0; j < count; ++j) {
         float3 value = c[j];
         if (j == 0) {

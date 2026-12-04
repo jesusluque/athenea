@@ -2024,6 +2024,7 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     };
     BakeSplit split;
     split.count = count;
+    split.bandShrink = options.bandShrink;
     split.coefficients = coefficients;
     auto sums = make(uint64_t{count} * entries, 16, "bake.sums");
     if (!sums) return std::move(sums).error();
@@ -2326,6 +2327,7 @@ Result<gpu::Buffer> StageRenderer::combineBake(const BakeSplit& split, const gpu
         cursor["answer"].setBinding(answer->rhi());
         cursor["params"]["count"].setData(split.count);
         cursor["params"]["coefficients"].setData(split.coefficients);
+        cursor["params"]["shrink"].setData(split.bandShrink);
     });
     ATHENEA_TRY(batch.submit(true));
     return std::move(*answer);
