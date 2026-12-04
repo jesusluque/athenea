@@ -63,6 +63,29 @@ void materialLevelCheck(uint3 tid: SV_DispatchThreadID) {
     counts[1] = params.width * params.height * 4;
 }
 
+/// Level 0 of a Radiance picture's texture against the pattern taken as its
+/// file's bytes -- three mantissas and the exponent they share, m 2^(e - 136),
+/// nothing where the exponent is 0 -- v up as above. counts[0]: components
+/// off by more than a millionth of what they should be.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void materialRadianceCheck(uint3 tid: SV_DispatchThreadID) {
+    uint wrong = 0;
+    for (uint y = 0; y < params.height; ++y) {
+        for (uint x = 0; x < params.width; ++x) {
+            const float4 got = level.Load(int3(int(x), int(y), 0));
+            const uint fileRow = params.height - 1 - y;
+            const uint e = patternByte(x, fileRow, 3);
+            for (uint c = 0; c < 3; ++c) {
+                const float want = e == 0u ? 0.0 : float(patternByte(x, fileRow, c)) * ldexp(1.0, int(e) - 136);
+                wrong += abs(got[c] - want) > 1.0e-6 * want ? 1u : 0u;
+            }
+        }
+    }
+    counts[0] = wrong;
+    counts[1] = params.width * params.height * 3;
+}
+
 /// A level's mean, decoded from sRGB when asked (colour 0: raw, 1: sRGB).
 [shader("compute")]
 [numthreads(1, 1, 1)]

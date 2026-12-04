@@ -28219,7 +28219,10 @@ to read, 19 ms on the device, and the light images' 0.8 - 1.4 s is 0.05 s.
 The first try of this read the file through an ifstream opened at its end
 and showed no gain; with fread it does. The Reflex frame rasterised and
 its 16-path trace are the same to the bit. What the reader refuses (rows
-not top first, the old run-length coding, XYZE) goes to Hio as before.
+not top first, the old run-length coding, XYZE) goes to Hio as before. Tested
+(`athenea_material_tests`, "a Radiance picture's mantissas and exponents
+come back as the light they are"): a pattern no run fits and one colour
+that is all runs, 301 x 23, every component the file's.
 
 Not done: the tenth still missing at 64 paths; the same sequence for a
 transfer's whole-sphere directions (`bakeSphereDirection` keeps its grid);

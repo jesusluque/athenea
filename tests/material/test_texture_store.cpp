@@ -4,6 +4,7 @@
 // view and averaged as light down its mips, UDIM tiles found by uv.
 #include "../gpu/GpuTest.h"
 
+#include <fstream>
 #include <catch2/catch_approx.hpp>
 
 #include <chrono>
@@ -183,6 +184,122 @@ TEST_CASE("a PNG comes back texel for texel, its sRGB decoded by its view and av
     CHECK(s[4] == Catch::Approx(code).margin(1e-5F));
     CHECK(s[3] == 1.0F);
     CHECK(s[11] == 0.0F);
+}
+
+// A RADIANCE PICTURE THROUGH THE ENGINE'S OWN READER.
+//
+// `io::readRadianceHdr` undoes the run-length coding and hands the texture
+// decode kernel a word a pixel; the kernel makes the floats. The pattern's
+// bytes are written as a .hdr here -- each row's four planes in runs where a
+// byte repeats and copied where it does not, which is all there is to the
+// coding -- and the texture must hold mantissa times 2^(exponent - 136) at
+// every texel: once for a pattern no run fits, once for one colour, which is
+// all runs.
+TEST_CASE("a Radiance picture's mantissas and exponents come back as the light they are", "[material][texture][hdr]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const uint32_t w = 301;
+    const uint32_t h = 23;
+    static gpu::ComputeKernel pattern = [&] {
+        auto made = gpu::ComputeKernel::create(*gpu->library, "athenea/test/material_textures", "materialPattern");
+        if (!made) FAIL(made.error().toString());
+        return std::move(*made);
+    }();
+    auto check = gpu::ComputeKernel::create(*gpu->library, "athenea/test/material_textures", "materialRadianceCheck");
+    REQUIRE(check);
+    const float grey[3] = {0.5F, 0.25F, 1.0F};
+    for (const float* colour : {static_cast<const float*>(nullptr), grey}) {
+        const auto bind = [&](rhi::ShaderCursor cursor) {
+            cursor["params"]["width"].setData(w);
+            cursor["params"]["height"].setData(h);
+            cursor["params"]["constant"].setData(uint32_t{colour != nullptr ? 1u : 0u});
+            cursor["params"]["colourR"].setData(colour != nullptr ? colour[0] : 0.0F);
+            cursor["params"]["colourG"].setData(colour != nullptr ? colour[1] : 0.0F);
+            cursor["params"]["colourB"].setData(colour != nullptr ? colour[2] : 0.0F);
+        };
+        const uint32_t words = w * h;
+        gpu::Buffer out = test::uintBuffer(*gpu->device, words, "pattern");
+        {
+            std::vector<uint32_t> zero(words, 0);
+            REQUIRE(out.write(*gpu->device, 0, uint64_t{words} * 4, zero.data()));
+        }
+        {
+            gpu::CommandBatch batch(*gpu->device);
+            pattern.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor cursor) {
+                cursor["words"].setBinding(out.rhi());
+                bind(cursor);
+            });
+            REQUIRE(batch.submit(true));
+        }
+        std::vector<uint32_t> pixels(words);
+        REQUIRE(out.read(*gpu->device, 0, uint64_t{words} * 4, pixels.data()));   // a file's contents: output
+        // The container: a header, then each row as its four planes in runs.
+        const fs::path file = scratch(colour != nullptr ? "one_colour.hdr" : "pattern.hdr");
+        {
+            std::string bytes = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " + std::to_string(h) + " +X " +
+                                std::to_string(w) + "\n";
+            for (uint32_t y = 0; y < h; ++y) {
+                bytes.push_back(2);
+                bytes.push_back(2);
+                bytes.push_back(static_cast<char>(w >> 8));
+                bytes.push_back(static_cast<char>(w & 0xFF));
+                for (uint32_t c = 0; c < 4; ++c) {
+                    const auto at = [&](uint32_t x) {
+                        return static_cast<char>((pixels[size_t{y} * w + x] >> (c * 8)) & 0xFF);
+                    };
+                    uint32_t x = 0;
+                    while (x < w) {
+                        uint32_t run = 1;
+                        while (x + run < w && run < 127 && at(x + run) == at(x)) {
+                            ++run;
+                        }
+                        if (run >= 3) {
+                            bytes.push_back(static_cast<char>(128 + run));
+                            bytes.push_back(at(x));
+                            x += run;
+                            continue;
+                        }
+                        // Copied bytes up to the next run of three, 128 at most.
+                        uint32_t n = 0;
+                        while (x + n < w && n < 128 &&
+                               !(x + n + 2 < w && at(x + n) == at(x + n + 1) && at(x + n) == at(x + n + 2))) {
+                            ++n;
+                        }
+                        bytes.push_back(static_cast<char>(n));
+                        for (uint32_t k = 0; k < n; ++k) {
+                            bytes.push_back(at(x + k));
+                        }
+                        x += n;
+                    }
+                }
+            }
+            std::ofstream written(file, std::ios::binary);
+            written.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        auto store = material::TextureStore::create(*gpu->library);
+        if (!store) FAIL(store.error().toString());
+        const uint32_t id = (*store)->request(file.string(), "raw");
+        auto loaded = (*store)->commit();
+        REQUIRE(loaded);
+        REQUIRE((*store)->info(id).loaded);
+        CHECK((*store)->info(id).width == w);
+        CHECK((*store)->info(id).height == h);
+        auto view = (*store)->slotTexture(0).view(0);
+        REQUIRE(view);
+        gpu::Buffer counts = test::uintBuffer(*gpu->device, 2, "counts");
+        gpu::CommandBatch batch(*gpu->device);
+        check->dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor cursor) {
+            cursor["level"].setBinding((*view).get());
+            cursor["counts"].setBinding(counts.rhi());
+            bind(cursor);
+        });
+        REQUIRE(batch.submit(true));
+        uint32_t c[2] = {};
+        REQUIRE(counts.read(*gpu->device, 0, sizeof(c), c));
+        std::printf("  %s: %u of %u components differ from the file's light\n",
+                    colour != nullptr ? "one colour, all runs" : "the pattern", c[0], c[1]);
+        CHECK(c[0] == 0);
+        CHECK(c[1] == w * h * 3);
+    }
 }
 
 TEST_CASE("a footprint filtered by its gradients and by the level they pick agree", "[material][texture]") {
