@@ -69,6 +69,7 @@ Se copia o enlaza el bundle en un directorio donde el host busque plugins OpenFX
 | `sky_rotation` | grados | `0` | alrededor del eje vertical del stage |
 | `sky_visible` | sí/no | sí | apagado deja el fondo transparente, para componer sobre una plancha; el cielo sigue iluminando |
 | `output` | `rgba`, `depth`, `P`, `CryptoObject00` … `02` | `rgba` | la capa que muestra en RGBA un host que no admite planos; `depth` es la z de vista en todos los canales |
+| `splat_view` | `light`, `albedo`, `roughness` … `materialRoughness` | `light` | un parámetro de las gaussianas dibujado en lugar de su luz (`athenea:splatView`); una nube que no se reilumina muestra solo su luz, su opacidad y su tamaño |
 
 **La cámara.** La matriz se construye como Nuke construye la de un nodo Camera: las rotaciones en el orden elegido y luego la traslación, mirando hacia −z con +y arriba. Los knobs de un nodo Camera (`translate`, `rotate`, `rot_order`, `focal`, `haperture`) se enlazan a estos por expresión, así que la nube se mueve con la cámara de la plancha. El nodo renderiza frames enteros, no tiles.
 

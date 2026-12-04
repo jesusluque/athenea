@@ -3349,6 +3349,7 @@ macOS `/Library/OFX/Plugins`, or a directory in `OFX_PLUGIN_PATH`.
 | `sky_rotation` | degrees | `0` | about the stage's up axis |
 | `sky_visible` | on/off | on | off leaves the background transparent, to merge over a plate; the sky still lights |
 | `output` | `rgba`, `depth`, `P`, `CryptoObject00` … `02` | `rgba` | the layer shown in RGBA by a host that takes no planes; `depth` is the view z in every channel |
+| `splat_view` | `light`, `albedo`, `roughness` … `materialRoughness` | `light` | a parameter of the gaussians drawn in place of their light (`athenea:splatView`, by the names `render` takes, §6); a cloud that is not relit shows only its light, opacity and size |
 
 The camera is built as Nuke builds a Camera node's: the rotations in the
 order chosen, then the translation, looking down −z with +y up. A Camera

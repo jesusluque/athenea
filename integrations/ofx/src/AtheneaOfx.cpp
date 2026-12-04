@@ -25,6 +25,11 @@
 // `sky` knob puts another image on all of them, turned by `sky_rotation`, and
 // `sky_visible` off keeps the background transparent for a comp while the sky
 // still lights.
+//
+// THE GAUSSIANS' PARAMETERS. `splat_view` draws one of them -- albedo,
+// normal, roughness, sky visibility... -- in place of their light, as
+// `athenea:splatView` does in the viewer: a frame of that channel, for a comp
+// to key or grade by.
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -56,7 +61,14 @@ constexpr const char* kSky = "sky";
 constexpr const char* kSkyRotation = "sky_rotation";
 constexpr const char* kSkyVisible = "sky_visible";
 constexpr const char* kOutput = "output";
+constexpr const char* kSplatView = "splat_view";
 constexpr const char* kOrders[] = {"XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"};
+/// What `splat_view` draws, by the names the server's `render` takes
+/// (athenea:splatView, in its order): `light` draws the light.
+constexpr const char* kSplatViews[] = {"light",  "albedo",  "roughness", "metallic",      "transmission", "ior",
+                                       "normal", "opacity", "size",      "skyVisibility", "bounce",       "openCells",
+                                       "emission", "field", "baked",     "materialRoughness"};
+constexpr int kSplatViewCount = static_cast<int>(sizeof(kSplatViews) / sizeof(kSplatViews[0]));
 
 /// A LAYER OF THE FRAME: its name as the server knows it ("" for the two the
 /// frame always carries), as a host shows it, and its channels.
@@ -164,6 +176,7 @@ public:
         skyRotation_ = fetchDoubleParam(kSkyRotation);
         skyVisible_ = fetchBooleanParam(kSkyVisible);
         outputLayer_ = fetchChoiceParam(kOutput);
+        splatView_ = fetchChoiceParam(kSplatView);
     }
 
     /// The planes this node makes, for a host that takes planes: all of them.
@@ -259,6 +272,9 @@ public:
         sky_->getValueAtTime(args.time, request.sky);
         request.skyRotation = skyRotation_->getValueAtTime(args.time);
         request.skyVisible = skyVisible_->getValueAtTime(args.time);
+        int view = 0;
+        splatView_->getValueAtTime(args.time, view);
+        request.splatView = kSplatViews[view >= 0 && view < kSplatViewCount ? view : 0];
         for (const Target& target : targets) {
             const std::string server = kLayers[target.layer].server;
             if (!server.empty() && std::find(request.layers.begin(), request.layers.end(), server) == request.layers.end()) {
@@ -336,6 +352,7 @@ private:
     OFX::DoubleParam*  skyRotation_ = nullptr;
     OFX::BooleanParam* skyVisible_ = nullptr;
     OFX::ChoiceParam*  outputLayer_ = nullptr;
+    OFX::ChoiceParam*  splatView_ = nullptr;
     static std::mutex& serverLock() {
         static std::mutex lock;
         return lock;
@@ -475,11 +492,22 @@ void SplatEffectFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OFX
     layerChoice->setDefault(0);
     layerChoice->setAnimates(false);
     page->addChild(*layerChoice);
+
+    OFX::ChoiceParamDescriptor* view = desc.defineChoiceParam(kSplatView);
+    view->setLabels("Splat view", "Splat view", "Splat view");
+    view->setScriptName(kSplatView);
+    view->setHint("A parameter of the gaussians drawn in place of their light (athenea:splatView): albedo, normal, "
+                  "roughness, sky visibility and the rest. A cloud that is not relit shows only its light, opacity "
+                  "and size. light draws the light.");
+    for (const char* name : kSplatViews) view->appendOption(name);
+    view->setDefault(0);
+    view->setAnimates(false);
+    page->addChild(*view);
 }
 
 OFX::ImageEffect* SplatEffectFactory::createInstance(OfxImageEffectHandle handle, OFX::ContextEnum) {
     return new SplatEffect(handle);
 }
 
-static SplatEffectFactory gFactory(kPluginId, 0, 2);
+static SplatEffectFactory gFactory(kPluginId, 0, 3);
 mRegisterPluginFactoryInstance(gFactory)

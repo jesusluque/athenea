@@ -16624,6 +16624,17 @@ input (its OpenFX camera extension) in place of linked knobs; normals and motion
 rasteriser does not write (the skinned wings' motion first); the sky as an image input of the node rather than a
 file; `.ply`/`.spz` opened directly rather than converted first; Linux and Windows builds and a signed bundle.
 
+### The gaussians' parameters as a knob (4 Dec)
+
+`splat_view` is a choice of the sixteen names `render`'s `splatView` takes (`athenea:splatView`, in its order;
+`light` by default), and the node sends it with every frame, as it sends the sky: the server's process outlives a
+node, so a frame asks for its view rather than inherit the last one, and Hydra counts a setting set to the value it
+holds as no change. The plugin's version is 0.3, since its parameters changed. Checked without a device: the node and
+`athenea_ofx_host` built on Linux, the host driving it against a stand-in server that logs each `render` call and
+answers a frame -- no knob set sends `light`, `splat_view=1` `albedo`, `6` `normal`, `15` `materialRoughness`, and
+an index past the list `light`; the plugin before this change has no such knob (`cannot set splat_view=6`). Not done:
+a frame of each view drawn by the engine through the node.
+
 ## A transfer the stage turns, and the gaussians' parameters drawn (19 Oct)
 
 **The bug.** A TX transfer -- its harmonics, its reflected field, its open cells -- is a set of directions of the

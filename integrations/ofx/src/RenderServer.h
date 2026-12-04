@@ -46,6 +46,9 @@ struct FrameRequest {
     std::string           sky;
     double                skyRotation = 0.0;   ///< degrees about the stage's up axis
     bool                  skyVisible = true;   ///< false: a transparent background, the sky still lighting
+    /// A parameter of the gaussians drawn in place of their light, by the
+    /// name `render` takes (athenea:splatView): "light" draws the light.
+    std::string           splatView = "light";
 };
 
 /// One frame as the server drew it: bottom row first, linear, premultiplied.

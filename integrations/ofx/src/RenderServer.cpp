@@ -379,6 +379,7 @@ bool RenderServer::render(const FrameRequest& request, Frame& frame, std::string
                   {"sky", request.sky},
                   {"skyRotation", request.skyRotation},
                   {"skyVisible", request.skyVisible},
+                  {"splatView", request.splatView},
                   {"layers", request.layers},
                   {"raw", impl_->rawFile.string()}};
         if (request.camera.vaperture > 0.0) {
