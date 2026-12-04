@@ -27,7 +27,7 @@
 module video_planes_encode;
 import athenea.common.packing;
 import athenea.common.morton;
-import video_planes_common;
+import athenea.scene.video_planes_common;
 
 StructuredBuffer<float4>         positions;
 StructuredBuffer<uint>           shape;

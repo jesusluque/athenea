@@ -17,7 +17,7 @@
 //                       position, how many splats' high parts differ
 module video_planes_decode;
 import athenea.common.packing;
-import video_planes_common;
+import athenea.scene.video_planes_common;
 
 Texture2D<float>                  luma;
 // The decoded picture's second plane, (Cb, Cr) a 2 x 2 block (RG8Unorm):

@@ -5,7 +5,7 @@
 // authored face -- with -1 for nothing), the normal in eye and world space,
 // and primvars by slot. Bottom row first, like every engine image.
 module aovs;
-import surface;
+import athenea.technique.surface;
 
 struct AovParams {
     uint primvarSlots;   // how many primvar outputs

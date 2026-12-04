@@ -1,7 +1,7 @@
 // Copyright (c) 2026 jesus luque.
 // Tiles touched, in depth order: the input to the pairs' prefix sum.
 module splat_gather_counts;
-import frame;
+import athenea.splat.frame;
 
 StructuredBuffer<uint>      order;
 StructuredBuffer<uint>      tilesTouched;

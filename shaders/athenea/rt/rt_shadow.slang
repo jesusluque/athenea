@@ -32,7 +32,7 @@
 // candidate is looked up in it. `ShadowState.duplicates` counts what it
 // caught, which is what a test reads back.
 module rt_shadow;
-import rt_common;
+import athenea.rt.rt_common;
 
 /// Particles remembered to catch a proxy offered twice.
 public static const uint kShadowRing = 16;

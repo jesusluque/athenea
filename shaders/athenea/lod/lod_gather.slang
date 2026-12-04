@@ -3,7 +3,7 @@
 // The selected Gaussians of one level (or the splats) copied into this frame's
 // cloud, compacted: element i goes to base + dest[i] when selected[i].
 module lod_gather;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<uint>     selected;
 StructuredBuffer<uint>     dest;

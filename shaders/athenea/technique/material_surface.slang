@@ -5,7 +5,7 @@
 // coordinates (dP/du, as surface gradients have it) and the texture
 // footprint across the pixel from the neighbouring pixels' rays.
 module material_surface;
-__exported import surface;
+__exported import athenea.technique.surface;
 __exported import athenea.material.material_inputs;
 
 public struct ViewToWorld {

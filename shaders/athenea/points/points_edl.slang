@@ -5,7 +5,7 @@
 // lights -- the only depth cue a bare point cloud has, and what CloudCompare
 // and Potree draw by default.
 module points_edl;
-import point_frame;
+import athenea.points.point_frame;
 
 StructuredBuffer<float4>    colourIn;
 StructuredBuffer<float>     depth;

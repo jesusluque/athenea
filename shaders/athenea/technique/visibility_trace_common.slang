@@ -6,7 +6,7 @@
 // visibility_trace_rays.slang -- because a module compiles every entry point
 // it holds, and neither device can compile the other's.
 module visibility_trace_common;
-__exported import camera;
+__exported import athenea.technique.camera;
 
 public struct TraceParams {
     // view to world, rows of a 3x4

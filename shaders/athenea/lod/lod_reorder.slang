@@ -3,7 +3,7 @@
 // The cloud's packed splats gathered into Morton order: slot k takes splat
 // order[k].
 module lod_reorder;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<uint>     order;
 StructuredBuffer<float4>   srcPositions;

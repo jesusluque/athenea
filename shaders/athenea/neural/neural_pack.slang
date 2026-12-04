@@ -4,7 +4,7 @@
 // file carries (io/NeuralFile.h): two halves a word, low first, the last word
 // of a gaussian padded where its numbers are odd.
 module neural_pack;
-import neural_appearance;
+import athenea.neural.neural_appearance;
 import athenea.common.packing;
 
 public static const uint kNeuralWords = (kNeuralStride + 1) / 2;

@@ -7,7 +7,7 @@
 // normals, st, then whatever a frame asks for -- through the scene's slot
 // table (athenea::world::GpuScene).
 module primvars;
-import scene_types;
+import athenea.world.scene_types;
 
 public static const uint kConstant = 0;
 public static const uint kUniform = 1;

@@ -376,6 +376,15 @@ and counting slots is how openFXplayer's D30 bugs happened: a parameter added
 in the middle of a structure moves every one after it, and nothing fails to
 compile. `cursor["name"].setBinding(...)` fails loudly instead.
 
+**An `import` names its module whole.** `import athenea.rt.rt_common;`, never
+`import rt_common;` from a file beside it. Slang tells the two spellings apart
+by name and makes them one module only by the file they were found at; with
+its binary modules kept in a folder of their own (`ATHENEA_MODULE_CACHE`) they
+are found at different files, the module loads twice, and every name it brings
+is an "ambiguous reference" -- 169 of the usd suite's 189 cases the night the
+cache was first run under it. The `shader_imports_whole` test fails on a bare
+import.
+
 **A struct a shader function only reads is taken `__constref`.** Slang hands a
 plain parameter over by copy: the whole struct is copied into a local before
 each call, and a kernel that carries a large one -- a lobe stack, a shading

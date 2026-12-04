@@ -389,6 +389,15 @@ slots, y contar slots es como salieron los bugs de la D30 de openFXplayer: un
 parámetro añadido en medio de una estructura mueve a todos los de después, y
 nada deja de compilar. `cursor["nombre"].setBinding(...)` falla en voz alta.
 
+**Un `import` nombra su módulo entero.** `import athenea.rt.rt_common;`, nunca
+`import rt_common;` desde un fichero vecino. Slang distingue las dos grafías
+por nombre y solo las hace un módulo por el fichero donde las encontró; con
+sus módulos binarios guardados en una carpeta propia (`ATHENEA_MODULE_CACHE`)
+se encuentran en ficheros distintos, el módulo se carga dos veces y cada nombre
+que trae es un "ambiguous reference" -- 169 de los 189 casos de la batería usd
+la noche en que la caché se pasó por ella por primera vez. El test
+`shader_imports_whole` falla con un import sin calificar.
+
 **Un struct que una función de shader solo lee se recibe `__constref`.** Slang
 entrega un parámetro normal por copia: el struct entero se copia a una local
 antes de cada llamada, y un kernel que lleva uno grande -- una pila de

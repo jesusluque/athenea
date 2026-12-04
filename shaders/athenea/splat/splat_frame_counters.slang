@@ -10,7 +10,7 @@
 // projection's `visible` and `tilesTouched`, the reason it left in a culled
 // slot's depth key (frame.slang), and the prefix sums the compaction uses.
 module splat_frame_counters;
-import frame;
+import athenea.splat.frame;
 
 // Word offsets, as SplatCounters reads them.
 static const uint kSlots = 0;

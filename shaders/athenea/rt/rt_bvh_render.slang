@@ -5,9 +5,9 @@
 // offered to the same Integrator the hardware route uses
 // (rt_integrate.slang). For devices with compute and no ray tracing.
 module rt_bvh_render;
-import rt_common;
-import rt_integrate;
-import bvh_common;
+import athenea.rt.rt_common;
+import athenea.rt.rt_integrate;
+import athenea.rt.bvh_common;
 
 StructuredBuffer<float4> bvhBoxes;
 StructuredBuffer<uint>   bvhChildren;

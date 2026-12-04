@@ -3,7 +3,7 @@
 // A node's height (1 + its taller child's, a leaf being 0), iterated with the
 // build's refit passes until neither moves (bvh_levels.slang).
 module bvh_heights;
-import bvh_levels;
+import athenea.rt.bvh_levels;
 
 StructuredBuffer<uint>      children;
 RWStructuredBuffer<uint>    heights;   // per internal node, cloud-local

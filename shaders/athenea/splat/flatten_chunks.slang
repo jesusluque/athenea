@@ -9,7 +9,7 @@
 // - `flatChunkGather`: the records in that order. A chunk is then a run of
 //   `chunkSplats` of them, which the processor copies out on the device.
 module flatten_chunks;
-import flatten_basis;
+import athenea.splat.flatten_basis;
 
 struct ChunkParams {
     uint   count;    // gaussians in `records`

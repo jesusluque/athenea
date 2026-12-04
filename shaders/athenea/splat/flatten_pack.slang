@@ -17,7 +17,7 @@
 //   `packGaussians`), so the result reads with any SPZ reader.
 // - `flattenPackGlb`: the glTF attributes, each a block of its own.
 module flatten_pack;
-import flatten_basis;
+import athenea.splat.flatten_basis;
 
 struct PackParams {
     uint  count;            // gaussians in `records`

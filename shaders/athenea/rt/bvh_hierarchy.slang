@@ -5,7 +5,7 @@
 // and k-d trees"). Equal codes are told apart by leaf index, as the paper
 // suggests, so duplicates build a valid tree.
 module bvh_hierarchy;
-import bvh_common;
+import athenea.rt.bvh_common;
 
 StructuredBuffer<uint>     sortedKeys;
 StructuredBuffer<uint>     sortedValues;

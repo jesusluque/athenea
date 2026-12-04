@@ -13,7 +13,7 @@
 // What it does not see: splats, which keep no depth of their own; a plate
 // covers them wherever it stands in front of the meshes' surface.
 module plate_composite;
-import camera;
+import athenea.technique.camera;
 import athenea.material.texture_table;
 
 struct PlateParams {

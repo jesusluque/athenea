@@ -5,7 +5,7 @@
 // the background read as covered -- so it is painted at the end, over what
 // the frame left empty, opaque because nothing lies behind a dome.
 module dome_background;
-import camera;
+import athenea.technique.camera;
 import athenea.light.lights_image;
 
 struct BackgroundParams {

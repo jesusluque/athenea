@@ -5,7 +5,7 @@
 // displayOpacity. Depth is view z (0: nothing), as every engine image carries
 // it. The surface itself is reconstructed as surface.slang says.
 module shade_headlight;
-import surface;
+import athenea.technique.surface;
 
 Texture2D<uint4>                  visibility;   // (instance + 1, triangle); row 0 on top
 RWStructuredBuffer<float4>        colour;

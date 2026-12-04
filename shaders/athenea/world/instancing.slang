@@ -13,7 +13,7 @@
 // and a record's object to world is final * the prototype's own transform.
 module instancing;
 import athenea.common.packing;
-import scene_types;
+import athenea.world.scene_types;
 
 struct InstancingParams {
     uint  count;          // outputs

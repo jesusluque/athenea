@@ -21,7 +21,7 @@
 // Only the ids and the shaded colours are read, so every visibility route
 // resolves alike; the ids themselves are not changed.
 module mesh_antialias;
-import surface;
+import athenea.technique.surface;
 
 struct AntialiasParams {
     uint samples;   ///< 4, 8 or 16

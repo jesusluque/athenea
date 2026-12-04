@@ -4,8 +4,8 @@
 // device builds and traverses (3DGRT's proxies), entries offered to the
 // Integrator (rt_integrate.slang, where the algorithm and its costs are).
 module rt_render;
-import rt_common;
-__exported import rt_integrate;
+import athenea.rt.rt_common;
+__exported import athenea.rt.rt_integrate;
 
 uniform RaytracingAccelerationStructure scene;
 

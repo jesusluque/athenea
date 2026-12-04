@@ -14,7 +14,7 @@
 //   is the honest answer a standard file can give and keeps the highlight's
 //   energy.
 module flatten_fit;
-import flatten_basis;
+import athenea.splat.flatten_basis;
 
 struct FitParams {
     uint  directions;   // N

@@ -6,18 +6,18 @@ module splat_project;
 import athenea.common.packing;
 import athenea.common.octahedral;
 import athenea.common.sh;
-import frame;
+import athenea.splat.frame;
 import athenea.common.edit;
 // The core of the light module, which reads no texture: a dome is its colour
 // here, since this kernel lives below material and has no table to sample.
 // What a relit splat does with those lights is splat_relight's, shared with
 // the ray traced route so that the two cannot drift.
-import splat_relight;
-import splat_mesh_lights;
+import athenea.splat.splat_relight;
+import athenea.splat.splat_mesh_lights;
 import athenea.common.color;
 import athenea.scene.splat_encoding;
 import athenea.common.splat_override;
-import flatten_basis;
+import athenea.splat.flatten_basis;
 
 /// The opacity a gaussian of a thin sheet of glass is drawn at, its colour
 /// scaled to keep alpha x colour (the faint cull, task TX, s62b).

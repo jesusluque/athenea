@@ -15,7 +15,7 @@
 //                          difference; a thread a gaussian
 module video_geometry;
 import athenea.common.packing;
-import video_planes_common;
+import athenea.scene.video_planes_common;
 
 struct GeometryParams {
     uint count;         // the picture's gaussians, or the page's

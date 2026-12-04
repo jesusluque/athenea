@@ -12,7 +12,7 @@
 // it wrote nothing, so every box it read was final and the union of its
 // children's: the tree is exact whatever the boxes held before.
 module bvh_refit;
-import bvh_common;
+import athenea.rt.bvh_common;
 
 StructuredBuffer<float4>   leafBoxes;   // per particle, cloud-local
 StructuredBuffer<uint>     children;

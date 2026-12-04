@@ -5,7 +5,7 @@
 // which no ray enters.
 module rt_proxy;
 import athenea.common.packing;
-import rt_common;
+import athenea.rt.rt_common;
 
 static const float kPhi = 1.6180339887;
 static const float kNorm = 0.5257311121;   // 1 / sqrt(1 + phi^2)

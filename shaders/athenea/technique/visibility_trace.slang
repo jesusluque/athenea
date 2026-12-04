@@ -7,7 +7,7 @@
 // public: the cutout pass, generated so it can call into the materials,
 // walks the same ray past the samples their opacity removes.
 module visibility_trace;
-__exported import visibility_trace_common;
+__exported import athenea.technique.visibility_trace_common;
 
 /// The nearest triangle beyond `tMin`. Back faces are culled where an
 /// instance is single sided (its descriptor disables culling where it is

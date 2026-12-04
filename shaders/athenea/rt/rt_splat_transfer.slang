@@ -46,8 +46,8 @@
 // stage (a met particle's direct half is what the second pass reads), then
 // `splatTransferBounced` over the cloud being baked.
 module rt_splat_transfer;
-import rt_common;
-import rt_shadow;
+import athenea.rt.rt_common;
+import athenea.rt.rt_shadow;
 import athenea.common.octahedral;
 import athenea.common.packing;
 import athenea.light.environment;

@@ -27,7 +27,7 @@
 // A slot is a place in a frame: the two frames must be of the same instances
 // in the same order, which is what makes a slot the same gaussian in both.
 module splat_lift;
-import splat_trace;
+import athenea.splat.splat_trace;
 
 public static const float kLiftScale = 1024.0;
 

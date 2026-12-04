@@ -3,7 +3,7 @@
 // Which groups of a level (or which splats) this frame draws. See lod_common.
 module lod_cut;
 import athenea.common.morton;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<uint>    cells;      // per group: its cell code at `level`; per splat: its code
 StructuredBuffer<uint>    pbr;        // per group, where params.pbrs: its material (lodKeptApart)

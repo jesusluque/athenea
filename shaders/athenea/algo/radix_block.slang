@@ -22,7 +22,7 @@
 // device memory, no wave operations -- so it asks of a backend what any
 // compute kernel with a tile of shared memory does.
 module radix_block;
-import radix_common;
+import athenea.algo.radix_common;
 
 static const uint kBlockThreads = 256;
 static const uint kPerThread = 4;

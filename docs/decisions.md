@@ -28118,9 +28118,23 @@ So `ATHENEA_MODULE_CACHE=1` turns them on and nothing does by default; with
 them off technique passes 64 of 64, material 16 of 16, usd 186 of 189 and
 aofx 24 of 26. The pawn's conversion is then without the 5 s they gave it.
 
-Not done: why a module is loaded both ways (which import finds its binary
-stale while another does not), and whether every module precompiled in one
-go before any is used avoids it; the three usd cases and the aofx one that
+Why a module loaded both ways (read in Slang's `slang-session.cpp`,
+`_findOrImportModuleWithoutPolicy` and `loadSerializedModule`): the shader
+tree named one module two ways, `import athenea.rt.rt_common;` from most
+files and `import rt_common;` from its neighbours, 103 bare imports in 85
+files. Slang looks a module up by name first, so the two never met there;
+it makes them one by the identity of the file it then finds, and without
+binaries both found the same `.slang`. A binary is registered by its own
+file: the whole name found it in the cache's folder, the bare name looked
+beside the importing file and on the search paths, found no binary there,
+and took the source -- two files, two modules, every declaration twice.
+Every bare import now has its whole name (a script: where `<its folder>/X.slang`
+is, `athenea.<folder>.X`; none left over; every module compiles alone with
+slangc as before), and `shader_imports_whole`
+(`cmake/CheckShaderImports.cmake`) fails on a bare one.
+
+Not done: the suites run again with the binaries on, which is what will
+say whether they may be the default; the three usd cases and the aofx one that
 fail with them off (a DistantLight's irradiance at no bounces off by 0.94
 and 1.00, a skinned cloud's zonal transfer, a cloud's shadow map at p99 26
 for 8, and the two zonal lobes) run on the commit before this work, to

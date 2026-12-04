@@ -17,8 +17,8 @@
 // ring caught, so a ring too short shows as a transmittance that is too dark
 // rather than as nothing at all.
 module rt_shadow_rays;
-import rt_common;
-import rt_shadow;
+import athenea.rt.rt_common;
+import athenea.rt.rt_shadow;
 
 public static const uint kRayRing = 8;
 

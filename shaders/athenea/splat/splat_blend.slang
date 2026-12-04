@@ -4,11 +4,11 @@
 module splat_blend;
 import athenea.common.color;
 import athenea.common.packing;
-import frame;
+import athenea.splat.frame;
 import athenea.common.octahedral;
 import athenea.light.environment;
-import splat_relight;
-import splat_trace;
+import athenea.splat.splat_relight;
+import athenea.splat.splat_trace;
 
 StructuredBuffer<uint>      ranges;
 StructuredBuffer<uint>      pairSplats;

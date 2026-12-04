@@ -7,7 +7,7 @@
 // child's is carried to the parent's mean by the parallel axis theorem: its
 // own, plus its weight times the outer product of its mean's offset.
 module lod_merge_moments;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<uint>     starts;       // this level, per group
 StructuredBuffer<uint>     fineGroup;    // finer level, per splat

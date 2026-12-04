@@ -1,6 +1,6 @@
 // Copyright (c) 2026 jesus luque.
 module radix_histogram;
-import radix_common;
+import athenea.algo.radix_common;
 
 StructuredBuffer<uint>      keysLo;
 StructuredBuffer<uint>      keysHi;

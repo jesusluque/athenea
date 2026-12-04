@@ -8,7 +8,7 @@
 // a transform's rows as well as a point -- so two buckets are exact for a
 // translation and an approximation for a turn.
 module motion;
-import scene_types;
+import athenea.world.scene_types;
 
 struct MotionInput {
     float4 world0Lo; float4 world1Lo; float4 world2Lo;   // the transform at shutter open

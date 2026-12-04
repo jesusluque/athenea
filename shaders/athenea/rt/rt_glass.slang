@@ -17,8 +17,8 @@
 // rt_frames.slang fills with the particle's transmission. No table of its
 // own, and nothing to keep in step.
 module rt_glass;
-import rt_common;
-import bvh_common;
+import athenea.rt.rt_common;
+import athenea.rt.bvh_common;
 
 /// A depth-first stack over a Karras tree: the same bound rt_bvh_render uses.
 static const uint kGlassStack = 64;

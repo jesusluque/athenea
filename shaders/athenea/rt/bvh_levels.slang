@@ -22,7 +22,7 @@
 // One file a kernel (bvh_heights, bvh_level_keys, bvh_refit_level), since a
 // name a module declares is bound whether its entry reads it or not.
 module bvh_levels;
-__exported import bvh_common;
+__exported import athenea.rt.bvh_common;
 
 public static const uint kMaxLevels = 128;
 

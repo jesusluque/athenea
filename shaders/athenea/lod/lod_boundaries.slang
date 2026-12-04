@@ -3,7 +3,7 @@
 // Where a level's cells begin in the sorted splats: 1 where the code's top 3r
 // bits differ from the splat before, or (`params.classes`) its class does.
 module lod_boundaries;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<uint>    keys;
 StructuredBuffer<uint>    classes;   // sorted with `keys`, where params.classes

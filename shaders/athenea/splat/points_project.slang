@@ -8,7 +8,7 @@
 module points_project;
 import athenea.common.packing;
 import athenea.points.point_frame;
-import frame;
+import athenea.splat.frame;
 
 StructuredBuffer<float4>       positions;
 StructuredBuffer<uint>         colours;

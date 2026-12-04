@@ -3,7 +3,7 @@
 // Moments -> one packed Gaussian per group (common/packing.slang's layout).
 module lod_finalize;
 import athenea.common.packing;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<float>    moments;
 RWStructuredBuffer<float4> positions;

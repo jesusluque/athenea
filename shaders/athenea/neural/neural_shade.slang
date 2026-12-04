@@ -3,7 +3,7 @@
 // The kernels round a neural appearance (neural_appearance.slang): where a
 // fit starts from, and the colours of a frame's gaussians.
 module neural_shade;
-import neural_appearance;
+import athenea.neural.neural_appearance;
 import athenea.common.color;
 import athenea.common.packing;
 import athenea.splat.frame;

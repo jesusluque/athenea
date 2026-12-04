@@ -4,7 +4,7 @@
 // written compacted: record i goes to base + dest[i] when valid[i].
 module splat_decode;
 import athenea.common.packing;
-import splat_encoding;
+import athenea.scene.splat_encoding;
 
 StructuredBuffer<float>      raw;
 StructuredBuffer<uint>       valid;

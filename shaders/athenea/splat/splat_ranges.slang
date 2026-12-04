@@ -2,7 +2,7 @@
 // Where each tile's run of sorted pairs starts and ends. Each boundary is
 // written by exactly one invocation.
 module splat_ranges;
-import frame;
+import athenea.splat.frame;
 
 StructuredBuffer<uint>      pairTiles;
 RWStructuredBuffer<uint>    ranges;

@@ -11,8 +11,8 @@
 // towards the light; eval returns f * |cos theta_i|; a lobe faces its normal
 // towards `wo`, as MaterialX's mx_forward_facing_normal does.
 module lobes;
-__exported import sampling;
-__exported import microfacet;
+__exported import athenea.material.sampling;
+__exported import athenea.material.microfacet;
 
 public static const uint kLobeNone = 0;
 public static const uint kLobeOrenNayar = 1;

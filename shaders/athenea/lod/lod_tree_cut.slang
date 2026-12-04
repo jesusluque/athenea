@@ -14,7 +14,7 @@
 module lod_tree_cut;
 import athenea.common.packing;
 import athenea.common.octahedral;
-import lod_blob;
+import athenea.lod.lod_blob;
 
 struct CutParams {
     uint   count;           ///< gaussians: leaves and merges

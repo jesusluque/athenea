@@ -5,8 +5,8 @@
 // forms; the same bindings are what a caller inside another kernel needs
 // (splat_project.slang relights a splat behind this).
 module rt_shadow_kernel;
-import rt_common;
-import rt_shadow;
+import athenea.rt.rt_common;
+import athenea.rt.rt_shadow;
 
 // Rays come as two float4 each -- origin and tMin, direction and tMax -- so
 // that whoever asks (a test, and the path tracer's shadow rays) writes them

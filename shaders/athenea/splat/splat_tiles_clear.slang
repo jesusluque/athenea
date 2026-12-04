@@ -1,6 +1,6 @@
 // Copyright (c) 2026 jesus luque.
 module splat_tiles_clear;
-import frame;
+import athenea.splat.frame;
 
 RWStructuredBuffer<uint>    ranges;   // 2 per tile: start, end
 ConstantBuffer<FrameParams> params;

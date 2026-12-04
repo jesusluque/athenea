@@ -18,11 +18,11 @@ import athenea.common.packing;
 import athenea.common.sh;
 import athenea.scene.splat_encoding;
 import athenea.splat.splat_relight;
-import rt_glass;
+import athenea.rt.rt_glass;
 import athenea.common.color;
 import athenea.common.splat_override;
 import athenea.material.microfacet;
-import rt_common;
+import athenea.rt.rt_common;
 
 StructuredBuffer<float4>   positions;
 StructuredBuffer<uint>     shape;

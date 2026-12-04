@@ -1,6 +1,6 @@
 // Copyright (c) 2026 jesus luque.
 module radix_scatter;
-import radix_common;
+import athenea.algo.radix_common;
 
 StructuredBuffer<uint>      srcKeysLo;
 StructuredBuffer<uint>      srcKeysHi;

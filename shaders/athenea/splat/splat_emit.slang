@@ -3,7 +3,7 @@
 // One (tile, splat) pair per touched tile, splats in depth order. Repeats the
 // project stage's test exactly, so it writes exactly the count it was given.
 module splat_emit;
-import frame;
+import athenea.splat.frame;
 
 StructuredBuffer<uint>      order;
 StructuredBuffer<uint>      offsets;

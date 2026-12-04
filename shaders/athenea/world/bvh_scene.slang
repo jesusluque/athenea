@@ -12,7 +12,7 @@
 module bvh_scene;
 import athenea.common.morton;
 import athenea.rt.bvh_common;
-import scene_types;
+import athenea.world.scene_types;
 
 StructuredBuffer<float4>          positions;
 StructuredBuffer<uint>            indices;

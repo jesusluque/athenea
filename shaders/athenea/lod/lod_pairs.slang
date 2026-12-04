@@ -49,7 +49,7 @@
 module lod_pairs;
 import athenea.common.packing;
 import athenea.common.morton;
-import lod_blob;
+import athenea.lod.lod_blob;
 
 public static const uint kNodeFloats = 24;
 // 0 W | 1..3 W mu | 4..9 W Sigma, about mu: xx xy xz yy yz zz | 10..12 W srgb |

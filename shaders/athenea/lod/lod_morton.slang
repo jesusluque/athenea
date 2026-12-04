@@ -1,7 +1,7 @@
 // Copyright (c) 2026 jesus luque.
 module lod_morton;
 import athenea.common.morton;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<float4>  positions;
 RWStructuredBuffer<uint>  keys;

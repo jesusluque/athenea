@@ -42,7 +42,7 @@
 //     from being taken twice when a segment restarts inside it.
 module rt_integrate;
 import athenea.common.color;
-import rt_common;
+import athenea.rt.rt_common;
 
 /// Entries one traversal records. Well above what a ray meets in a trained
 /// scene (train_7k: mean 106, p99 388), so most rays are one traversal.

@@ -4,8 +4,8 @@
 // centre within the cloud's bounds, for the radix sort that orders the leaves.
 module bvh_leaves;
 import athenea.common.packing;
-import rt_common;
-import bvh_common;
+import athenea.rt.rt_common;
+import athenea.rt.bvh_common;
 import athenea.common.morton;
 
 StructuredBuffer<float4>    positions;

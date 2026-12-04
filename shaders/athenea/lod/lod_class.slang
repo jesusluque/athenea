@@ -11,7 +11,7 @@
 // arbitrary: there the classes split by axis alone.
 module lod_class;
 import athenea.common.packing;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<uint>    shape;     // 4 a splat (packing.slang)
 StructuredBuffer<uint>    normals;   // a splat, where params.normals

@@ -7,7 +7,7 @@
 // which those are). Apart from lod_decimate because Metal binds 31 buffers
 // a kernel and Slang numbers a module's globals together.
 module lod_attributes;
-import lod_blob;
+import athenea.lod.lod_blob;
 import athenea.common.packing;
 import athenea.common.octahedral;
 

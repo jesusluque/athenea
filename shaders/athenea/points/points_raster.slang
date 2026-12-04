@@ -11,7 +11,7 @@
 // the three raster backends is not a pipeline.
 module points_raster;
 import athenea.common.packing;
-import point_frame;
+import athenea.points.point_frame;
 
 StructuredBuffer<float4>    positions;
 StructuredBuffer<uint>      colours;

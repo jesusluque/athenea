@@ -15,7 +15,7 @@
 // surfelPower), and by Spark as 2DGS. A cluster of one is the splat as it was.
 module lod_pairs_final;
 import athenea.common.packing;
-import lod_blob;
+import athenea.lod.lod_blob;
 
 public struct PairFinalParams {
     public uint  count;          // store splats, or clusters

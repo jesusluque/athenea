@@ -3,7 +3,7 @@
 // A key per internal node, its height, for the radix sort that orders the
 // refit's passes, and the count of each height (bvh_levels.slang).
 module bvh_level_keys;
-import bvh_levels;
+import athenea.rt.bvh_levels;
 
 StructuredBuffer<uint>      heights;
 RWStructuredBuffer<uint>    levelKeys;

@@ -15,8 +15,8 @@
 module rt_shadow_packed;
 // AtheneaRay is in this module's public signature, so whoever imports this one
 // has it too: Slang's import is not transitive.
-__exported import rt_common;
-import rt_shadow;
+__exported import athenea.rt.rt_common;
+import athenea.rt.rt_shadow;
 
 /// Where each table starts, in float4 entries.
 public struct PackedShadow {

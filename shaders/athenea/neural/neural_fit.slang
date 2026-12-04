@@ -13,7 +13,7 @@
 // added atomically, which Metal cannot do -- and `neuralFitAdam` moves the
 // latents and the weights.
 module neural_fit;
-import neural_appearance;
+import athenea.neural.neural_appearance;
 import athenea.splat.frame;
 import athenea.common.color;
 

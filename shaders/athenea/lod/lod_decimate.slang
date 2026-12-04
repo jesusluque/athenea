@@ -54,8 +54,8 @@
 module lod_decimate;
 import athenea.common.packing;
 import athenea.common.morton;
-import lod_common;
-import lod_blob;
+import athenea.lod.lod_common;
+import athenea.lod.lod_blob;
 
 public struct DecimateParams {
     public uint  count;            // groups at this level, or splats

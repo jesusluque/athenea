@@ -14,7 +14,7 @@
 module rt_frames;
 import athenea.common.packing;
 import athenea.scene.splat_encoding;
-import rt_common;
+import athenea.rt.rt_common;
 
 StructuredBuffer<float4>   positions;
 StructuredBuffer<uint>     shape;

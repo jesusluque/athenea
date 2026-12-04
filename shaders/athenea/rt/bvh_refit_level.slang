@@ -4,8 +4,8 @@
 // a leaf's box made from the posed particle (bvh_levels.slang).
 module bvh_refit_level;
 import athenea.common.packing;
-import rt_common;
-import bvh_levels;
+import athenea.rt.rt_common;
+import athenea.rt.bvh_levels;
 
 StructuredBuffer<float4>    positions;
 StructuredBuffer<uint>      shape;

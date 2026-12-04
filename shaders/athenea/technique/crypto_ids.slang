@@ -5,7 +5,7 @@
 // table the frame built says what that prim's path hashes to. Zero where
 // nothing was drawn, which the matte reads as absence.
 module crypto_ids;
-import camera;
+import athenea.technique.camera;
 import athenea.world.scene_types;
 
 struct CryptoIdParams {

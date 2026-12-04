@@ -4,7 +4,7 @@
 // -- from the boundaries and their exclusive prefix sum. Each group's start is
 // written by the one splat that begins it: disjoint writes.
 module lod_groups;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<uint>    keys;
 StructuredBuffer<uint>    boundary;

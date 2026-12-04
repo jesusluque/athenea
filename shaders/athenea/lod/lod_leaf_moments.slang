@@ -3,7 +3,7 @@
 // The finest merged level's moments, from the splats of each group.
 module lod_leaf_moments;
 import athenea.common.packing;
-import lod_common;
+import athenea.lod.lod_common;
 
 StructuredBuffer<float4>   positions;   // Morton order
 StructuredBuffer<uint>     shape;

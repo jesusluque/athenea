@@ -39,7 +39,7 @@
 // or the fit's own 3.5 deviations, whichever is first.
 module splat_volume;
 import athenea.common.packing;
-import frame;
+import athenea.splat.frame;
 
 StructuredBuffer<float4>      positions;
 StructuredBuffer<uint>        shape;

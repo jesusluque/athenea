@@ -676,6 +676,9 @@ add_test(NAME single_tbb COMMAND athenea info)
 set_tests_properties(single_tbb PROPERTIES
     ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
     PASS_REGULAR_EXPRESSION "tbb libraries  1 ")
+# One name a module in the shader tree (cmake/CheckShaderImports.cmake says why).
+add_test(NAME shader_imports_whole
+    COMMAND ${CMAKE_COMMAND} -DSHADERS=${CMAKE_SOURCE_DIR}/shaders -P ${CMAKE_SOURCE_DIR}/cmake/CheckShaderImports.cmake)
 # A DEVICE WITHOUT RAY TRACING skips what bakes: a bake is paths, the path
 # tracer needs ray queries or a ray tracing pipeline (OptiX) over acceleration
 # structures, and athenea refuses

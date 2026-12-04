@@ -6,7 +6,7 @@
 // the arithmetic. Full float32 -- this feeds a file, not a frame.
 module splat_export;
 import athenea.common.packing;
-import splat_encoding;
+import athenea.scene.splat_encoding;
 import athenea.common.color;
 
 StructuredBuffer<float>      raw;

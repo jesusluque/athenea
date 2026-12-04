@@ -4,7 +4,7 @@
 // high corners) for athenea/scene/bounds_chunks to fold: where a scene is, for a
 // viewer to frame it.
 module scene_bounds;
-import scene_types;
+import athenea.world.scene_types;
 
 struct SceneBoundsParams {
     uint count;

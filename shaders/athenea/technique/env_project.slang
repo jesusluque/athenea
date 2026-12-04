@@ -19,7 +19,7 @@
 module env_project;
 import athenea.light.lights_image;
 import athenea.light.environment;
-import env_sun;
+import athenea.technique.env_sun;
 
 struct EnvProjectParams {
     uint domes;        ///< how many domes are prepared

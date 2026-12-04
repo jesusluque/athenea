@@ -4,7 +4,7 @@
 // scene culls most of what it holds, and sorting what no tile will ever read
 // was the second-largest cost of the frame.
 module splat_compact;
-import frame;
+import athenea.splat.frame;
 
 StructuredBuffer<uint>      visible;
 StructuredBuffer<uint>      visibleOffsets;

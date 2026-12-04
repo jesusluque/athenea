@@ -6,7 +6,7 @@
 // shading normal from the mesh's "normals" primvar where it has one. Shading
 // and AOVs both start here.
 module surface;
-__exported import camera;
+__exported import athenea.technique.camera;
 __exported import athenea.world.scene_types;
 __exported import athenea.world.primvars;
 

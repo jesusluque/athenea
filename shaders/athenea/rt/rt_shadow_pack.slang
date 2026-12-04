@@ -11,7 +11,7 @@
 // One thread an entry of the destination, so the frames (four rows a
 // particle) cost what they are and nothing is read twice.
 module rt_shadow_pack;
-import rt_shadow_packed;
+import athenea.rt.rt_shadow_packed;
 
 struct PackParams {
     PackedShadow where;

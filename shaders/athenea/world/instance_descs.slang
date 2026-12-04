@@ -12,7 +12,7 @@
 //                                          function table offset; structure
 //                                          index; user id
 module instance_descs;
-import scene_types;
+import athenea.world.scene_types;
 
 struct DescParams {
     uint count;

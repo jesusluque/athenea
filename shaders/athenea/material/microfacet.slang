@@ -5,7 +5,7 @@
 // material here reflects what it does there; with the sampling and densities a
 // path tracer needs beside them. Directions are local: z is the normal.
 module microfacet;
-import sampling;
+import athenea.material.sampling;
 
 public static const float kEpsilon = 1e-8;
 

@@ -5,7 +5,7 @@
 // scale (a NaN covariance fails every comparison and silently drops tiles).
 // Same rule as openFXplayer's loader, on the GPU.
 module splat_validate;
-import splat_encoding;
+import athenea.scene.splat_encoding;
 
 StructuredBuffer<float>      raw;
 RWStructuredBuffer<uint>     valid;

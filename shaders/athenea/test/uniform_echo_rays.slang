@@ -7,7 +7,7 @@
 // compile a `raygeneration` entry, and an entry a target cannot compile takes
 // its module with it.
 module uniform_echo_rays;
-import uniform_echo;
+import athenea.test.uniform_echo;
 
 [shader("raygeneration")]
 void echoRaysGen() {
