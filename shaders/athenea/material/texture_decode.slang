@@ -1,7 +1,8 @@
 // Copyright (c) 2026 jesus luque.
 //
 // A decoded image's bytes, as a file reader left them (top row first, 1 to 4
-// channels of 8-bit, 16-bit or float components), into the first level of an
+// channels of 8-bit, 16-bit or float components, or a Radiance picture's
+// mantissas and exponent), into the first level of an
 // RGBA texture with row 0 at the bottom -- where texture coordinate v = 0 is,
 // as MaterialX and USD have it.
 //
@@ -16,7 +17,7 @@ struct DecodeParams {
     uint width;
     uint height;
     uint channels;     // 1 grey, 2 grey and alpha, 3 rgb, 4 rgba
-    uint component;    // 0 unorm8, 1 unorm16, 2 float16, 3 float32
+    uint component;    // 0 unorm8, 1 unorm16, 2 float16, 3 float32, 4 Radiance RGBE (a word a pixel)
     uint packedKind;   // 0: written to the texture; else atheneaPackTexel's kind
     uint rowPixels;    // pixels a source row; 0: the width
     uint bottomFirst;  // 1: the source's rows are bottom first already (a host's plane)
@@ -54,6 +55,19 @@ public bool decodeTexel(uint3 tid, out float4 texel) {
     }
     const uint fileRow = params.bottomFirst != 0 ? tid.y : params.height - 1 - tid.y;
     const uint rowPixels = params.rowPixels != 0 ? params.rowPixels : params.width;
+    if (params.component == 4) {
+        // Three mantissas and the exponent they share: m 2^(e - 136), and
+        // nothing where the exponent is 0.
+        const uint word = bytes[fileRow * rowPixels + tid.x];
+        const uint e = word >> 24;
+        if (e != 0) {
+            texel.rgb = float3(float(word & 0xFFu), float((word >> 8) & 0xFFu), float((word >> 16) & 0xFFu)) *
+                        ldexp(1.0, int(e) - 136);
+        } else {
+            texel.rgb = float3(0.0);
+        }
+        return true;
+    }
     const uint first = (fileRow * rowPixels + tid.x) * params.channels;
     if (params.channels <= 2) {
         texel.rgb = float3(componentAt(first));

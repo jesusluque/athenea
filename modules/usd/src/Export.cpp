@@ -1,4 +1,6 @@
 // Copyright (c) 2026 jesus luque.
+#include <optional>
+#include "athenea/core/PhaseTime.h"
 #include "athenea/usd/Export.h"
 #include "athenea/usd/PrimData.h"
 
@@ -140,6 +142,7 @@ Result<void> writeStage(gpu::ShaderLibrary& library, const io::SplatEncoding& e,
             scene::setDecodeParams(cursor, e, n, 0, keep, 1);
         });
         ATHENEA_TRY(batch.submit(true));
+        std::optional<PhaseTime> reading(std::in_place, "export.read");
         auto po = posOpacity->readAll<float>(device);
         auto ro = rotation->readAll<float>(device);
         auto sv = scaleValid->readAll<float>(device);
@@ -151,6 +154,8 @@ Result<void> writeStage(gpu::ShaderLibrary& library, const io::SplatEncoding& e,
         if (!po || !ro || !sv || !co || !no || !pb || !eo || !lo3) {
             return Error(ErrorCode::DeviceFailure, "cannot read export values back");
         }
+        reading.reset();
+        const PhaseTime filling("export.arrays");
         for (uint32_t i = 0; i < n; ++i) {
             // Every slot is written, whether or not there is a splat in it
             // (splat_export.slang says why). What an empty one does not do is
@@ -215,6 +220,7 @@ Result<void> writeStage(gpu::ShaderLibrary& library, const io::SplatEncoding& e,
         log::info("export: {} of {} slots hold no splat and are written empty", empty, count);
     }
 
+    std::optional<PhaseTime> authoring(std::in_place, "export.author");
     UsdStageRefPtr stage = UsdStage::CreateNew(path.string());
     if (!stage) {
         return Error::make(ErrorCode::IoFailure, "cannot create '{}'", path.string());
@@ -672,6 +678,8 @@ Result<void> writeStage(gpu::ShaderLibrary& library, const io::SplatEncoding& e,
         UsdGeomXformCommonAPI(camera.GetPrim()).SetTranslate(
             GfVec3d(centre[0], centre[1], centre[2] + size * 1.2));
     }
+    authoring.reset();
+    const PhaseTime saving("export.save");
     if (!stage->GetRootLayer()->Save()) {
         return Error::make(ErrorCode::IoFailure, "cannot save '{}'", path.string());
     }

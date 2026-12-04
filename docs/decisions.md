@@ -28061,10 +28061,9 @@ is the same to the bit.
 
 A reader of this engine's own for Radiance pictures (the run-length coding
 undone on the CPU, the floats made in the decode kernel) was tried for the
-4K sky, which a sampling profile blamed, and took out: the light images
-cost 945 ms with it and 940 ms without. The sampler stretches code that
-runs on the CPU and not the waits on the device; the timers are what to
-read.
+4K sky, which a sampling profile blamed, and taken out: the light images
+cost 945 ms with it and 940 ms without. (It came back below: the reader
+was right and its way of reading the file was not.)
 
 **The modules' front end kept between runs.** The shader cache holds a
 linked program's target code, so a second process compiled nothing for the
@@ -28203,8 +28202,30 @@ ones. The pawn, 64 + 128 paths, against 1024 unfiltered:
 
 A seventh more error for 1.5 s; fewer paths for the same time cost more.
 
+**What is left outside the bake** (`m2s.*`, `export.*`, `texture.*` under
+`ATHENEA_PHASE_TIMES`): the stage read and the meshes packed 0.3 to 1.0 s,
+the textures 0.45 s, the conversion 1.3 s (twelve meshes, each four
+dispatches and a read of its counters in the bundle), the file 2.5 s --
+and that is the disk: `export.save` took 94 ms to the internal disk and
+2.5 to 2.7 s to /Volumes/extern, which writes 40 MB a second; reading the
+records back and filling USD's arrays take 35 and 89 ms.
+
+**A Radiance sky read by this engine's own reader.** `texture.read` put the
+4K sky at 0.8 to 1.4 s of the first frame: Hio's reader turns every pixel
+into floats on one thread. `io::readRadianceHdr` undoes the run-length
+coding and no more, a word a pixel (R, G, B, E), and the texture decode
+kernel makes the floats (`component` 4: mantissa times 2^(e - 136)): 29 ms
+to read, 19 ms on the device, and the light images' 0.8 - 1.4 s is 0.05 s.
+The first try of this read the file through an ifstream opened at its end
+and showed no gain; with fread it does. The Reflex frame rasterised and
+its 16-path trace are the same to the bit. What the reader refuses (rows
+not top first, the old run-length coding, XYZE) goes to Hio as before.
+
 Not done: the tenth still missing at 64 paths; the same sequence for a
-transfer's whole-sphere directions (`bakeSphereDirection` keeps its grid). `athenea_aofx_tests` "zonal ... 2 lobes" fails one check (769 exact
+transfer's whole-sphere directions (`bakeSphereDirection` keeps its grid);
+the materials' textures read once for the conversion and the bake (two
+stores read the same six files, 0.4 s each); the meshes' emission in one
+batch; the stage opened for the bake while the conversion runs. `athenea_aofx_tests` "zonal ... 2 lobes" fails one check (769 exact
 lobes off by more than 0.5 %) with and without the modules' cache; it
 touches nothing changed here and was not run before these changes.
 

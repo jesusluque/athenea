@@ -1,4 +1,9 @@
 // Copyright (c) 2026 jesus luque.
+#include <optional>
+#include <algorithm>
+#include <cctype>
+#include "athenea/io/RadianceHdr.h"
+#include "athenea/core/PhaseTime.h"
 #include "athenea/material/TextureStore.h"
 
 #include <pxr/usd/ar/resolver.h>
@@ -264,23 +269,51 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
             tries.push_back(found.string());
         }
     }
-    HioImageSharedPtr image;
+    // A Radiance picture is read by this engine's own reader, which only
+    // undoes the run-length coding: the mantissas become floats in the
+    // decode kernel. (The general reader turns every pixel into floats on
+    // one thread: over a second for a 4K sky.) What that reader refuses
+    // goes on to the general one.
+    std::optional<PhaseTime> opening(std::in_place, "texture.open");
+    io::RadianceHdr radiance;
+    bool isRadiance = false;
     std::string opened;
     for (const std::string& candidate : tries) {
-        image = HioImage::OpenForReading(candidate, 0, 0, source, /*suppressErrors=*/true);
-        if (image) {
-            opened = candidate;
-            break;
+        std::string ext = std::filesystem::path(candidate).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::error_code ec;
+        if (ext != ".hdr" || !std::filesystem::is_regular_file(candidate, ec)) {
+            continue;
         }
+        if (auto read = io::readRadianceHdr(candidate); read) {
+            radiance = std::move(*read);
+            isRadiance = true;
+            opened = candidate;
+        }
+        break;
     }
-    if (!image) {
-        return Error::make(ErrorCode::IoFailure, "cannot read image '{}' (tried {} path(s))", path, tries.size());
+    HioImageSharedPtr image;
+    if (!isRadiance) {
+        for (const std::string& candidate : tries) {
+            image = HioImage::OpenForReading(candidate, 0, 0, source, /*suppressErrors=*/true);
+            if (image) {
+                opened = candidate;
+                break;
+            }
+        }
+        if (!image) {
+            return Error::make(ErrorCode::IoFailure, "cannot read image '{}' (tried {} path(s))", path,
+                               tries.size());
+        }
     }
     if (opened != path) {
         log::debug("materials: '{}' read as '{}'", path, opened);
     }
     Layout layout;
-    if (!layoutOf(image->GetFormat(), layout)) {
+    if (isRadiance) {
+        layout = {3, 4, 4, false};   // as the float RGB the general reader gave, but a word a pixel
+    } else if (!layoutOf(image->GetFormat(), layout)) {
         return Error::make(ErrorCode::Unsupported, "image '{}': pixel format {} not read", path,
                            static_cast<int>(image->GetFormat()));
     }
@@ -312,20 +345,29 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
         if (!made) return std::move(made).error();
         decoder = *made;
     }
-    const uint32_t w = static_cast<uint32_t>(image->GetWidth());
-    const uint32_t h = static_cast<uint32_t>(image->GetHeight());
-    const size_t bytes = size_t{w} * h * layout.channels * layout.componentBytes;
-    std::vector<uint32_t> words((bytes + 3) / 4, 0);
-    HioImage::StorageSpec spec;
-    spec.width = static_cast<int>(w);
-    spec.height = static_cast<int>(h);
-    spec.depth = 1;
-    spec.format = image->GetFormat();
-    spec.flipped = false;
-    spec.data = words.data();
-    if (!image->Read(spec)) {
-        return Error::make(ErrorCode::IoFailure, "cannot decode image '{}'", path);
+    opening.reset();
+    std::optional<PhaseTime> reading(std::in_place, "texture.read");
+    const uint32_t w = isRadiance ? radiance.width : static_cast<uint32_t>(image->GetWidth());
+    const uint32_t h = isRadiance ? radiance.height : static_cast<uint32_t>(image->GetHeight());
+    std::vector<uint32_t> words;
+    if (isRadiance) {
+        words = std::move(radiance.rgbe);
+    } else {
+        const size_t bytes = size_t{w} * h * layout.channels * layout.componentBytes;
+        words.assign((bytes + 3) / 4, 0);
+        HioImage::StorageSpec spec;
+        spec.width = static_cast<int>(w);
+        spec.height = static_cast<int>(h);
+        spec.depth = 1;
+        spec.format = image->GetFormat();
+        spec.flipped = false;
+        spec.data = words.data();
+        if (!image->Read(spec)) {
+            return Error::make(ErrorCode::IoFailure, "cannot decode image '{}'", path);
+        }
     }
+    reading.reset();
+    const PhaseTime uploading("texture.gpu");
     info.width = w;
     info.height = h;
 
@@ -336,7 +378,7 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
     desc.height = h;
     desc.mipCount = 0;
     desc.format = eightBit && !convert ? rhi::Format::RGBA8Unorm
-                  : layout.component == 3 ? rhi::Format::RGBA32Float
+                  : layout.component >= 3 ? rhi::Format::RGBA32Float
                                           : rhi::Format::RGBA16Float;
     desc.usage = rhi::TextureUsage::ShaderResource | rhi::TextureUsage::UnorderedAccess |
                  rhi::TextureUsage::CopySource;

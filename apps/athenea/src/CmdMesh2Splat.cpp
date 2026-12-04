@@ -47,6 +47,7 @@
 #include <string>
 #include <vector>
 
+#include "athenea/core/PhaseTime.h"
 #include "Commands.h"
 #include "Output.h"
 #include "Mesh2SplatValidate.h"
@@ -2304,7 +2305,10 @@ Result<void> Converter::bake(const std::string& stage, double time, const usd::B
     const uint32_t samples = options.samples;
     const uint32_t bounces = options.bounces;
     const uint32_t degree = options.degree;
-    ATHENEA_TRY(spanRays());
+    {
+        const PhaseTime phase("bake.spanRays");
+        ATHENEA_TRY(spanRays());
+    }
     auto renderer = usd::StageRenderer::open(stage, context_->deviceShared());
     if (!renderer) return std::move(renderer).error();
     const double opened =
@@ -2325,8 +2329,10 @@ Result<void> Converter::bake(const std::string& stage, double time, const usd::B
         ATHENEA_TRY(filterIndirect(*filter, *split));
         filtered = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
     }
+    std::optional<PhaseTime> combining(std::in_place, "bake.combine");
     auto baked = (*renderer)->combineBake(*split, rays_);
     if (!baked) return std::move(baked).error();
+    combining.reset();
     auto lit = counter();
     if (!lit) return std::move(lit).error();
     const uint32_t coefficients = (degree + 1) * (degree + 1);
@@ -2377,6 +2383,8 @@ Result<void> Converter::bake(const std::string& stage, double time, const usd::B
                      "mesh2splat: more than half the gaussians found no surface under them; the bake "
                      "is unlikely to be what you want\n");
     }
+    const PhaseTime closing("bake.close");
+    renderer->reset();
     return ok();
 }
 
@@ -3412,6 +3420,7 @@ void addMesh2Splat(CLI::App& app) {
             const auto work = [&]() -> Result<void> {
                 auto builder = geom::MeshBuilder::create(library);
                 if (!builder) return std::move(builder).error();
+                std::optional<PhaseTime> openPhase(std::in_place, "m2s.open");
                 auto stage = usd::MeshStage::open(o->stage);
                 if (!stage) return std::move(stage).error();
                 usd::MeshStageOptions read;
@@ -3455,12 +3464,19 @@ void addMesh2Splat(CLI::App& app) {
                 cli::out("mesh2splat: --skinned carries the material, not a bake\n");
                 o->bake = false;
             }
+                openPhase.reset();
+                std::optional<PhaseTime> readPhase(std::in_place, "m2s.read");
                 auto meshes = stage->read(*builder, read);
+                readPhase.reset();
                 if (!meshes) return std::move(meshes).error();
 
                 Converter converter(*context, library, *o);
+                { const PhaseTime phase("m2s.prepare");
                 ATHENEA_TRY(converter.prepare());
+                }
+                { const PhaseTime phase("m2s.packMeshes");
                 ATHENEA_TRY(converter.packMeshes(*meshes));
+                }
                 if (!o->cellFromCamera.empty()) {
                     auto camera = (*stage).camera(o->cellFromCamera, o->time);
                     if (!camera) return std::move(camera).error();
@@ -3468,8 +3484,12 @@ void addMesh2Splat(CLI::App& app) {
                     cli::out("mesh2splat: the cell is a pixel of %s, %u across\n", o->cellFromCamera.c_str(),
                                 o->cameraPixels);
                 }
+                { const PhaseTime phase("m2s.loadTextures");
                 ATHENEA_TRY(converter.loadTextures());
+                }
+                std::optional<PhaseTime> convertPhase(std::in_place, "m2s.convert");
                 auto raw = converter.convert(*effect, *meshes);
+                convertPhase.reset();
                 if (!raw) return std::move(raw).error();
                 count = raw->count;
                 levelCell = converter.modelCell();
@@ -3538,7 +3558,9 @@ void addMesh2Splat(CLI::App& app) {
                         bake.towardPoint = {o->bakeToward[0], o->bakeToward[1], o->bakeToward[2]};
                         bake.towardRadius = std::max(o->bakeTowardRadius, 0.0F);
                     }
+                    { const PhaseTime phase("m2s.bake");
                     ATHENEA_TRY(converter.bake(o->stage, o->time, bake, o->defaultLights, filter));
+                    }
                 }
 
                 // THE EMISSION GROUPS' INDIRECT LIGHT, a layer a group: what
@@ -3674,10 +3696,14 @@ void addMesh2Splat(CLI::App& app) {
                 // under its own only once it is complete, so a conversion
                 // that fails leaves no stage of half a cloud behind.
                 return platform::writeAtomically(o->output, [&](const std::filesystem::path& partial) {
+                    const PhaseTime phase("m2s.write");
                     return usd::writeParticleFieldStage(library, *raw, partial, options);
                 });
             };
-            auto ran = context->run([&] { inside = work(); });
+            auto ran = context->run([&] {
+                const PhaseTime phase("m2s.work");
+                inside = work();
+            });
             if (!ran) {
                 cli::fail(ran.error());
             }

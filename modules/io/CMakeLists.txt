@@ -12,6 +12,7 @@ athenea_add_module(io
         src/PointReaders.cpp
         src/Exr.cpp
         src/Png.cpp
+        src/RadianceHdr.cpp
         src/Sog.cpp
         src/Ies.cpp
         src/SplatWriters.cpp

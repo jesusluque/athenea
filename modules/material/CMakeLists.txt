@@ -10,6 +10,7 @@ athenea_add_module(material
         athenea::gpu
         athenea::colour
     PRIVATE_LIBS
+        athenea::io
         hio usdShade sdf ar tf
         MaterialXCore MaterialXFormat MaterialXGenShader MaterialXGenHw MaterialXGenSlang)
 # USD's headers predate the warnings this engine asks for.
