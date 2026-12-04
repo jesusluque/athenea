@@ -3163,6 +3163,9 @@ LensFrame renderLensPlane(test::Gpu& gpu, const render::Projection& projection, 
     frame.scene = &*scene;
     frame.records = &*records;
     frame.blob = &*blobBuffer;
+    // A frame with a volume is compared, pixel by pixel, with the frame without: the kernel with media
+    // chooses its lights by power (PathTracer.cpp, reachOn), so both are drawn that way.
+    frame.pathLightChoice = 0;
     frame.textures = &**textures;
     frame.lights = &*table;
     frame.shadows = accel->topLevel();

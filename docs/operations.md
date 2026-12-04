@@ -467,6 +467,7 @@ athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # the s
 | `--free-each-frame` | `shoot` | flag | off | the scene leaves the device after every frame and the next reads back from the disk what it sees. Off, a view keeps on the device the pieces the last view held that its own frustum still meets, and reads only the others: a camera a step on reads nothing |
 | `--time-step` | `shoot` | time codes | `0` | `--views`: each view of the file is this much later than the last, from `--time`: a sequence, a frame a line, the camera and the stage both moving |
 | `--samples`, `--pass-samples`, `--bounces`, `--denoise`, `--ray-margin` | `shoot` | | `64`, `1`, `4`, off, `athenea:rayMargin`'s | the path tracer's: paths a pixel in all and a pass, bounces, whether the whole frame is denoised before its last look, and how far a ray leaves a surface (§3) |
+| `--light-choice` | `shoot` | `power`, `reach`, `seen` | the engine's (`seen`) | what a path's one light a vertex is chosen by (`athenea:lightChoice`, §4) |
 | `--coarsest` | `shoot` | pixels | `8` | the side of the first look's cells, a power of two; the looks go on at half of it down to one pixel. A look at cells of `f` waits for `samples / f²` paths a pixel, so every look's gaussians hold as many paths. `1`: one look, when the frame is whole |
 | `--spread`, `--tolerance`, `--refine`, `--repaint` | `shoot` | | `0.5`, `0.06`, `1.5`, `0` | as `discover`'s, a disc's width in cells of the look. Half a cell is what a scene drawn without the 2D filter's compensation closes its surfaces with (below); a scene drawn with it (`--antialias`) wants `1` |
 | `--antialias`, `--no-antialias` | `shoot` | flags | off | how the scene is drawn, by the looks and by whoever draws it after; kept in its manifest (`antialiased`). A new scene is drawn without the Mip-Splatting 2D filter's compensation: each gaussian is spread a third of a pixel and keeps its opacity, so a disc narrower than a pixel stays opaque. `--antialias` makes a new scene drawn with it, as a scene shot before 15 Nov 2026 is; `--no-antialias` turns it off for a scene that is there already |
@@ -757,6 +758,7 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--light-level` | `GROUP=LEVEL` ‹repeatable› | none | a lamp group's level over the state's (`athenea:lightLevel:GROUP`): 0 off, 1 its radiance, more for a lamp two functions share (a brake lamp at 4 its tail lamp). Fails on a group the stage does not carry |
 | `--refine` | integer | `0` | subdivision levels; 0 draws the control mesh |
 | `--light-samples` | integer | `1` | samples per light per pixel |
+| `--light-choice` | `power`, `reach`, `seen` | `seen` | rt: what a path's one light a vertex is chosen by (`athenea:lightChoice`) |
 | `--mesh-light-samples` | 0..64 | `0` | raster: samples a pixel from the mesh lights; 0 lights by them in closed form (`athenea:meshLightSamples`) |
 | `--volume-filter` | `trilinear`, `nearest`, `stochastic` | `trilinear` | rt: a volume's density between voxels (`athenea:volumeFilter`) |
 | `--no-mesh-lights` | flag | mesh lights on | emitting meshes are not clustered into lights (`athenea:meshLights` off) |
@@ -811,6 +813,7 @@ Present only in a build with the viewer. The window's controls are in §5.
 | `--frames` | integer | `0` | close after this many and print their timings; 0 runs until the window closes |
 | `--light-samples` | integer | `1` | 1 is interactive |
 | `--choose-lights` | flag | off | one light a sample, chosen by power |
+| `--light-choice` | `power`, `reach`, `seen` | `seen` | rt: `athenea:lightChoice` (§4) |
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, samples a pixel the meshes' edges are resolved from; 0 is one sample a pixel |
 | `--path-samples` | integer | `1` | rt: paths a pixel each frame |
 | `--path-bounces` | integer | `4` | going through a glass is not a bounce, up to 8 a path |
@@ -2384,6 +2387,7 @@ found and does not.
 | `athenea:settleStreams` | bool | `false` | wait for streamed assets before drawing; a still sets it |
 | `athenea:lightSamples` | int | `1` | samples per light |
 | `athenea:chooseLights` | bool | `false` | one light a sample, chosen by power |
+| `athenea:lightChoice` | string | `seen` | rt: what a path's one light a vertex is chosen by. `power`: the frame's power, whatever the point. `reach`: what each light lays at the point with nothing between. `seen`: that, by how much of each light the image's own paths have seen get through there -- counted a cell of a sixty-fourth of the scene's reach, the image's first paths drawn in parts of 1, 1, 2, 4 so the rest are chosen by them (a pass still adds `athenea:pathSamples`). The same light on average by all three, and by `seen` the same image twice. `reach` and `seen` are for 2 to 16 lights and a frame without a volume; otherwise, and where `athenea:chooseLights` has a light tree, the choice is as it was |
 | `athenea:pathSamples` | int | `1` | rt: paths a pixel each pass |
 | `athenea:pathBounces` | int | `1` | rt: bounces after the first hit; up to 8 crossings of a glass a path are not counted |
 | `athenea:pathTotal` | int | `1` | rt: paths a pixel to converge to |

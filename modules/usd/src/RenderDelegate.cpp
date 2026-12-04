@@ -310,7 +310,7 @@ HdRenderPassSharedPtr HdAtheneaRenderDelegate::CreateRenderPass(HdRenderIndex* i
 }
 
 TF_DEFINE_PRIVATE_TOKENS(_atheneaSettings, ((technique, "athenea:technique"))((settleStreams, "athenea:settleStreams"))
-                                           ((visibility, "athenea:visibility"))((lightSamples, "athenea:lightSamples"))((chooseLights, "athenea:chooseLights"))
+                                           ((visibility, "athenea:visibility"))((lightSamples, "athenea:lightSamples"))((chooseLights, "athenea:chooseLights"))((lightChoice, "athenea:lightChoice"))
                                            ((pathSamples, "athenea:pathSamples"))((pathBounces, "athenea:pathBounces"))((pathTotal, "athenea:pathTotal"))((denoise, "athenea:denoise"))((pathAdaptive, "athenea:pathAdaptive"))((pathMis, "athenea:pathMis"))((pathError, "athenea:pathError"))((motionBuckets, "athenea:motionBuckets"))((shutter, "athenea:shutter"))((disableMotionBlur, "athenea:disableMotionBlur"))((disableDepthOfField, "athenea:disableDepthOfField"))
                                            (raster)(rt)(automatic)(rays)(bvh));
 
@@ -335,6 +335,10 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     choose.name = "One light per sample, chosen by power";
     choose.key = _atheneaSettings->chooseLights;
     choose.defaultValue = VtValue(false);
+    HdRenderSettingDescriptor lightChoice;
+    lightChoice.name = "The path tracer's light, chosen by (power, reach, seen)";
+    lightChoice.key = _atheneaSettings->lightChoice;
+    lightChoice.defaultValue = VtValue(std::string("seen"));
     HdRenderSettingDescriptor paths;
     paths.name = "Paths per pixel (rt)";
     paths.key = _atheneaSettings->pathSamples;
@@ -458,7 +462,7 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     cloudDensity.name = "Cloud shadow density (1 is what the cloud's opacity says)";
     cloudDensity.key = TfToken("athenea:cloudShadowDensity");
     cloudDensity.defaultValue = VtValue(1.0f);
-    return {technique, settle,      visibility,  samples,     choose,     paths,       bounces,
+    return {technique, settle,      visibility,  samples,     choose,     lightChoice, paths,       bounces,
             total,     denoise,     adaptive,    error,       mis,        glassShadows, motion,     transferIndirect, displayBlend, reflectCloud, splatShadows,
             cloudShadows, cloudTexels, cloudTerms, cloudDensity, antialias, domePrefiltered, domeVisible, splatView,
             screenSpaceReflections, screenSpaceRefraction, meshAntialias, meshLights, meshLightSamples, volumeCache, volumeFilter, rayMargin, headlight};
@@ -554,6 +558,14 @@ bool HdAtheneaRenderDelegate::GetAntialias() const {
     // is the one who has to say so.
     const VtValue value = GetRenderSetting(TfToken("athenea:antialias"));
     return !value.IsHolding<bool>() || value.UncheckedGet<bool>();
+}
+
+int HdAtheneaRenderDelegate::GetLightChoice() const {
+    const VtValue value = GetRenderSetting(_atheneaSettings->lightChoice);
+    std::string name;
+    if (value.IsHolding<TfToken>()) name = value.UncheckedGet<TfToken>().GetString();
+    else if (value.IsHolding<std::string>()) name = value.UncheckedGet<std::string>();
+    return name == "power" ? 0 : name == "reach" ? 1 : 2;
 }
 
 bool HdAtheneaRenderDelegate::GetChooseLights() const {

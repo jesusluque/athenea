@@ -79,6 +79,9 @@ public:
     [[nodiscard]] uint32_t GetLightSamples() const;
     /// Whether to choose one light a sample ("athenea:chooseLights").
     [[nodiscard]] bool GetChooseLights() const;
+    /// What the path tracer chooses its one light a vertex by
+    /// ("athenea:lightChoice": `power`, `reach` or `seen`): 0, 1, 2.
+    [[nodiscard]] int GetLightChoice() const;
     /// `athenea:splatShadows`: a relit splat casts a shadow ray against the
     /// cloud's own proxies.
     [[nodiscard]] bool GetSplatShadows() const;

@@ -466,6 +466,9 @@ public:
     /// One light per sample, chosen by power, instead of every light at every
     /// pixel: exact either way, and which is cheaper is a measurement.
     void setChooseLights(bool choose);
+    /// What the path tracer's one light a vertex is chosen by
+    /// (`athenea:lightChoice`): 0 power, 1 reach, 2 what was seen.
+    void setLightChoice(int choice);
     /// Whether a relit splat casts a shadow ray against the cloud's own
     /// proxies (`athenea:splatShadows`). Off: it takes each light whole, which
     /// is what relighting did before there was a ray to ask with.
@@ -971,6 +974,7 @@ private:
     std::optional<light::LightTable>          lightTable_;
     std::atomic<uint32_t>                     lightSamples_{1};
     std::atomic<bool>                         chooseLights_{false};
+    std::atomic<int>                          lightChoice_{2};
     std::atomic<bool>                         splatShadows_{false};
     std::atomic<bool>                         cloudShadows_{true};
     std::atomic<bool>                         domePrefiltered_{true};

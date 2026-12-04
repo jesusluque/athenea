@@ -221,6 +221,7 @@ void HdAtheneaRenderPass::_Execute(HdRenderPassStateSharedPtr const& state, TfTo
     if (_delegate != nullptr) {
         _engine->setLightSamples(_delegate->GetLightSamples());
         _engine->setChooseLights(_delegate->GetChooseLights());
+        _engine->setLightChoice(_delegate->GetLightChoice());
         _engine->setSplatShadows(_delegate->GetSplatShadows());
         _engine->setSplatTransferIndirect(_delegate->GetSplatTransferIndirect());
         _engine->setSplatDisplayBlend(_delegate->GetSplatDisplayBlend());

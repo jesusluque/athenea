@@ -477,6 +477,10 @@ public:
     /// One light per sample, chosen by power, rather than every light at every
     /// pixel.
     void setChooseLights(bool choose);
+    /// `athenea:lightChoice`: what the path tracer chooses its one light a
+    /// vertex by -- `power`, `reach` (what each lays at the point) or `seen`
+    /// (that, by what the image's paths have seen get through; the default).
+    void setLightChoice(const std::string& choice);
     /// `athenea:splatShadows`: a relit cloud shadows itself, one ray a splat.
     void setSplatShadows(bool shadows);
     /// Whether a transferred cloud adds the indirect half it carries.

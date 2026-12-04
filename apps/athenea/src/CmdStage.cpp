@@ -185,6 +185,7 @@ void addStage(CLI::App& app) {
         std::vector<std::string> variants;
         std::vector<std::string> splatOverrides;
         uint32_t lightSamples = 1;
+        std::string lightChoice;
         float rayMargin = 0.0F;
         std::string volumeFilter;
         uint32_t meshLightSamples = 0;
@@ -244,6 +245,9 @@ void addStage(CLI::App& app) {
                     "rt: shutter slices for motion blur, 1 to 8 (the shutter is the camera's)");
     cmd->add_option("--refine", o->refine, "subdivision surfaces refined this many levels (0: the control mesh)");
     cmd->add_option("--light-samples", o->lightSamples, "samples per light per pixel");
+    cmd->add_option("--light-choice", o->lightChoice,
+                    "rt: what a path's one light a vertex is chosen by (athenea:lightChoice)")
+        ->check(CLI::IsMember({"power", "reach", "seen"}));
     cmd->add_option("--volume-filter", o->volumeFilter,
                     "rt: how a volume's density is looked up between voxels (athenea:volumeFilter)")
         ->check(CLI::IsMember({"trilinear", "nearest", "stochastic"}));
@@ -359,6 +363,9 @@ void addStage(CLI::App& app) {
         }
         (*renderer)->setRefineLevel(o->refine);
         (*renderer)->setLightSamples(o->lightSamples);
+        if (!o->lightChoice.empty()) {
+            (*renderer)->setLightChoice(o->lightChoice);
+        }
         if (!o->volumeFilter.empty()) {
             (*renderer)->setVolumeFilter(o->volumeFilter);
         }

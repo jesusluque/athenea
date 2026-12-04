@@ -144,6 +144,7 @@ struct SceneOptions {
     unsigned                 samples = 64;
     unsigned                 passSamples = 1;
     unsigned                 bounces = 4;
+    std::string              lightChoice;             // shoot: what a path's one light a vertex is chosen by (athenea:lightChoice); empty: the engine's
     bool                     denoise = false;
     float                    rayMargin = 0.0F;
     unsigned                 coarsest = 8;
@@ -1822,6 +1823,9 @@ int runShoot(const SceneOptions& all) {
     stage.setPathSamples(std::max(all.passSamples, 1u));
     stage.setPathTotal(std::max(all.samples, 1u));
     stage.setPathBounces(all.bounces);
+    if (!all.lightChoice.empty()) {
+        stage.setLightChoice(all.lightChoice);
+    }
     stage.setDenoise(all.denoise);
     if (all.rayMargin > 0.0F) stage.setRayMargin(all.rayMargin);
     // THE GROUPS OF LIGHTS FOUND WITH THE SCENE (--light-groups NAME=PATH): each light at or under PATH is
@@ -4744,6 +4748,8 @@ void addNeuralScene(CLI::App& app) {
     shoot->add_option("--samples", o.samples, "paths a pixel the render gathers");
     shoot->add_option("--pass-samples", o.passSamples, "paths a pixel each pass");
     shoot->add_option("--bounces", o.bounces, "bounces after the first hit");
+    shoot->add_option("--light-choice", o.lightChoice, "what a path's one light a vertex is chosen by (athenea:lightChoice)")
+        ->check(CLI::IsMember({"power", "reach", "seen"}));
     shoot->add_flag("--denoise", o.denoise, "denoise the whole frame before its last look");
     shoot->add_option("--ray-margin", o.rayMargin, "athenea:rayMargin");
     shoot->add_option("--coarsest", o.coarsest, "pixels a side of the first look's cells (a power of two; 1: one look, when the frame is whole)");

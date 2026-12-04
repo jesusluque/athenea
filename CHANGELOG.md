@@ -28,6 +28,15 @@ whole `ctest` has not been run on the merged tree with each backend.
   PBR are one node each, held to MaterialX's graphs by tests. An image is its
   own: a view's first pass no longer takes the pixel offset of the view drawn
   before it, and a view rendered twice is the same image twice.
+- **The path tracer's light, chosen where the point stands**
+  (`athenea:lightChoice`, `--light-choice` of `stage` and `neural-scene
+  shoot`; `seen` by default, `reach`, `power` as it was): by what each light
+  lays at the point and by how much of it the image's own paths have seen
+  get through. A lamp in a room under a sky was asked for twice in a hundred
+  samples; sixteen paths now draw what sixty-four did not (12 to 24 dB
+  before the denoiser on a flat Sponza with its lamps; on the textured one,
+  32 paths, 16 to 28 dB before it and 32 to 34 after, for a twentieth more
+  time at eight bounces). For 2 to 16 lights, with no light tree and no medium.
 
 ## 0.5.0 — 2026-11-08
 

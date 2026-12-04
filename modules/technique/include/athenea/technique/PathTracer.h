@@ -314,6 +314,8 @@ private:
     uint64_t                          cacheEntries_ = 0;    ///< float4 after the planes: PathSettings::sceneCache, copied
     uint64_t                          cacheRevision_ = 0;   ///< which copy that is
     std::optional<gpu::ComputeKernel> cacheCopy_;
+    uint64_t                          seenWords_ = 0;       ///< words of the counts a pass reads of what was seen of each light (as many again follow), after all else `moments_` holds
+    std::optional<gpu::ComputeKernel> seenStep_;            ///< light_seen.slang: those counts between two passes
     gpu::Buffer                       sum_;           ///< float4 a pixel: the paths added so far
     gpu::Buffer                       moments_;       ///< words: the second moment's float bits a pixel, then the done flags a pixel
     gpu::Buffer                       progress_;      ///< [covered, converged]

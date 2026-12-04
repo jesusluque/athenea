@@ -1320,6 +1320,9 @@ void StageRenderer::setLightSamples(uint32_t samples) {
 void StageRenderer::setChooseLights(bool choose) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:chooseLights"), VtValue(choose));
 }
+void StageRenderer::setLightChoice(const std::string& choice) {
+    impl_->delegate->SetRenderSetting(TfToken("athenea:lightChoice"), VtValue(choice));
+}
 void StageRenderer::setCloudShadows(bool shadows) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:cloudShadows"), VtValue(shadows));
 }

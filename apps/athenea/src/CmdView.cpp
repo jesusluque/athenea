@@ -22,6 +22,9 @@ void addView(CLI::App& app) {
     cmd->add_option("--frames", options->frames, "close after this many frames and print their timings");
     cmd->add_option("--light-samples", options->lightSamples, "samples per light per pixel (1 is interactive)");
     cmd->add_flag("--choose-lights", options->chooseLights, "one light a sample, chosen by power");
+    cmd->add_option("--light-choice", options->lightChoice,
+                    "rt: what a path's one light a vertex is chosen by (athenea:lightChoice)")
+        ->check(CLI::IsMember({"power", "reach", "seen"}));
     cmd->add_option("--mesh-antialias", options->meshAntialias,
                     "raster: the meshes' edges resolved from this many samples a pixel, 4, 8 or 16; 0 draws "
                     "one sample a pixel (athenea:meshAntialias)")

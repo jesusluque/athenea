@@ -28531,3 +28531,170 @@ folder by the backend's name); the documents' product kept on disk;
 what the light images' 0.9 s is; the cache as a hash of the cells that
 hold anything, for a stage too wide for 96 cells a side; the first pass
 ending in it; a bounce shaded by a cheaper material.
+
+## A light chosen by what it lays at the point, and by what the image has seen of it (4 Dec)
+
+**What was asked** (the user's, for a night: what would a neural network better in the render; ask
+athenea-research, look on X). athenea-research's list put first a neural cache of incident radiance used as a
+control variate (NIRC, arXiv 2412.04634: the indirect light of interiors), a learned visibility a light second
+(NVC, arXiv 2506.05930), neural path guiding after. X was not read: the browser's extension was not connected,
+and a web search kept to that site returned three posts on open path tracers and none on networks. Before any
+of it was built the frame was asked where its noise is.
+
+**The noise is the direct light's, and it is the choice of light.** Flat Sponza with its four lights (a dome,
+a sun, a sphere lamp and a spot) and the glass knight, 960x540, two views, 16 paths against 1024:
+
+| relMSE, 16 paths against 1024 | no bounce | 1 bounce | 3 bounces |
+|---|---|---|---|
+| k00 | 1.31 | 1.24 | 1.06 |
+| k39 | 1.20 | 1.35 | 1.28 |
+
+The same with no bounce as with three: a cache of what bounces bring has nothing to give here (the 15 Nov
+section found the second and third bounces 5% of the light). Each light alone, direct only: the dome 0.07 and
+0.03, the sun 0.05 and 0.02, the spot 0.08 and 0.30 -- and the sphere lamp, 0.72 and 0.50, which is 60 to 75%
+of the picture's light: a wall it lights in full, with nothing between, is black with one path in a hundred
+bright. A path asks one light a vertex, chosen by the frame's power (`chooseLight`), and a dome's and a sun's
+power are their radiance over the cross section of the whole scene (`light_prefix.slang`, which is right for
+a courtyard): read in the kernel, the lamp's probability was 0.014 to 0.019. Unbiased, and what the 22 Nov
+tests' fireflies were made of.
+
+**By what a light lays at the point** (`athenea:lightChoice` `reach`; `lightReach`, `chooseLightReach` in
+`lights.slang`). A light's irradiance at the point with nothing between, in closed form -- pi L for a dome,
+E cos for a sun, L cos (area / d^2) for the rest, with its cone and its emitter's cosine -- and a light chosen
+by its share of the sum, a tenth of the choice left by power. Three things it needed to be an estimator and not
+a hazard: a light behind the surface keeps a tenth of its cosine (a surface that transmits is lit from
+there, and the function knows only a normal, as the material's rays' weight must); a light outside its cone
+keeps a twentieth (a cone is asked of the light's centre, and a lamp with a size lights a ring past its edge:
+left at zero, that ring's samples came once in ten thousand, a thousand times too bright -- relMSE 37.8 in the
+test's room where it is now 0.063); and the material's rays weigh a light they meet by the same function of
+the point and the normal (`lightChoiceProbability`). For 16 lights or fewer: it reads every light at a vertex.
+
+**And by what the image's paths have seen of it** (`seen`, the default; `light_seen.slang`, `seenLearn` and
+`chooseLightSeen` in the kernel). Reach still spends its samples on a sky and a sun the walls stop. Every
+light asked for is counted a cell of space (a sixty-fourth of the scene's reach), a side the surface faces
+and a light -- asked, and lit -- by atomics, in `moments` after all else it holds (the kernel is at Metal's 31
+buffers); the reach is weighed by (lit + 1) / (asked + 2), never under 0.02, and a quarter of the choice stays
+by reach alone. What makes it a picture and not a race: a pass reads the counts of the passes before it, never
+its own -- they stand twice, and a kernel copies the written over the read between two (`lightSeenStep`) and
+clears both at an image's first. So an image learns from nothing, is its own (22 Nov), and two runs draw the
+same floats. And a call's first paths are drawn in parts -- 1, 1, 2, 4 a pixel, each no more than the image
+already holds -- so that all but the first are chosen by what was seen; the call still adds the paths it was
+asked for (a first try made the passes themselves small, and eight tests that count a pass's paths said so).
+
+**Measured** (the same stage and views; 16 paths in passes of 4 and 64 in passes of 8, 3 bounces, against 2048
+by reach; display PSNR, with relMSE under it; the time is a view's, the second of a run, 16 paths):
+
+| | by power | by reach | by what was seen |
+|---|---|---|---|
+| k00, 16 paths | 12.15 dB | 17.99 | 24.09 |
+| k39, 16 paths | 11.33 | 16.81 | 23.49 |
+| k00, 64 paths | 15.84 | 24.04 | 29.29 |
+| k39, 64 paths | 15.29 | 22.01 | 26.10 |
+| k00, 16 paths denoised | 31.66 | 33.64 | 34.25 |
+| k39, 16 paths denoised | 27.28 | 27.94 | 28.19 |
+| k00 relMSE, 16 / 64 | 1.158 / 0.315 | 0.204 / 0.074 | 0.114 / 0.049 |
+| k39 relMSE, 16 / 64 | 2.147 / 0.567 | 1.240 / 0.341 | 1.112 / 0.308 |
+| k00 denoised relMSE | 0.0057 | 0.0031 | 0.0025 |
+| k39 denoised relMSE | 0.0152 | 0.0097 | 0.0089 |
+| seconds a view | 1.86 | 1.88 | 1.91 |
+
+Sixteen paths by what was seen are what sixty-four by reach are, and what power does not reach with 64. The
+mean is the reference's by all three (1024 paths by what was seen, no bounce, against 2048 by reach: within
+0.09% a channel). k39's relMSE says less than it seems: it is a few hundred pixels on and around the glass
+knight, some six thousand times their reference, the same by reach and by what was seen -- paths through the
+glass that meet a lamp, which no choice of light touches. Drawn twice, k00 is the same floats and k39 is
+1e-11 of relMSE apart: the one pixel that is a load's (22 Nov), as by power.
+
+**The stage with its textures, as it is shot** (Sponza with its lamps, the four views not taken, 960x540, 32
+paths in passes of 8, 8 bounces, against 512 paths denoised; a, b, k10, k45):
+
+| | by power | by what was seen |
+|---|---|---|
+| display PSNR, dB | 16.86, 16.50, 16.86, 16.36 | 28.65, 27.44, 30.03, 26.14 |
+| denoised, dB | 32.69, 30.86, 33.79, 29.79 | 34.90, 32.89, 36.44, 31.51 |
+| denoised, SSIM | 0.918, 0.885, 0.920, 0.864 | 0.958, 0.945, 0.960, 0.933 |
+| denoised, relMSE | 0.0072, 0.0158, 0.0027, 0.380 | 0.0021, 0.0045, 0.0012, 0.218 |
+| seconds a view | 10.1 to 10.9 | 10.9 to 11.5 |
+
+Ten to thirteen decibels before the denoiser and two after it, for a twentieth more time at eight bounces (it
+was a fiftieth at three): every vertex reads the lights twice and counts.
+
+**A found scene gains little.** Sponza with its lamps shot along the 20 views of its walk (`neural-scene shoot
+--light-choice`), 960x540, 3 bounces, denoised; four views not taken against the stage path traced with 512
+paths and 8 bounces; PSNR and SSIM of k10, k45, a, b:
+
+| | seconds | PSNR (dB) | SSIM |
+|---|---|---|---|
+| 32 paths, by power | 169 | 28.07, 23.28, 26.20, 24.18 | 0.878, 0.731, 0.857, 0.789 |
+| 32 paths, by what was seen | 174 | 28.19, 23.31, 26.21, 24.28 | 0.892, 0.753, 0.867, 0.810 |
+| 16 paths, by power | 127 | 27.39, 23.35, 25.86, 23.93 | 0.874, 0.730, 0.847, 0.785 |
+| 16 paths, by what was seen | 130 | 27.55, 23.43, 25.91, 24.01 | 0.888, 0.755, 0.861, 0.808 |
+
+A tenth of a decibel and one to two hundredths of SSIM: each frame is denoised before it is looked at, and
+what holds a found scene at 23 to 28 dB is not its frames' noise. Sixteen paths by what was seen have the
+SSIM of thirty-two by power and not their PSNR. (The thermal guard stopped nothing during the four shoots.)
+
+**What a network would add was measured and is not worth it here.** The counts kept from one image to the next
+(an experiment's switch, since removed) are the ceiling of any predictor of a light's visibility, a network
+included: 24.98 dB and 24.52 where an image that starts from nothing drew 24.41 and 23.92 (with a tenth left
+to reach; a quarter, as built, draws 24.09 and 23.49). Half a decibel,
+for a network to train inside a kernel at its buffers' limit; and the second image is already at the ceiling
+(24.97), so what was seen is learnt within sixteen paths. A cell from 8 to 100 cm draws the same (22.6 to 22.8
+dB before the parts). NVC's own text has no table against its network (athenea-research read it for this).
+The floor and the share left to reach, raised to 0.2 and 0.3, lose 3 dB and leave the stray samples as heavy:
+those are the knight's.
+
+**Not for the kernel with media.** With the choice in use in it two runs of a frame through a fog parted in
+2353 floats, then 33 210, where the plain kernel's two runs are one picture. It is the kernel that stood at
+what a thread's memory bears on Metal (18 Nov), and whether that is the cause or something of the counts' own
+was not looked for. `reachOn()` is false there by a constant, the functions are not in it, and a frame with a
+volume chooses by power as it did; `[repeat]`'s six pass. The Beer-Lambert test compares a frame with a volume and without,
+path for path, and now draws both by power.
+
+**Tests.** `athenea_usd_tests "[choice]"` (`tests/usd/test_light_choice.cpp`): a room under a roof on a land of
+120 m, a lamp, a spot, a dome and a sun, direct light, 16 paths against 2048 -- the three choices' means
+within 3% of the reference's (they are within 0.2%), relMSE 4.82 by power, 0.095 by reach, 0.063 by what was
+seen, fewer pixels over two codes each time, and by what was seen twice not a float apart.
+With `seen` the default, on Metal, on what is committed: `athenea_technique_tests` (64 cases, 2862
+assertions), `athenea_usd_tests` `[repeat]` (6), `[path]` and `[glass]` (44 cases, 628 assertions), `[lights]`
+(27) and `athenea_mcp_tests` (10) pass. One frame must not change by a bit when an occluder outside a light's shadow link is added (the
+shadow link's test, one light): with one light there is nothing to choose, and a share of one came out an ulp
+under it or not by what a cell had counted -- so a frame of one light chooses as it did.
+
+### Not done
+
+- A network. What was asked for was what a network would better, and what was found is that the frame's noise
+  was a choice made by the wrong measure; the ceiling above says a learned visibility adds half a decibel to
+  the counts. NIRC's control variate is for the indirect light, 5% of this stage's; where a stage's bounces
+  carry more it is the one to measure next.
+- k39's relMSE, by any choice: a few hundred pixels on the glass knight. One guess was measured and is not
+  it: a path that leaves a matte surface, bends through the glass and meets a lamp is given its full weight,
+  beside the shadow ray that already passes glass. With that light left out (an experiment, not kept) the
+  mean falls 0.2% in k39 and 0.01% in k00, and relMSE at 16 paths goes from 1.11 to 1.02: those paths carry
+  next to nothing. What is left is on the knight itself: the brightest tiles of the 16 path frame are the
+  same by power and by what was seen, with the same values to the last figure (177.625 and 164.5 in blue),
+  and they are where the reference is brightest too (33 at most). So they are something the eye sees in the
+  glass -- the lamps' own images, by every sign -- a few pixels each that sixteen paths catch or miss, and
+  no choice of a light enters them. Not looked into further. athenea-research's ways for such paths
+  (a roughness that grows along the path, a bound on those hits alone, manifold next event estimation) are
+  all for the case the measure ruled out.
+- A dome seen through an opening is still sampled by the cosine over the whole hemisphere; athenea-research
+  names a portal (Bitterli 2015) or a histogram of directions a cell, by the same counts.
+- More than 16 lights, a frame with a light tree, the kernel with media, the raster's shading and a bake: the
+  choice they had.
+- A cell is a sixty-fourth of the scene's reach whatever the scene: a room on a land of 120 m has cells of 1.3 m
+  and still gains (the test), but a cell's size by what the camera sees was not tried, nor counts in several
+  sizes, the finer taking the coarser's as its prior (athenea-research's proposal).
+- Vulkan and CUDA: not run. The laptop's copy of the sources was deleted on 1 Dec to make room.
+- `athenea view` takes it as an option and has no panel row for it.
+- The four tests labelled slow (`tx_gate_corvette`, `catcher_gate_corvette`, `matx_gate`, `matx_sampled`): not run with it.
+
+**The suite, Metal, with `seen` the default** (`ctest -LE slow`, 574 tests, 3857 s): 566 pass, and the eight
+that do not are the eight main had (17 Nov, 22-23 Nov) -- 78, 131, 132, 367, 415, 500, `sheet_glass_draws_whole`
+and `tx_conversions_render_like_the_mesh` -- at the same assertions with the same values, two of them moved in
+the eighth figure.
+
+**Where there is nothing to gain it loses nothing.** A stage open to a sky and a sun (`[repeat]`'s, 2 bounces)
+and the QA materials stage (3 bounces), 16 paths against 1024: 27.52 / 27.51 / 27.51 dB and 37.24 / 37.24 /
+37.23 by power, reach and what was seen, the means the same to the fifth figure.
+

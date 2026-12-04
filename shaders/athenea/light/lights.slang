@@ -220,6 +220,131 @@ public LightChoice chooseLight(StructuredBuffer<LightRecord> lights, uint count,
     return choice;
 }
 
+// ---- chosen by what a light lays at the point ---------------------------------
+//
+// A frame's power says nothing of where a point stands: a room with a lamp in
+// it, under a dome and a sun that count the whole scene's cross section,
+// chose the lamp twice in a hundred samples for nine tenths of its light
+// (docs/decisions.md, 4 Dec). `lightReach` is what light l lays on a surface
+// at p facing n with nothing between -- its irradiance in closed form, to a
+// factor common to all -- and a light is chosen by its share of that, mixed
+// with a tenth of the choice by power so that no light a point can see is
+// ever left without a chance (a surface that transmits, a cone's edge).
+
+/// Past this many lights the choice by reach is not made: it reads every
+/// light at every vertex.
+public static const uint kReachLimit = 16;
+
+/// The share of a choice by reach that stays a choice by power.
+static const float kReachByPower = 0.1;
+
+static const float3 kReachLuminance = float3(0.2126, 0.7152, 0.0722);
+
+/// What a light keeps of its reach outside its shaping cone.
+static const float kReachOutsideCone = 0.05;
+
+/// A light behind the surface keeps this much of its cosine: a surface that
+/// transmits is lit from there, and nothing here knows which do.
+static const float kReachBehind = 0.1;
+
+float reachCosine(float3 n, float3 wi) {
+    const float c = dot(n, wi);
+    return dot(n, n) > 0.0 ? (c > 0.0 ? c : -kReachBehind * c) : 1.0;
+}
+
+/// What light l lays at p on a surface facing n (a zero n faces every way),
+/// unoccluded, as a luminance.
+public float lightReach(__constref LightRecord l, float3 p, float3 n) {
+    const float emitted = max(dot(lightEmission(l), kReachLuminance), 0.0);
+    switch (l.kind) {
+    case kLightDome: return emitted * 3.14159265358979;
+    case kLightDistant: {
+        return emitted * distantSizeFactor(l) * reachCosine(n, lightAxisZ(l));
+    }
+    default: break;
+    }
+    const float3 offset = lightOrigin(l) - p;
+    const float distance2 = max(dot(offset, offset), 1.0e-12);
+    const float3 wi = offset * rsqrt(distance2);
+    const float cosine = reachCosine(n, wi);
+    float area = 0.0;
+    float emitterCosine = 1.0;
+    switch (l.kind) {
+    case kLightSphere:
+        // The disc a sphere shows; a point, which has no disc, keeps its
+        // intensity over the distance squared.
+        area = l.sizeX > 0.0 ? 3.14159265358979 * l.sizeX * l.sizeX : 1.0;
+        break;
+    case kLightDisk:
+        area = 3.14159265358979 * l.sizeX * l.sizeX;
+        emitterCosine = max(dot(-lightAxisZ(l), -wi), 0.0);
+        break;
+    case kLightRect:
+        area = l.sizeX * l.sizeY;
+        emitterCosine = max(dot(-lightAxisZ(l), -wi), 0.0);
+        break;
+    case kLightCylinder: area = 2.0 * l.sizeX * l.sizeY; break;
+    default: return emitted;
+    }
+    // Inside the light's own extent the inverse square says nothing.
+    // A cone is asked of the light's centre, and a light with a size still
+    // lights a ring past its cone's edge from its near side: left at zero
+    // there, the ring's samples came once in ten thousand and a thousand
+    // times too bright. Outside its cone a light keeps a twentieth.
+    return emitted * max(lightCone(l, wi), kReachOutsideCone) * cosine * emitterCosine * area / max(distance2, area);
+}
+
+/// Light k's share of a choice by power.
+float lightPowerShare(StructuredBuffer<LightRecord> lights, uint count, uint k) {
+    const float power = lights[count - 1].cumulative;
+    const float before = k == 0 ? 0.0 : lights[k - 1].cumulative;
+    return power > 0.0 ? max(lights[k].cumulative - before, 0.0) / power : 0.0;
+}
+
+/// The probability chooseLightReach gives light k at p, n.
+public float lightReachProbability(StructuredBuffer<LightRecord> lights, uint count, uint k, float3 p, float3 n) {
+    float total = 0.0;
+    float own = 0.0;
+    for (uint i = 0; i < count; ++i) {
+        const float reach = lightReach(lights[i], p, n);
+        total += reach;
+        if (i == k) {
+            own = reach;
+        }
+    }
+    const float byPower = lightPowerShare(lights, count, k);
+    return total > 0.0 ? lerp(own / total, byPower, kReachByPower) : byPower;
+}
+
+/// One light for the point p facing n, by what each lays there.
+public LightChoice chooseLightReach(StructuredBuffer<LightRecord> lights, uint count, float3 p, float3 n, float u) {
+    LightChoice choice;
+    choice.index = 0;
+    choice.probability = 0.0;
+    choice.valid = false;
+    if (count == 0 || !(lights[count - 1].cumulative > 0.0)) {
+        return choice;
+    }
+    float total = 0.0;
+    for (uint i = 0; i < count; ++i) {
+        total += lightReach(lights[i], p, n);
+    }
+    const float pick = clamp(u, 0.0, 0.999999);
+    float run = 0.0;
+    for (uint k = 0; k < count; ++k) {
+        const float byPower = lightPowerShare(lights, count, k);
+        const float share = total > 0.0 ? lerp(lightReach(lights[k], p, n) / total, byPower, kReachByPower) : byPower;
+        if (share > 0.0 && (pick < run + share || k + 1 == count)) {
+            choice.index = k;
+            choice.probability = share;
+            choice.valid = true;
+            return choice;
+        }
+        run += share;
+    }
+    return choice;
+}
+
 public struct LightSample {
     public float3 wi;         // from the shading point towards the light, unit
     public float  distance;   // how far to shadow along wi

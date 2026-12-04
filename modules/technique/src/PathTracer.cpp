@@ -143,6 +143,12 @@ struct PathParams {
     uint  keptCapacity;
     uint  keptPhase;
     uint  keptAcross;
+    // WHAT THE PATHS HAVE SEEN OF EACH LIGHT (light_seen.slang): where the
+    // counts a pass reads start in `moments`, how many cells there are (a
+    // power of two; 0 for none) and a cell's side in the scene's units.
+    uint  seenBase;
+    uint  seenCells;
+    float seenCell;
 };
 
 Texture2D<uint4>               visibility;   // (instance + 1, triangle); row 0 on top
@@ -1966,12 +1972,133 @@ R"(    // reached along, turned to view space for which side it shows.
     return lp;
 }
 
+// ---- a light chosen by what the paths have seen of it --------------------------
+//
+// `lightReach` is what a light would lay at a point with nothing between; in
+// a room most of a dome and a sun never arrive, and a choice by reach still
+// spends its samples on them. Each shadow ray says whether its light got
+// through: counted a cell of space, a side the surface faces and a light
+// (`seenLearn`, two words: asked, and through), the counts of the passes
+// before this one (`seenShare`) weigh the reach. A light never asked for
+// counts as half seen, one always stopped keeps a floor, and a tenth of the
+// choice stays by power -- so every light keeps a chance wherever it can
+// reach, and the estimate stays what it was, only quieter.
+
+/// The share of a choice by what was seen that stays a choice by reach alone.
+/// A cell's count is one number for all of it: where a cell that mostly sees
+/// none of a light has a corner that does, that corner's samples are as
+/// rare as this share and as heavy as one over it. A tenth drew 0.3 dB
+/// better and left stray samples a hundred times their pixel; a quarter
+/// bounds them at four times what reach alone gives.
+static const float kSeenByReach = 0.25;
+
+/// The least a light is taken to get through, however often it was stopped.
+/// Raised to 0.2, with three tenths left to reach, the picture loses 3 dB
+/// and its brightest stray samples weigh the same (docs/decisions.md, 4 Dec).
+static const float kSeenFloor = 0.02;
+
+/// Whether this kernel chooses by reach at all. Not the kernel with media:
+/// it stands at what a thread's memory bears on Metal (docs/decisions.md, 18
+/// Nov), and with these functions in it two runs of a frame through a fog
+/// parted in thousands of floats. There the choice is by power, as it was.
+/// Nor a frame of one light, where there is nothing to choose: a share of
+/// one came out an ulp under it or not by what a cell had counted, and a
+/// frame that must not change by a bit did (the shadow link's test).
+bool reachOn() { return !kVolumes && path.chooseLights == 3u && lightCount > 1u && lightCount <= kReachLimit; }
+
+bool seenOn() { return path.seenCells != 0u && reachOn(); }
+
+/// The cell of the counts for a point p on a surface facing n.
+uint seenCellOf(float3 p, float3 n) {
+    const int3 q = int3(floor(p / max(path.seenCell, 1.0e-6)));
+    const float3 a = abs(n);
+    uint face = 6u;
+    if (dot(n, n) > 0.0) {
+        face = a.x >= a.y && a.x >= a.z ? (n.x < 0.0 ? 1u : 0u) : a.y >= a.z ? (n.y < 0.0 ? 3u : 2u) : (n.z < 0.0 ? 5u : 4u);
+    }
+    const uint h = (uint(q.x) * 73856093u) ^ (uint(q.y) * 19349663u) ^ (uint(q.z) * 83492791u) ^ (face * 2654435761u);
+    return (h ^ (h >> 15u)) & (path.seenCells - 1u);
+}
+
+/// How much of light k got through at that cell, by the passes before.
+float seenShare(uint cell, uint k) {
+    const uint at = path.seenBase + (cell * kReachLimit + k) * 2u;
+    const float asked = float(moments[at]);
+    const float through = float(moments[at + 1u]);
+    return max((through + 1.0) / (asked + 2.0), kSeenFloor);
+}
+
+/// A light asked for at a cell, and -- `through` 1 -- one that lit it:
+/// counted for the passes to come. A light a surface turns its back on, one
+/// outside its cone, one that is stopped: all are asked for and none gets
+/// through, which is what the choice wants to know.
+void seenLearn(uint cell, uint k, uint through) {
+    const uint at = path.seenBase + (path.seenCells * kReachLimit + cell * kReachLimit + k) * 2u;
+    InterlockedAdd(moments[at + through], 1u);
+}
+
+/// Light k's weight at p, n: its reach, by what was seen of it.
+float seenWeight(uint cell, uint k, float3 p, float3 n) {
+    return lightReach(lights[k], p, n) * seenShare(cell, k);
+}
+
+float seenProbability(uint k, float3 p, float3 n) {
+    const uint cell = seenCellOf(p, n);
+    float total = 0.0;
+    float own = 0.0;
+    for (uint i = 0; i < lightCount; ++i) {
+        const float w = seenWeight(cell, i, p, n);
+        total += w;
+        if (i == k) {
+            own = w;
+        }
+    }
+    return total > 0.0 ? lerp(own / total, lightReachProbability(lights, lightCount, k, p, n), kSeenByReach)
+                       : lightReachProbability(lights, lightCount, k, p, n);
+}
+
+LightChoice chooseLightSeen(float3 p, float3 n, float u) {
+    LightChoice choice;
+    choice.index = 0;
+    choice.probability = 0.0;
+    choice.valid = false;
+    const float power = lightCount > 0 ? lights[lightCount - 1].cumulative : 0.0;
+    if (!(power > 0.0)) {
+        return choice;
+    }
+    const uint cell = seenCellOf(p, n);
+    float total = 0.0;
+    for (uint i = 0; i < lightCount; ++i) {
+        total += seenWeight(cell, i, p, n);
+    }
+    const float pick = clamp(u, 0.0, 0.999999);
+    float run = 0.0;
+    for (uint k = 0; k < lightCount; ++k) {
+        const float byReach = lightReachProbability(lights, lightCount, k, p, n);
+        const float share = total > 0.0 ? lerp(seenWeight(cell, k, p, n) / total, byReach, kSeenByReach) : byReach;
+        if (share > 0.0 && (pick < run + share || k + 1 == lightCount)) {
+            choice.index = k;
+            choice.probability = share;
+            choice.valid = true;
+            return choice;
+        }
+        run += share;
+    }
+    return choice;
+}
+
 /// Light k's probability of being chosen at p, n, as gatherLight chooses:
 /// among the lights, times the lights' share against the emitting triangles.
 float lightChoiceProbability(uint k, float3 p, float3 n) {
     const float lights_ = 1.0 - emissiveShare();
     if (path.chooseLights == 2) {
         return lights_ * lightPdfChoiceAny(iesValues, lightNodeBase, lightTreeNodes, lightUnboundedCount, lights, k, p, n);
+    }
+    if (seenOn()) {
+        return lights_ * seenProbability(k, p, n);
+    }
+    if (reachOn()) {
+        return lights_ * lightReachProbability(lights, lightCount, k, p, n);
     }
     const float power = lights[lightCount - 1].cumulative;
     if (!(power > 0.0)) {
@@ -2074,9 +2201,19 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
     const LightChoice choice = path.chooseLights == 2
                                    ? chooseLightAny(iesValues, lightNodeBase, lightTreeNodes, lightUnboundedCount,
                                                     sh.inputs.positionWorld, sh.inputs.normalWorld, saturate(pick))
-                                   : chooseLight(lights, lightCount, saturate(pick));
+                                   : seenOn()
+                                         ? chooseLightSeen(sh.inputs.positionWorld, sh.inputs.normalWorld, saturate(pick))
+                                   : reachOn()
+                                         ? chooseLightReach(lights, lightCount, sh.inputs.positionWorld,
+                                                            sh.inputs.normalWorld, saturate(pick))
+                                         : chooseLight(lights, lightCount, saturate(pick));
     if (!choice.valid) {
         return float3(0.0);
+    }
+    const bool seen = seenOn();
+    const uint seenAt = seen ? seenCellOf(sh.inputs.positionWorld, sh.inputs.normalWorld) : 0u;
+    if (seen) {
+        seenLearn(seenAt, choice.index, 0u);
     }
     const LightRecord light = lightFor(choice.index, pixel, sample);
     group = light.group;
@@ -2134,6 +2271,11 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
     if (!ls.delta && pathGoesOn(bounce - crossed, crossed, sh, ls.wi) && misWeighs(light)) {
         const float other = stackPdf(sh.stack, sh.toEye, ls.wi);
         weight = density * density / (density * density + other * other);
+    }
+    // Lit: as much of it as got through, drawn as one number so that the
+    // count is whole.
+    if (seen && random(pixel, sample, bounce, 29u) < saturate(dot(tint, float3(0.2126, 0.7152, 0.0722)))) {
+        seenLearn(seenAt, choice.index, 1u);
     }
     return f * ls.radiance * transmittance * tint * weight / density;
 }
@@ -3934,8 +4076,23 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
             keptCapacity = std::min(keptCapacity, keptRoom_);
         }
     }
+    // WHAT THE PATHS HAVE SEEN OF EACH LIGHT (light_seen.slang): a cell's
+    // counts for each of kReachLimit lights, two words a light, the ones a
+    // pass reads and then the ones it adds to, after all else the moments
+    // hold. A cell's side is a sixty-fourth of the scene's reach: from a
+    // twelfth to a third it draws the same (docs/decisions.md, 4 Dec).
+    constexpr uint32_t kSeenCells = 1u << 18;
+    constexpr uint32_t kSeenLights = 16;   // kReachLimit
+    const bool lightTree = frame.chooseLights && frame.lightBvh && frame.lights != nullptr && frame.lights->hasBvh();
+    float seenCell = 0.0F;
+    if (frame.pathLightChoice >= 2 && !lightTree && !volumes && bake == nullptr && frame.lights != nullptr &&
+        frame.lights->count() > 1 && frame.lights->count() <= kSeenLights && frame.lights->sceneRadius() > 0.0F) {
+        seenCell = frame.lights->sceneRadius() / 64.0F;
+    }
+    const uint64_t seenWords = seenCell > 0.0F ? uint64_t{kSeenCells} * kSeenLights * 2 : 0;
     if (resized || width_ != width || height_ != height || !sum_.valid() || planes != sumPlanes_ ||
-        cacheEntries != cacheEntries_ || keptCapacity > keptRoom_) {
+        cacheEntries != cacheEntries_ || keptCapacity > keptRoom_ || seenWords != seenWords_) {
+        seenWords_ = seenWords;
         cacheEntries_ = cacheEntries;
         cacheRevision_ = 0;
         gpu::BufferDesc sum;
@@ -3952,6 +4109,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
             // The heads' plane, the count, the entries (kKeptWords).
             moments.bytes = (pixels * 3 + 1 + uint64_t{keptCapacity} * 32) * 4;
         }
+        moments.bytes += seenWords * 2 * 4;
         moments.elementBytes = 4;
         moments.label = "path.moments";
         auto madeMoments = gpu::Buffer::create(*device_, moments);
@@ -3995,6 +4153,14 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         });
         cacheRevision_ = settings.cacheRevision;
     }
+    const uint64_t seenBase = keptRoom_ != 0 ? pixels * 3 + 1 + uint64_t{keptRoom_} * 32 : pixels * 2;
+    if (seenWords != 0) {
+        if (!seenStep_.has_value()) {
+            auto made = gpu::ComputeKernel::create(*library_, "athenea/technique/light_seen", "lightSeenStep");
+            if (!made) return std::move(made).error();
+            seenStep_.emplace(std::move(*made));
+        }
+    }
     if (aux != nullptr && (aux->width != width || aux->height != height || !aux->valid())) {
         gpu::BufferDesc desc;
         desc.bytes = pixels * 16 * PathAux::kPlanes;
@@ -4008,8 +4174,11 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
     }
     auto ids = targets.ids.view(0);
     if (!ids) return std::move(ids).error();
-    const uint32_t samples = std::max(settings.samples, 1u);
-    const uint32_t already = accumulated_;
+    // A call's paths, and those the image held before it. With the counts of
+    // what was seen the call is drawn in parts (below), and these are a
+    // part's: what binds them reads them as they then stand.
+    uint32_t samples = std::max(settings.samples, 1u);
+    uint32_t already = accumulated_;
     const auto bindPath = [&](rhi::ShaderCursor cursor) {
         bindMaterialFrame(cursor, frame, projection);
         if (frame.lights != nullptr) {
@@ -4063,6 +4232,9 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         cursor["path"]["cacheMinZ"].setData(settings.cacheMin[2]);
         cursor["path"]["cacheCell"].setData(cached ? settings.cacheCell : 1.0F);
         cursor["path"]["cacheFacings"].setData(uint32_t{cached && settings.cacheFacings ? 1u : 0u});
+        cursor["path"]["seenBase"].setData(static_cast<uint32_t>(seenBase));
+        cursor["path"]["seenCells"].setData(uint32_t{seenWords != 0 ? kSeenCells : 0u});
+        cursor["path"]["seenCell"].setData(seenCell > 0.0F ? seenCell : 1.0F);
         cursor["path"]["keptCapacity"].setData(keptCapacity);
         cursor["path"]["keptPhase"].setData(uint32_t{0});
         cursor["path"]["keptAcross"].setData(uint32_t{256});
@@ -4121,9 +4293,29 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         cursor["path"]["seed"].setData(settings.seed);
         cursor["path"]["accumulated"].setData(already);
         const bool tree = frame.chooseLights && frame.lightBvh && frame.lights != nullptr && frame.lights->hasBvh();
-        cursor["path"]["chooseLights"].setData(uint32_t{tree ? 2u : frame.chooseLights ? 1u : 0u});
+        // By what each light lays at the point, where the frame has few
+        // enough to read them all at a vertex and no tree was asked for.
+        const bool reach = !tree && frame.pathLightChoice >= 1 && frame.lights != nullptr;
+        cursor["path"]["chooseLights"].setData(uint32_t{tree ? 2u : reach ? 3u : frame.chooseLights ? 1u : 0u});
     };
-    if (aux != nullptr) {
+    // WITH THE COUNTS OF WHAT WAS SEEN, AN IMAGE'S FIRST PATHS ARE DRAWN IN
+    // PARTS: 1, 1, 2, 4 a pixel and so on -- each no more than the image
+    // already holds -- with the counts handed on between them, so that all but
+    // the first path are chosen by what the ones before saw. A call still adds
+    // the paths it was asked for; past the first of an image it is one part.
+    for (uint32_t left = std::max(settings.samples, 1u); left != 0; left -= samples, already += samples) {
+    samples = seenWords != 0 ? std::min(left, std::max(already, 1u)) : left;
+    if (seenWords != 0) {
+        // Before a part's paths: nothing seen at an image's first, and after
+        // it what the paths so far counted.
+        seenStep_->dispatch(batch, {static_cast<uint32_t>(seenWords), 1, 1}, [&](rhi::ShaderCursor cursor) {
+            cursor["moments"].setBinding(moments_.rhi());
+            cursor["seen"]["base"].setData(static_cast<uint32_t>(seenBase));
+            cursor["seen"]["words"].setData(static_cast<uint32_t>(seenWords));
+            cursor["seen"]["clear"].setData(uint32_t{already == 0 ? 1u : 0u});
+        });
+    }
+    if (aux != nullptr && already == accumulated_) {
         // The guides' kernel reads the camera's hit as the paths do, so it
         // takes the paths' own bindings; those it may not declare are asked
         // for first (bindPath), since binding through an empty cursor is a
@@ -4164,7 +4356,8 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
             });
         }
     }
-    accumulated_ = already + samples;
+    }
+    accumulated_ = already;
     lastErrorTarget_ = settings.errorTarget;
     lastMinSamples_ = settings.minSamples;
     return ok();

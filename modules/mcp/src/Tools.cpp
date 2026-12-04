@@ -80,6 +80,7 @@ void applySettings(Session& session, const json& args) {
     usd::StageRenderer& r = *session.renderer;
     if (args.contains("lightSamples")) r.setLightSamples(args["lightSamples"].get<uint32_t>());
     if (args.contains("chooseLights")) r.setChooseLights(args["chooseLights"].get<bool>());
+    if (args.contains("lightChoice")) r.setLightChoice(args["lightChoice"].get<std::string>());
     if (args.contains("splatShadows")) r.setSplatShadows(args["splatShadows"].get<bool>());
     if (args.contains("splatReflections")) r.setSplatReflections(args["splatReflections"].get<bool>());
     if (args.contains("pathSamples")) r.setPathSamples(args["pathSamples"].get<uint32_t>());
@@ -908,6 +909,7 @@ const std::vector<ToolEntry>& toolTable() {
                                              "and premultiplied")},
                      {"lightSamples", field("integer", "samples per light per pixel")},
                      {"chooseLights", field("boolean", "one light a sample, chosen by power")},
+                     {"lightChoice", field("string", "rt: what a path's one light a vertex is chosen by: seen (the default), reach or power")},
                      {"splatShadows", field("boolean", "a relit splat cloud shadows itself")},
                      {"splatReflections", field("boolean", "rt: a gaussian reflects the cloud it belongs to rather than only the sky, at one ray each")},
                      {"cloudShadows", field("boolean", "the frame's clouds shadow its meshes and each other, "

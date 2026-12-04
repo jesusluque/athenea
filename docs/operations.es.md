@@ -471,6 +471,7 @@ athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # la es
 | `--free-each-frame` | `shoot` | flag | apagado | la escena sale del dispositivo tras cada frame y el siguiente vuelve a leer del disco lo que ve. Apagado, una vista conserva en el dispositivo las piezas de la vista anterior que su frustum sigue tocando, y lee solo las demás: una cámara que avanza un paso no lee nada |
 | `--time-step` | `shoot` | time codes | `0` | `--views`: cada vista del fichero es esto más tarde que la anterior, desde `--time`: una secuencia, un frame por línea, con la cámara y el stage moviéndose |
 | `--samples`, `--pass-samples`, `--bounces`, `--denoise`, `--ray-margin` | `shoot` | | `64`, `1`, `4`, apagado, el de `athenea:rayMargin` | los del path tracer: caminos por píxel en total y por pasada, rebotes, si el frame entero pasa por denoise antes de su última mirada, y cuánto se separa un rayo de una superficie (§3) |
+| `--light-choice` | `shoot` | `power`, `reach`, `seen` | el del motor (`seen`) | por qué se elige la única luz que un camino pide en cada vértice (`athenea:lightChoice`, §4) |
 | `--coarsest` | `shoot` | píxeles | `8` | el lado de las celdas de la primera mirada, una potencia de dos; las miradas siguen a la mitad hasta un píxel. Una mirada en celdas de `f` espera a `samples / f²` caminos por píxel, así que las gaussianas de cada mirada reúnen los mismos caminos. `1`: una sola mirada, cuando el frame está entero |
 | `--spread`, `--tolerance`, `--refine`, `--repaint` | `shoot` | | `0.5`, `0.06`, `1.5`, `0` | como los de `discover`, el ancho de un disco en celdas de la mirada. Media celda es con lo que cierra sus superficies una escena dibujada sin la compensación del filtro 2D (abajo); una escena dibujada con ella (`--antialias`) quiere `1` |
 | `--antialias`, `--no-antialias` | `shoot` | flags | apagado | cómo se dibuja la escena, por las miradas y por quien la dibuje después; se guarda en su manifiesto (`antialiased`). Una escena nueva se dibuja sin la compensación del filtro 2D de Mip-Splatting: cada gaussiana se ensancha un tercio de píxel y conserva su opacidad, de modo que un disco más estrecho que un píxel sigue opaco. `--antialias` hace que una escena nueva se dibuje con ella, como una escena tomada antes del 15 nov 2026; `--no-antialias` la apaga en una escena que ya existe |
@@ -771,6 +772,7 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--light-level` | `GRUPO=NIVEL` ‹repetible› | ninguno | el nivel de un grupo de lámparas sobre el del estado (`athenea:lightLevel:GRUPO`): 0 apagado, 1 su radiancia, más para una lámpara que comparten dos funciones (un freno a 4 veces su piloto). Falla con un grupo que la escena no lleva |
 | `--refine` | entero | `0` | niveles de subdivisión; 0 dibuja la malla de control |
 | `--light-samples` | entero | `1` | muestras por luz y píxel |
+| `--light-choice` | `power`, `reach`, `seen` | `seen` | rt: por qué se elige la única luz que un camino pide en cada vértice (`athenea:lightChoice`) |
 | `--mesh-light-samples` | 0..64 | `0` | raster: muestras por píxel de las luces de malla; 0 ilumina por ellas en forma cerrada (`athenea:meshLightSamples`) |
 | `--volume-filter` | `trilinear`, `nearest`, `stochastic` | `trilinear` | rt: la densidad de un volumen entre vóxeles (`athenea:volumeFilter`) |
 | `--no-mesh-lights` | flag | luces de malla encendidas | las mallas emisoras no se agrupan en luces (`athenea:meshLights` apagado) |
@@ -826,6 +828,7 @@ están en §5.
 | `--frames` | entero | `0` | cierra tras tantos frames e imprime sus tiempos; 0 corre hasta que se cierre la ventana |
 | `--light-samples` | entero | `1` | 1 es interactivo |
 | `--choose-lights` | flag | apagado | una luz por muestra, elegida por potencia |
+| `--light-choice` | `power`, `reach`, `seen` | `seen` | rt: `athenea:lightChoice` (§4) |
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, muestras por píxel de las que se resuelven los bordes de las mallas; 0 es una muestra por píxel |
 | `--path-samples` | entero | `1` | rt: caminos por píxel y frame |
 | `--path-bounces` | entero | `4` | atravesar un vidrio no es un rebote, hasta 8 por camino |
@@ -2453,6 +2456,7 @@ en un panel; el segundo se lee donde se encuentre y no sale.
 | `athenea:settleStreams` | bool | `false` | esperar a los assets en streaming antes de dibujar; una imagen fija lo pone |
 | `athenea:lightSamples` | int | `1` | muestras por luz |
 | `athenea:chooseLights` | bool | `false` | una luz por muestra, elegida por potencia |
+| `athenea:lightChoice` | string | `seen` | rt: por qué se elige la única luz que un camino pide en cada vértice. `power`: la potencia del frame, sea cual sea el punto. `reach`: lo que cada luz deja en el punto sin nada en medio. `seen`: eso, por cuánto de cada luz han visto llegar allí los propios caminos de la imagen -- contado por celdas de un sesentaicuatroavo del alcance de la escena, con los primeros caminos de la imagen dibujados en partes de 1, 1, 2, 4 para que el resto se elija por ellos (una pasada sigue añadiendo `athenea:pathSamples`). La misma luz de media con las tres, y con `seen` la misma imagen dos veces. `reach` y `seen` son para de 2 a 16 luces y un frame sin volumen; en otro caso, y donde `athenea:chooseLights` tiene un árbol de luces, la elección es la que era |
 | `athenea:pathSamples` | int | `1` | rt: caminos por píxel y pasada |
 | `athenea:pathBounces` | int | `1` | rt: rebotes tras el primer impacto; hasta 8 cruces de un vidrio por camino no cuentan |
 | `athenea:pathTotal` | int | `1` | rt: caminos por píxel hasta converger |

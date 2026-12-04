@@ -215,6 +215,8 @@ public:
     /// Whether the frame's lights have a tree to choose from: any bounded
     /// light at all. A frame of only domes and suns chooses by power.
     [[nodiscard]] bool hasBvh() const noexcept { return treeNodes_ > 0; }
+    /// How far the scene reaches, as `set` was last told.
+    [[nodiscard]] float sceneRadius() const noexcept { return lastRadius_; }
     /// The tree's nodes live in the IES values buffer, sixteen floats each
     /// from `nodeBase`: a kernel on Metal binds thirty-one buffers at most.
     [[nodiscard]] const gpu::Buffer& nodeValues() const noexcept { return iesValues_; }

@@ -216,6 +216,14 @@ struct MaterialFrame {
     /// the loop it grows with the number of lights, with the choice it does
     /// not, at the price of noise a frame has to average away.
     bool                          chooseLights = false;
+    /// THE PATH TRACER'S ONE LIGHT A VERTEX, and what it is chosen by
+    /// (`athenea:lightChoice`): 0 by the frame's power, as it always was; 1
+    /// by what each light lays at the point with nothing between
+    /// (`lightReach`); 2 by that and by how much of each light the image's
+    /// paths so far have seen get through there (light_seen.slang). 1 and 2
+    /// are for a frame of few lights (`kReachLimit`); past that, and where
+    /// `chooseLights` has a tree, they are the choice it was.
+    uint8_t                       pathLightChoice = 2;
     /// With `chooseLights`: choose through the light BVH -- by power over
     /// distance within the lights' cones, at the shading point -- where the
     /// table has one (any bounded light); by power alone otherwise.

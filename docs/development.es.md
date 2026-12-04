@@ -449,6 +449,17 @@ shading -- los caminos con y sin un medio, el raster, las guías, un bake --
 desde dos renderers y pide que no difieran en un bit, junto a los tests que
 atan cada uno a su forma cerrada.
 
+**Lo que gana el kernel del path tracer se deja fuera del que lleva medios
+hasta que `[repeat]` pase con ello dentro.** La elección de una luz por su
+alcance y por lo que se ha visto de ella (`reachOn()`, 4 dic) dibuja una sola
+imagen dos veces en el kernel sin medios, y en el kernel con medios dos
+ejecuciones de un frame a través de una niebla se separaron en miles de
+floats; cuál de las dos cosas es -- lo que aguanta la memoria de un hilo, o
+algo propio de las cuentas que solo ese kernel enseña -- no se buscó. Una
+constante la deja fuera (`!kVolumes`): el kernel con medios es el texto que
+era. Quien añada al kernel ejecuta `[repeat]` antes que nada, y
+guarda de la misma forma lo que ese kernel no aguante.
+
 **`ATHENEA_METAL_LOCALS=zero|pattern` distingue una local indefinida de una
 causa real.** Es un discriminador para quien desarrolla, leído donde se crea
 el dispositivo (`modules/gpu/src/Device.cpp`) y apagado salvo que se pida: en

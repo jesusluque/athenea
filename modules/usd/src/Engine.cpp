@@ -568,6 +568,13 @@ void Engine::setChooseLights(bool choose) {
     }
 }
 
+void Engine::setLightChoice(int choice) {
+    choice = std::clamp(choice, 0, 2);
+    if (lightChoice_.exchange(choice) != choice) {
+        revision_.fetch_add(1);
+    }
+}
+
 void Engine::setSplatDisplayBlend(bool display) {
     if (displayBlend_.exchange(display) != display) {
         revision_.fetch_add(1);
@@ -3759,6 +3766,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         frame.lights = &*lightTable_;
         frame.samples = lightSamples_.load();
         frame.chooseLights = chooseLights_.load();
+        frame.pathLightChoice = static_cast<uint8_t>(lightChoice_.load());
         // The light groups' planes, one buffer for the frame's groups.
         if (aovRequest.lightGroups.size() > technique::kMaxLightGroups) {
             return Error::make(ErrorCode::InvalidArgument, "{} light groups asked for; at most {}",

@@ -433,6 +433,16 @@ that shades -- the paths with and without a medium, the raster, the guides, a
 bake -- from two renderers and asks for not a bit apart, beside the tests
 that hold each to its closed form.
 
+**What the path tracer's kernel gains is kept out of the one with media
+until `[repeat]` passes with it in.** The choice of a light by its reach and
+by what was seen of it (`reachOn()`, 4 Dec) draws one picture twice in the
+plain kernel, and in the kernel with media two runs of a frame through a fog
+parted in thousands of floats; which of the two it is -- what a thread's
+memory bears, or something of the counts' own that only that kernel shows --
+was not looked for. A constant keeps it out (`!kVolumes`): the kernel with
+media is the text it was. Whoever adds to the kernel runs `[repeat]`
+before anything else, and guards the same way what it will not bear.
+
 **`ATHENEA_METAL_LOCALS=zero|pattern` tells an undefined local from a real
 cause.** It is a developer's discriminator, read where the device is made
 (`modules/gpu/src/Device.cpp`) and off unless asked for: on Metal every
