@@ -28175,6 +28175,15 @@ to /Volumes/extern, 2 s of each run):
 | now, the binary modules off | 18.4 / 18.6 / 18.5 s | 1.4 s | 4.8 - 4.9 s | 2.0 s | 3.2 s |
 | now, the binary modules on | 14.7 / 15.1 / 14.7 / 14.9 s | 0.25 - 0.29 s | 2.9 - 3.0 s | 1.8 s | 3.2 s |
 | the defaults, 128 + 128, the binary modules off | 20.4 / 20.0 s | 1.1 - 1.4 s | 5.1 s | 3.6 s | 3.2 s |
+| 64 + 64, the binary modules on | 13.3 / 13.3 s | 0.28 s | 2.8 - 2.9 s | 1.8 s | 1.6 s |
+
+The last build, the binaries on by default: the pawn at 64 + 128 in 14.6 /
+14.9 / 14.9 / 14.9 s, mean 0.960 and relMSE sigma 2 0.0081 against 4096
+paths. The Reflex scene (435,658 gaussians) at its defaults of 128 + 128:
+21.7 and 22.0 s, the stage opened in 0.2 - 0.3 s, put on the device in 4.0
+- 4.1 s, the first pass 5.4 s, the added passes 4.8 s; mean 0.967 and
+relMSE sigma 2 0.0080 against its 1024 paths unfiltered, which share
+their first paths with it.
 
 **The added passes' bounces end in what the first pass found.** The path
 tracer already had a cache of what a bounce meets
