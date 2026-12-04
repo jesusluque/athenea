@@ -28170,6 +28170,13 @@ The ninth, "a live stream shows whole epochs only, while a producer pushes
 the next", failed in that run and passes alone four times of four, the
 binaries on and off.
 
+With main's choice of light merged in (7c30aa67, the seven commits main
+gained that morning; two conflicts, both sides kept): the whole ctest but
+its slow cases 575 of 583, the eight that fail main's eight; every module
+of the tree loaded once over three sessions, 358 of 388 files; the pawn in
+15.2 / 14.7 / 14.8 s, mean 0.960 and relMSE sigma 2 0.0081 against 4096
+paths, as before the merge. That is what main was moved to.
+
 On by default on Metal on a Mac alone, where all of the above was run;
 `ATHENEA_MODULE_CACHE=1` asks for them on any backend.
 
