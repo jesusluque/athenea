@@ -27,10 +27,11 @@
 //   - how nearly it faces the same way (cos^sigmaNormal);
 //   - whether it came from the same prim (its Cryptomatte id), so marble and
 //     gold do not mix;
-//   - how far its light is from this one's in units of this one's noise
-//     (exp(-|l_i - l_j| / (sigmaLuminance sqrt(var_i)))): a gaussian whose
-//     light is certain keeps it, and a step in the light that is larger than
-//     the noise is an edge, which stays where it is.
+//   - how far its light is from this one's in units of the noise about this
+//     one (exp(-|l_i - l_j| / (sigmaLuminance sqrt(var)))), var the
+//     neighbours' variances averaged by the weights above: where the light
+//     is certain it is kept, and a step in it larger than the noise is an
+//     edge, which stays where it is.
 // The variance is carried through the iterations as SVGF carries it: the sum
 // of the squared weights times the neighbours' variances, over the squared
 // sum of the weights; the luminance it is compared with, as the light is.
@@ -219,8 +220,47 @@ void bfIterate(uint3 tid: SV_DispatchThreadID) {
     const uint step = 1u << params.iteration;
     const float spread = float(step) * cell;
     const float offPlane = 0.5 * cell;
-    const float noise = params.sigmaLuminance * sqrt(vi) + 1.0e-6;
     const int3 home = cellOf(pi, cell);
+    // THE NOISE A STEP IN THE LIGHT IS MEASURED AGAINST IS THE NEIGHBOURHOOD'S,
+    // not this gaussian's own. Its own variance is estimated from the paths
+    // that gave it its light, and the two go together: a gaussian whose paths
+    // found little is dark and, by its own account, certain, so it kept its
+    // dark value, while one whose paths found the light is bright and noisy
+    // and was averaged down with its neighbours. Measured on the pawn, the
+    // filter took 12 % of the light at 1024 paths and 31 % at 64. The
+    // variance is first averaged over the same neighbours by where they
+    // stand and face alone (SVGF filters its variance before using it, for
+    // the same reason).
+    float geometry = 0.0;
+    float nearVariance = 0.0;
+    for (int ez = -1; ez <= 1; ++ez) {
+        for (int ey = -1; ey <= 1; ++ey) {
+            for (int ex = -1; ex <= 1; ++ex) {
+                const float spline = (ex == 0 ? 0.5 : 0.25) * (ey == 0 ? 0.5 : 0.25) * (ez == 0 ? 0.5 : 0.25);
+                const uint h = hashCell(home + int3(ex, ey, ez) * int(step));
+                const uint held = min(grid[h * (params.slots + 1)], params.slots);
+                for (uint s = 0; s < held; ++s) {
+                    const uint j = grid[h * (params.slots + 1) + 1 + s];
+                    const float4 f0 = pointEntry(j, 0);
+                    const float4 f1 = pointEntry(j, 1);
+                    if (asuint(f1.w) != idi) {
+                        continue;
+                    }
+                    const float3 d = f0.xyz - pi;
+                    const float along = dot(d, ni);
+                    const float across = max(dot(d, d) - along * along, 0.0);
+                    float w = spline * exp(-across / (2.0 * spread * spread) - along * along / (2.0 * offPlane * offPlane));
+                    w *= pow(saturate(dot(ni, normalize(f1.xyz))), params.sigmaNormal);
+                    if (!(w > 1.0e-6)) {
+                        continue;
+                    }
+                    geometry += w;
+                    nearVariance += w * guideAt(j).y;
+                }
+            }
+        }
+    }
+    const float noise = params.sigmaLuminance * sqrt(geometry > 0.0 ? nearVariance / geometry : vi) + 1.0e-6;
 
     float3 sum[16];
     for (uint c = 0; c < 16; ++c) {

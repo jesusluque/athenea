@@ -28139,14 +28139,58 @@ traced whole, the cache gathered, the rest in passes ending in it -- took
 that pass from 3.6 to 2.0 s and was taken out: the mean fell to 0.962.
 The cache was not the cause. The same split with every bounce traced gave
 0.948 (two passes of 32 for one of 64), 16 + 48 gave 0.962, 8 + 56 0.967:
-a pass whose count of paths is no square bakes darker (the directions are
-laid on a square grid over the hemisphere), which is true of
-`--bake-samples 32` today and is not mended here. With squares only (four
+a pass whose count of paths is no square baked darker (the directions were
+laid on a square grid over the hemisphere), which was true of
+`--bake-samples 32` and is mended below. With squares only (four
 passes of 16) the mean was 0.982 and relMSE sigma 2 0.0089, over the
 noise: sixteen directions a pass fit worse than sixty-four.
 
-Also seen and not looked into: today's bake of 64 + 128 paths draws 17 %
-darker than one pass of 1024 (mean 0.825).
+**A pass's directions are a sequence, and any count is a whole cover.**
+`bakeDirection` laid a pass's paths on a grid of round(sqrt(N)) a side
+with a jitter in each cell: 32 paths on six a side left four cells empty
+(a sixth of the turn, near the normal), each path still weighed as one of
+a whole cover -- the 5 % above. The directions are now the R2 sequence
+(Roberts 2018) shifted round the torus by an amount of the gaussian's own
+(a hash of where it stands, the same in every pass): each point is
+uniform, so any count is unbiased, and the index goes on from the paths a
+gaussian already took (`BakePoints::sampleBase`: the first pass's count,
+then a pass of the added ones at a time -- a gaussian in an added pass was
+in every one before it), so passes add up to one pass of their sum. One
+pass of 1024 is what it was (mean 0.9995, relMSE sigma 2 0.0015 against
+the grid's).
+
+**The filter took the light, and more of it the fewer the paths.** With
+the grid out of the way the level still fell with the count -- 32 paths
+0.70, 64 0.79, 64 + 128 0.82 of 1024 -- and without the filter it did not
+(64 paths unfiltered 1.056 of 1024 unfiltered, noise and all). The bake
+filter weighed a neighbour by how far its light is from this gaussian's in
+units of this gaussian's own noise, and a gaussian's variance is
+estimated from the paths that gave it its light: one whose paths found
+little is dark and by its own account certain, and kept its dark value;
+one whose paths found the light is bright and noisy, and was averaged
+down. The step is now measured against the neighbourhood's variance, the
+neighbours' averaged by where they stand and face alone, as SVGF filters
+its variance before using it. The pawn, against 1024 paths unfiltered:
+
+| | mean, before | relMSE sigma 2, before | mean, now | relMSE sigma 2, now |
+|---|---|---|---|---|
+| 1024 paths | 0.875 | 0.0170 | 0.971 | 0.0024 |
+| 64 paths | 0.691 | 0.1024 | 0.879 | 0.0237 |
+| 64 + 128 added (the default; with the bounce cache now) | 0.722 | 0.0816 | 0.858 | 0.0254 |
+
+`--bake-filter-luminance` 8, 16 and 64 at 64 paths give 0.90, 0.92 and
+0.93 with the darkest quarter of the picture at 1.16, 1.21 and 1.24 (the
+light let into what is shadowed): it stays 4. Comparing a neighbour's
+light with the neighbourhood's mean too, not this gaussian's own, was
+tried and taken out (1024 paths: relMSE sigma 2 0.010 from 0.0024, the
+darkest quarter 1.34).
+
+Not done: the tenth still missing at 64 paths; the same sequence for a
+transfer's whole-sphere directions (`bakeSphereDirection` keeps its grid);
+the first pass ending its bounces in the cache, which the sequence now
+allows. `athenea_aofx_tests` "zonal ... 2 lobes" fails one check (769 exact
+lobes off by more than 0.5 %) with and without the modules' cache; it
+touches nothing changed here and was not run before these changes.
 
 Tested (`athenea_usd_tests`, "a bake whose extra passes end their bounces
 in the first pass's light agrees with one that traces them"): a floor and a

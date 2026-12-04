@@ -315,6 +315,9 @@ struct BakeRequest {
     /// Which paths these are: a pass that adds to an earlier one draws
     /// others. The same seed draws the same paths.
     uint32_t           seed = 0;
+    /// And how many paths each point took in the passes before this one
+    /// (technique::BakePoints::sampleBase).
+    uint32_t           sampleBase = 0;
     /// Where the answer lands: one `float4` a point, the radiance in rgb.
     render::RenderTargets* out = nullptr;
     /// WHAT A BOUNCE MEETS, KNOWN ALREADY (technique::PathSettings::sceneCache),

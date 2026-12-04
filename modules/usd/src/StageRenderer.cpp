@@ -2039,7 +2039,7 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     std::array<float, 3> cacheMin{0.0F, 0.0F, 0.0F};
     float cacheCell = 0.0F;
     const auto tracePass = [&](const gpu::Buffer& from, uint32_t points, uint32_t samples, uint32_t seed,
-                               bool accumulate, const gpu::Buffer* slots) -> Result<void> {
+                               bool accumulate, const gpu::Buffer* slots, uint32_t sampleBase) -> Result<void> {
         for (uint32_t first = 0; first < points; first += perPass) {
             const uint32_t n = std::min(perPass, points - first);
             const gpu::Buffer* batchRays = &from;
@@ -2063,6 +2063,7 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
             // A batch draws its own paths too: the batch's grid restarts at
             // zero, and the seed is what keeps it from repeating the first.
             bake.seed = seed + first * 31u;
+            bake.sampleBase = sampleBase;
             if (bounceCells.valid()) {
                 bake.cache = &bounceCells;
                 bake.cacheSide = cacheSide;
@@ -2146,7 +2147,7 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     };
     split.prepareMs = prepareMs;
     mark = clock();
-    ATHENEA_TRY(tracePass(rays, count, std::max(options.samples, 1u), options.seed, false, nullptr));
+    ATHENEA_TRY(tracePass(rays, count, std::max(options.samples, 1u), options.seed, false, nullptr, 0));
     split.firstMs = since(mark);
     mark = clock();
 
@@ -2182,8 +2183,11 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
             if (selected == 0) {
                 break;   // allotted no further: every later pass would be empty too
             }
+            // A gaussian in pass `pass` was in every pass before it (bakeSelect
+            // takes those allotted this many or more), so they all took the
+            // same count so far.
             ATHENEA_TRY(tracePass(*packed, selected, options.passSamples, options.seed + pass * 7919u, true,
-                                  &*slots));
+                                  &*slots, std::max(options.samples, 1u) + (pass - 1) * options.passSamples));
             split.extraPoints += selected;
             split.extraPasses = pass;
         }

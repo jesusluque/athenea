@@ -4001,6 +4001,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 technique::BakePoints points;
                 points.rays = bake->rays;
                 points.count = bake->count;
+                points.sampleBase = bake->sampleBase;
                 points.width = std::min(bake->count, 4096u);
                 points.height = (bake->count + points.width - 1) / points.width;
                 points.coefficients = bake->coefficients;

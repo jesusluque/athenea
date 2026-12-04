@@ -112,6 +112,9 @@ struct PathParams {
     // A BAKE SEEN FROM ONE PLACE (BakePoints::toward): 1, a gaussian facing
     // the point looks from within `towardRadius` of it, its polish kept.
     uint  bakeToward;
+    // How many paths each of this pass's points took in the passes before
+    // it: a point's directions go on along its sequence (bakeDirection).
+    uint  bakeSampleBase;
     float towardX;
     float towardY;
     float towardZ;
@@ -779,15 +782,26 @@ float3 bakeDirection(uint at, uint sample) {
             return d / l;
         }
     }
-    // Stratified, not drawn: the radiance leaving a glossy surface swings by
-    // orders of magnitude across the hemisphere, so directions taken at
-    // random leave one gaussian in the mirror of the sun and its neighbour
-    // nowhere near it -- salt and pepper that more paths barely touch. A
-    // grid with a jitter in each cell covers it evenly, and the same count
-    // then answers a different question.
-    const uint side = max(uint(sqrt(float(max(path.samples, 1u))) + 0.5), 1u);
-    const uint2 cell = uint2(sample % side, (sample / side) % side);
-    const float2 u = saturate((float2(cell) + random2(pixel, sample, 0u, 41u)) / float(side));
+    // A SEQUENCE, not drawn and not a grid: the radiance leaving a glossy
+    // surface swings by orders of magnitude across the hemisphere, so
+    // directions taken at random leave one gaussian in the mirror of the sun
+    // and its neighbour nowhere near it, and they must cover the hemisphere
+    // evenly. A grid with a jitter in each cell did, for a count that is a
+    // square: for any other, cells were left empty -- 32 paths on a grid of
+    // six a side never looked along a sixth of the turn near the normal --
+    // while every path was still weighed as one of a whole cover, and the
+    // bake came out darker (two passes of 32 for one of 64: 5 % under). The
+    // R2 sequence (Roberts 2018) covers evenly at any count, and shifted
+    // round the torus by the gaussian's own amount each of its points is
+    // uniform, so the estimate is unbiased whatever the count. The index
+    // goes on from the paths the gaussian already took (bakeSampleBase), so
+    // passes add up to the one pass of their sum; the shift is of where the
+    // gaussian stands, the same in every pass.
+    const float3 stands = bakeRays[at * 3].xyz;
+    const uint key = pcgHash(asuint(stands.x) ^ pcgHash(asuint(stands.y) ^ pcgHash(asuint(stands.z))));
+    const float2 shift = float2(float(key & 0xFFFFu), float(pcgHash(key) & 0xFFFFu)) / 65536.0;
+    const float index = float(path.bakeSampleBase + sample);
+    const float2 u = frac(shift + frac(index * float2(0.7548776662466927, 0.5698402909980532)));
     // UNIFORM, and over the half of the sphere the surface faces.
     //
     // These directions are what the harmonics are projected over, and the
@@ -4060,6 +4074,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         cursor["path"]["bakeMaterial"].setData(uint32_t{bake != nullptr && bake->transfer && bake->material ? 1u : 0u});
         const bool toward = bake != nullptr && bake->toward && !bake->transfer;
         cursor["path"]["bakeToward"].setData(uint32_t{toward ? 1u : 0u});
+        cursor["path"]["bakeSampleBase"].setData(bake != nullptr ? bake->sampleBase : 0u);
         cursor["path"]["towardX"].setData(toward ? bake->towardPoint[0] : 0.0F);
         cursor["path"]["towardY"].setData(toward ? bake->towardPoint[1] : 0.0F);
         cursor["path"]["towardZ"].setData(toward ? bake->towardPoint[2] : 0.0F);
