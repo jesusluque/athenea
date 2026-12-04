@@ -302,7 +302,9 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
         // empty folder, the binaries in one folder were all made from the
         // sources that are there, and another set's folder is removed once it
         // has gone unwritten for three days.
-        // ON UNLESS ATHENEA_MODULE_CACHE IS 0. The night they were first
+        // ON BY DEFAULT ON METAL ON A MAC, off with ATHENEA_MODULE_CACHE=0, and
+        // on anywhere with ATHENEA_MODULE_CACHE=1 (the backend's loop below:
+        // CUDA and Vulkan have not been run with them). The night they were first
         // run under the whole suites they failed them -- a module loaded
         // twice, once from its binary and once from its source, wherever the
         // shader tree named it two ways -- and were turned off; with every
@@ -376,7 +378,14 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
         // lets Slang tell a stale binary.
         std::string backendModules;
         std::vector<const char*> backendPaths;
-        if (!moduleCacheRoot.empty()) {
+        // By default on Metal on a Mac alone, which is where the suites
+        // were run with them; ATHENEA_MODULE_CACHE=1 asks for them anywhere.
+        bool keepsModules = !moduleCacheRoot.empty() && platform::env("ATHENEA_MODULE_CACHE") == "1";
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        keepsModules = keepsModules || (!moduleCacheRoot.empty() && backend == Backend::Metal);
+#endif
+        device->moduleCache_.clear();
+        if (keepsModules) {
             device->moduleCache_ = moduleCacheRoot / toString(backend);
             std::error_code made;
             std::filesystem::create_directories(device->moduleCache_, made);
@@ -464,7 +473,7 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
         std::vector<slang::CompilerOptionEntry> sessionEntries(
             rhiDesc.slang.compilerOptionEntries,
             rhiDesc.slang.compilerOptionEntries + rhiDesc.slang.compilerOptionEntryCount);
-        if (!moduleCacheRoot.empty()) {
+        if (keepsModules) {
             slang::CompilerOptionEntry binary{};
             binary.name = slang::CompilerOptionName::UseUpToDateBinaryModule;
             binary.value.kind = slang::CompilerOptionValueKind::Int;

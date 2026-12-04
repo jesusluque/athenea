@@ -28170,8 +28170,12 @@ The ninth, "a live stream shows whole epochs only, while a producer pushes
 the next", failed in that run and passes alone four times of four, the
 binaries on and off.
 
+On by default on Metal on a Mac alone, where all of the above was run;
+`ATHENEA_MODULE_CACHE=1` asks for them on any backend.
+
 Not done: the session's options in the generated modules' key (the
-platform's are in the folder above it); the same on CUDA and Vulkan.
+platform's are in the folder above it); the suites with them on CUDA and
+on Vulkan, which is what would make them the default there.
 
 The cases that fail either way are main's: a skinned cloud's zonal
 transfer (relMSE 0.017 and 0.019 for 1e-4), a cloud's shadow map a floor
