@@ -27877,7 +27877,9 @@ picture does not move (against the version before: largest difference
 What is left is the two visibility passes and the march; a glass that
 fills the screen still pays the whole shading.
 
-**Not done:** more than two faces (glass in glass); splats behind the glass
+**Not done:** more than two faces: a glass behind another along the eye's
+own line, or inside it (the frame behind the glass has no glass in it; a
+glass beside it is met, below); splats behind the glass
 where the frame also has points (the glass then bends the meshes alone); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); a bent ray that turns back
@@ -27997,6 +27999,40 @@ and 0.782 against 0.804 and 0.787 in front of the lamp (margin 0.08), and
 alternating builds three times, 1920 x 1080, `--frames 30 --no-readback`,
 medians: 28.40 to 28.64 ms before, 30.98 to 31.26 ms with, 2.7 ms for the
 band's splats.
+
+**Glass that sees glass.** The frame behind the glass has no glass in it,
+so a glass seen through another was not there: a ball showed the lamp bare
+where a red slab stood over it. With more than one mesh or subset of glass
+in the frame (`MaterialFrame::glassSeesGlass`, counted as the instances
+take their rows), the refraction runs twice. The first dispatch writes
+every glass pixel, bent through the frame without glass, into a buffer of
+its own (`glassSeen`) and leaves the frame alone; the second marches again
+and stops as well at the near face of another glass where the eye sees one
+-- the frame's own depth at a pixel under glass whose instance is not the
+one the ray left -- and reads that pixel of the first: the other glass as
+the eye sees it, not as the ray would, which is the nearest thing the
+screen holds. A glass's own pixels are skipped, so a slab does not stop at
+its own near face; a concave glass does not see itself.
+
+Tested ("... shows a glass through another as the path tracer does"): the
+guard band's ball, a lamp filling the view at z -9.5 and a slab of red glass
+0.1 deep over its right from x 1.6, 512 x 384, 20 mm. The ball's band 44
+to 52 pixels left of its centre reads (0.672, 0.009, 0.009) against the
+path tracer's (0.669, 0.008, 0.008), and (0.899, 0.899, 0.899) before.
+
+On the Reflex scene it moves 1,486 pixels and no metric: the cube 0.0836
+to 0.0800, the clear ball 0.4380 to 0.4396, the amber ball 0.1479 to
+0.1475, the head 0.1035 to 0.1031 (relMSE, means matched, sigma 2) -- its
+glasses stand apart. Cost, one session through the queue, alternating
+builds three times, 1920 x 1080, `--frames 30 --no-readback`, medians: the
+Reflex scene 30.5, 32.6 and 32.1 ms before, 33.2, 36.5 and 37.2 ms with;
+the pawn alone, one glass and one dispatch, 22.2, 23.6 and 22.9 ms before,
+22.0, 22.7 and 23.1 ms with.
+
+Not done: a glass behind another along the eye's line (it needs the frame
+behind the first glass's far side, with its own glass bent); a glass in
+the guard band, which holds none; one mesh of glass instanced twice counts
+as one and takes the single dispatch.
 
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a

@@ -2171,6 +2171,7 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
     materialTransmits_ = false;
     materialRowUniform_.assign(1, false);
     materialRowEmits_.assign(1, false);
+    materialRowTransmits_.assign(1, false);
     std::vector<uint32_t> unlitRows{~0u, ~0u};
     for (const auto& [id, entry] : materials_) {
         if (!entry.compiled) {
@@ -2245,6 +2246,7 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
         rows.push_back({function, static_cast<uint32_t>(blob.size()), flags, passes});
         materialRowUniform_.push_back((flags & technique::kMaterialUniform) != 0);
         materialRowEmits_.push_back(entry.emits);
+        materialRowTransmits_.push_back(entry.transmission.has_value());
         // What the row shows where a mesh draws it unlit: its first texture.
         {
             uint32_t texture = ~0u;
@@ -2814,9 +2816,11 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
     bool varyingRows = false;
     bool anyUnlit = false;
     bool anyLit = false;   // with none, shadeUnlit draws the frame alone (MaterialFrame::lit)
+    glassUses_ = 0;
     const auto rowOf = [&](const pxr::SdfPath& material) -> uint32_t {
         const auto found = materialRows_.find(material);
         const uint32_t row = found != materialRows_.end() ? found->second : 0u;
+        glassUses_ += row < materialRowTransmits_.size() && materialRowTransmits_[row] ? 1u : 0u;
         varyingRows = varyingRows || row >= materialRowUniform_.size() || !materialRowUniform_[row];
         return row;
     };
@@ -4131,6 +4135,9 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 frame.glassMask = &glassBehindMasked_;
                 frame.glassExit = &glassExitVisibility_;
                 frame.glassBehind = &glassBehindLayer_;
+                // Two meshes or subsets of glass may see each other; one
+                // (the same mesh instanced aside) pays for one dispatch.
+                frame.glassSeesGlass = glassUses_ > 1;
                 // Splats behind the glass are met once they are drawn, which
                 // is after this; points take the frame's other road, where
                 // the glass bends the meshes alone.

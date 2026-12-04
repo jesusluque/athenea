@@ -1024,6 +1024,15 @@ uniform uint2            wideSize;        // its pixels; 0 when there is none
 StructuredBuffer<float4> splatColour;     // the frame's splats drawn alone: premultiplied, bottom row first
 StructuredBuffer<float>  splatDepth;      // their mean view z
 uniform uint             splatsBehind;    // 1 when the two above are the splats'
+/// GLASS THAT SEES GLASS, in two dispatches. The first (glassPass 1) writes
+/// every glass pixel here, bent through the frame without glass, and leaves
+/// the frame alone; the second (2) marches again, stops as well at another
+/// glass's near face where the eye sees one, and reads it here: that glass as
+/// the eye sees it, the nearest thing the screen holds to what the ray would.
+/// 0 is the one dispatch of a frame with one glass, which reads none of this.
+RWStructuredBuffer<float4> glassSeen;
+uniform uint             glassPass;
+static uint              gOwnGlass;       // the instance + 1 of the glass this pixel shades
 
 static const uint  kRefractSteps = 64;
 static const uint  kRefractRefine = 6;
@@ -1142,6 +1151,17 @@ float splatStopAt(uint2 p, float glassZ) {
     return splatColour[i].a > kSplatStops && z > glassZ ? z : 0.0;
 }
 
+/// Another glass's near face at pixel `p`, its view z, where the eye sees one
+/// there and it is not the glass the ray left (which the layers of its own
+/// far side follow, not this); 0 otherwise.
+float otherGlassAt(uint2 p) {
+    if (glassPass != 2 || !underGlass(p)) {
+        return 0.0;
+    }
+    const uint4 seen = visibility.Load(int3(int(p.x), int(camera.height - 1 - p.y), 0));
+    return seen.x != 0 && seen.x != gOwnGlass ? depth[p.y * camera.width + p.x] : 0.0;
+}
+
 /// What a bent ray sees at pixel `p`, where it stopped at view z `hitZ`
 /// and met `meshSeen`: the splats there over it, if they stand where it
 /// stopped -- splats nearer the eye at that pixel hide the surface from the
@@ -1168,7 +1188,9 @@ float behindDepthOf(float3 q, float glassZ) {
     if (onScreen(p)) {
         const float mesh = behindDepthAt(uint2(p));
         const float splat = splatStopAt(uint2(p), glassZ);
-        return splat > 0.0 && (mesh <= 0.0 || splat < mesh) ? splat : mesh;
+        const float behind = splat > 0.0 && (mesh <= 0.0 || splat < mesh) ? splat : mesh;
+        const float glass = otherGlassAt(uint2(p));
+        return glass > 0.0 && (behind <= 0.0 || glass < behind) ? glass : behind;
     }
     const float2 w = widePixel(q);
     if (onWide(w)) {
@@ -1237,6 +1259,16 @@ float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
             const float3 hq = origin + direction * hi;
             const float2 hp = refractPixel(hq);
             if (onScreen(hp)) {
+                // Another glass, if that is what stopped it: nearer than
+                // whatever stands behind the glass there.
+                const float glass = otherGlassAt(uint2(hp));
+                if (glass > 0.0) {
+                    const float mesh = behindDepthAt(uint2(hp));
+                    const float splat = splatStopAt(uint2(hp), scale);
+                    if ((mesh <= 0.0 || glass < mesh) && (splat <= 0.0 || glass < splat)) {
+                        return glassSeen[uint(hp.y) * camera.width + uint(hp.x)].rgb;
+                    }
+                }
                 return splatsOver(uint2(hp), behindAround(hp, spread * hi * camera.focalX / hq.z), hq.z, scale);
             }
             const float2 w = widePixel(hq);
@@ -1338,6 +1370,7 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         return;
     }
     const uint pixelAt = tid.y * camera.width + tid.x;
+    gOwnGlass = seen.x;
     const bool thin = (m.flags & kMaterialThinGlass) != 0;
     const float ior = max(transmissionIndex(m), 1.0001);
     const float3 tint = transmissionTint(m);
@@ -1427,7 +1460,11 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         }
     }
     const float4 here = colour[pixelAt];
-    colour[pixelAt] = float4(here.rgb + seenThere, here.a);
+    if (glassPass == 1) {
+        glassSeen[pixelAt] = float4(here.rgb + seenThere, here.a);
+    } else {
+        colour[pixelAt] = float4(here.rgb + seenThere, here.a);
+    }
 }
 )";
 
@@ -2403,12 +2440,35 @@ Result<void> MaterialShading::refract(gpu::CommandBatch& batch, const Visibility
         !refraction_.has_value()) {
         return ok();
     }
-    return dispatchRefraction(batch, targets, projection, frame, out, splats);
+    return refractBoth(batch, targets, projection, frame, out, splats);
+}
+
+Result<void> MaterialShading::refractBoth(gpu::CommandBatch& batch, const VisibilityTargets& targets,
+                                          const render::Projection& projection, const MaterialFrame& frame,
+                                          render::RenderTargets& out, const render::RenderTargets* splats) {
+    // One glass sees no other: one dispatch, and a buffer of one pixel
+    // where the kernel's `glassSeen` binds.
+    const uint64_t bytes = frame.glassSeesGlass ? uint64_t{targets.width} * targets.height * 16 : 16;
+    if (!glassSeen_.valid() || glassSeen_.bytes() < bytes) {
+        gpu::BufferDesc desc;
+        desc.bytes = bytes;
+        desc.elementBytes = 16;
+        desc.label = "materials.glassSeen";
+        auto made = gpu::Buffer::create(*device_, desc);
+        if (!made) return std::move(made).error();
+        glassSeen_ = std::move(*made);
+    }
+    if (!frame.glassSeesGlass) {
+        return dispatchRefraction(batch, targets, projection, frame, out, splats, 0);
+    }
+    ATHENEA_TRY(dispatchRefraction(batch, targets, projection, frame, out, splats, 1));
+    return dispatchRefraction(batch, targets, projection, frame, out, splats, 2);
 }
 
 Result<void> MaterialShading::dispatchRefraction(gpu::CommandBatch& batch, const VisibilityTargets& targets,
                                                  const render::Projection& projection, const MaterialFrame& frame,
-                                                 render::RenderTargets& out, const render::RenderTargets* splats) {
+                                                 render::RenderTargets& out, const render::RenderTargets* splats,
+                                                 uint32_t pass) {
     auto ids = targets.ids.view(0);
     if (!ids) return std::move(ids).error();
     auto exitIds = frame.glassExit->ids.view(0);
@@ -2446,6 +2506,8 @@ Result<void> MaterialShading::dispatchRefraction(gpu::CommandBatch& batch, const
         cursor["splatColour"].setBinding((hasSplats ? splats : frame.glassBehind)->colour.rhi());
         cursor["splatDepth"].setBinding((hasSplats ? splats : frame.glassBehind)->depth.rhi());
         cursor["splatsBehind"].setData(uint32_t{hasSplats ? 1u : 0u});
+        cursor["glassSeen"].setBinding(glassSeen_.rhi());
+        cursor["glassPass"].setData(pass);
         setCamera(cursor["camera"], projection, targets.width, targets.height);
     });
     return ok();
@@ -2859,7 +2921,7 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
     // read from the frame drawn without it -- here, unless the frame has
     // splats to draw first (MaterialFrame::refractLater).
     if (refracting && !frame.refractLater) {
-        ATHENEA_TRY(dispatchRefraction(batch, targets, projection, frame, out, nullptr));
+        ATHENEA_TRY(refractBoth(batch, targets, projection, frame, out, nullptr));
         ATHENEA_TRY(stage(times_.refraction));
     }
     // THE REFLECTIONS (kReflectionsBody), from a copy of what is shaded.

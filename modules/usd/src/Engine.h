@@ -1171,6 +1171,8 @@ private:
     std::map<std::string, float>               emissionLevels_;   ///< setEmissionLevels', under guard_
     bool                                       meshLightSetsSaid_ = false;
     std::vector<bool>                          materialRowEmits_;   ///< by row: kMaterialEmits
+    std::vector<bool>                          materialRowTransmits_;   ///< by row: kMaterialTransmits
+    uint32_t                                   glassUses_ = 0;   ///< the frame's meshes and subsets drawn with such a row
     EmissiveKey                                emissiveKey_;
     std::optional<gpu::ComputeKernel>          domeGroups_;     ///< the domes' background in their groups' planes
     std::optional<gpu::ComputeKernel>          groupsScaled_;   ///< the path tracer's group means, copied out

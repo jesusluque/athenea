@@ -95,7 +95,12 @@ public:
 private:
     [[nodiscard]] Result<void> dispatchRefraction(gpu::CommandBatch& batch, const VisibilityTargets& targets,
                                                   const render::Projection& projection, const MaterialFrame& frame,
-                                                  render::RenderTargets& out, const render::RenderTargets* splats);
+                                                  render::RenderTargets& out, const render::RenderTargets* splats,
+                                                  uint32_t pass);
+    /// The refraction's one dispatch, or its two where `frame.glassSeesGlass`.
+    [[nodiscard]] Result<void> refractBoth(gpu::CommandBatch& batch, const VisibilityTargets& targets,
+                                           const render::Projection& projection, const MaterialFrame& frame,
+                                           render::RenderTargets& out, const render::RenderTargets* splats);
     gpu::ShaderLibrary*              library_ = nullptr;
     gpu::Device*                     device_ = nullptr;
     std::optional<gpu::ComputeKernel> kernel_;
@@ -142,6 +147,7 @@ private:
     std::optional<gpu::ComputeKernel> unlit_;   ///< shadeUnlit: the unlit surfaces' pixels
     std::optional<gpu::ComputeKernel> reflections_;   ///< shadeReflections: the screen-space reflections
     gpu::Buffer                       reflectionSource_;   ///< what was shaded, read by the reflections
+    gpu::Buffer                       glassSeen_;          ///< every glass bent once, for a glass that sees another
     std::optional<gpu::ComputeKernel> refraction_;   ///< shadeRefraction: the screen-space refraction
     std::optional<gpu::ComputeKernel> glassMask_;    ///< maskGlass: the behind layer's pixels
     // THE MESH LIGHTS IN CLOSED FORM: the LTC table (fitted once), the

@@ -144,6 +144,9 @@ struct MaterialFrame {
     /// frame's splats are drawn alone; the shading still drops the glass's
     /// own samples through itself.
     bool                          refractLater = false;
+    /// More than one glass is drawn: the refraction runs twice, and the
+    /// second time a bent ray stops at another glass and reads the first's.
+    bool                          glassSeesGlass = false;
     /// Whether any material of the frame cuts samples away: a shadow ray then
     /// asks each surface it meets whether it is there.
     bool                          cutouts = false;
