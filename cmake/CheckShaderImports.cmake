@@ -8,7 +8,9 @@
 file(GLOB_RECURSE sources "${SHADERS}/*.slang")
 set(bare "")
 foreach(source IN LISTS sources)
-    file(STRINGS "${source}" lines REGEX "^[ \t]*(public[ \t]+|__exported[ \t]+)?import[ \t]+[A-Za-z0-9_]+[ \t]*;")
+    # Bare (no dot), or by a path in a string.
+    file(STRINGS "${source}" lines
+         REGEX "^[ \t]*(public[ \t]+|__exported[ \t]+)?import[ \t]+([A-Za-z0-9_]+[ \t]*;|\")")
     foreach(line IN LISTS lines)
         string(APPEND bare "\n  ${source}: ${line}")
     endforeach()
