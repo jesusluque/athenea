@@ -28155,6 +28155,10 @@ tree loaded in one session, three sessions over one folder of binaries --
 bare import planted in the build's copy of `radix_block.slang` the test
 fails, a module loaded twice in the first session.
 
+The conversions' own tests, through ctest (`-R mesh2splat`, 45 cases: the
+outputs made by the build of this branch and read back) and
+`shader_imports_whole`: 46 of 46.
+
 Not done: the session's options in the generated modules' key (the
 platform's are in the folder above it); the same on CUDA and Vulkan.
 
