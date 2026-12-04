@@ -4489,9 +4489,30 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         alone.background = {0.0F, 0.0F, 0.0F, 0.0F};
         auto drawnAlone = glassSplats_->render(projection, splats, alone, glassSplatLayer_, {}, nullptr, &splatLights);
         if (!drawnAlone) return std::move(drawnAlone).error();
+        // And in the guard band: the splats again over its meshes, by depth,
+        // so a ray that leaves the screen meets a cloud there as it meets a
+        // mesh. A pixel's depth is the splats' once they cover it by what
+        // stops a ray on the screen (the kernel's kSplatStops), else the
+        // mesh's under them.
+        technique::MaterialFrame later = *refractLater;
+        if (later.glassWide != nullptr && later.glassWide->colour.valid()) {
+            if (!glassSplatsWide_.has_value()) {
+                auto made = render::TileRasterizer::create(*library_);
+                if (!made) return std::move(made).error();
+                glassSplatsWide_.emplace(std::move(*made));
+            }
+            render::RenderSettings band = alone;
+            band.width = later.glassWide->width;
+            band.height = later.glassWide->height;
+            band.depth = render::RenderSettings::Depth::Threshold;
+            band.depthThreshold = 0.3F;
+            auto drawnBand = glassSplatsWide_->render(later.glassWideProjection, splats, band, glassSplatWideLayer_,
+                                                      {}, later.glassWide, &splatLights);
+            if (!drawnBand) return std::move(drawnBand).error();
+            later.glassWide = &glassSplatWideLayer_;
+        }
         gpu::CommandBatch batch(*device_);
-        ATHENEA_TRY(materialShading_->refract(batch, visibility_, projection, *refractLater, meshLayer_,
-                                              &glassSplatLayer_));
+        ATHENEA_TRY(materialShading_->refract(batch, visibility_, projection, later, meshLayer_, &glassSplatLayer_));
         ATHENEA_TRY(batch.submit());
     }
     const auto drawn = under != nullptr

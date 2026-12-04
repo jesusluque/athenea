@@ -818,6 +818,7 @@ private:
     std::optional<scene::CloudLoader>         loader_;
     std::optional<render::TileRasterizer>     rasterizer_;
     std::optional<render::TileRasterizer>     glassSplats_;   ///< the splats drawn alone, for the glass to bend
+    std::optional<render::TileRasterizer>     glassSplatsWide_;   ///< and over the guard band's meshes
     std::optional<render::PointRasterizer>    pointRasterizer_;
     std::optional<render::GaussianRayTracer>  rayTracer_;   ///< made on first use
     std::optional<lod::CutSelector>           cutter_;      ///< made on first use
@@ -1256,6 +1257,7 @@ private:
     render::RenderTargets                     glassBehindLayer_;
     render::RenderTargets                     glassWideLayer_;
     render::RenderTargets                     glassSplatLayer_;
+    render::RenderTargets                     glassSplatWideLayer_;
     render::RenderTargets                     opaqueLayer_;
 };
 

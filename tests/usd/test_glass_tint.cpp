@@ -455,17 +455,23 @@ TEST_CASE("the raster route's refraction shifts what a tilted slab shows where t
 // read 0.45 where the path tracer has 0.86.
 namespace {
 
-fs::path ballStage() {
-    const fs::path path = scratch("raster_ball_lens.usda");
+/// `cloud`, when given, is a stage of gaussians standing where the lamp's
+/// two corners do, and the lamp is left out.
+fs::path ballStage(const fs::path& cloud = {}) {
+    const fs::path path = scratch(cloud.empty() ? "raster_ball_lens.usda" : "raster_ball_lens_splats.usda");
     std::ofstream out(path);
-    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
-           "def Mesh \"Lamp\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
-           "    int[] faceVertexCounts = [4, 4]\n    int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7]\n"
-           "    point3f[] points = [(-4, -0.3, -6), (0, -0.3, -6), (0, 4, -6), (-4, 4, -6),\n"
-           "                        (0.3, -4, -6), (4, -4, -6), (4, -0.6, -6), (0.3, -0.6, -6)]\n"
-           "    uniform token subdivisionScheme = \"none\"\n"
-           "    uniform bool doubleSided = 1\n"
-           "    rel material:binding = </Materials/Glow>\n}\n";
+    if (!cloud.empty()) {
+        out << "#usda 1.0\n(\n    upAxis = \"Y\"\n    subLayers = [@./" << cloud.filename().string() << "@]\n)\n";
+    } else {
+        out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+               "def Mesh \"Lamp\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+               "    int[] faceVertexCounts = [4, 4]\n    int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7]\n"
+               "    point3f[] points = [(-4, -0.3, -6), (0, -0.3, -6), (0, 4, -6), (-4, 4, -6),\n"
+               "                        (0.3, -4, -6), (4, -4, -6), (4, -0.6, -6), (0.3, -0.6, -6)]\n"
+               "    uniform token subdivisionScheme = \"none\"\n"
+               "    uniform bool doubleSided = 1\n"
+               "    rel material:binding = </Materials/Glow>\n}\n";
+    }
     constexpr int kU = 64;
     constexpr int kV = 32;
     out << "def Mesh \"Ball\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
@@ -645,4 +651,64 @@ TEST_CASE("the raster route's refraction bends splats behind the glass as it ben
     CHECK(through.mean[0] / bare.mean[0] == Catch::Approx(0.96 * 0.96).epsilon(0.03));
     CHECK(through.mean[2] / through.mean[0] == Catch::Approx(1.0).epsilon(0.02));
     CHECK(unbent.mean[0] < 0.1 * bare.mean[0]);
+}
+
+// AND IN THE GUARD BAND: the ball of the test above in front of the same two
+// corners made of gaussians, white and linear, at z -6. Most of what the
+// ball's outer quarters show lies past the screen's edge, where the bent
+// ray reads the guard band: the splats are drawn into it over its meshes
+// (Engine's glassSplatWideLayer_), so the quarters read what they do in
+// front of the lamp. Before, the band held meshes alone and the two lit
+// quarters read what the screen's own splats gave them.
+namespace {
+
+fs::path splatCornersStage(test::Gpu* gpu) {
+    const fs::path cloudPath = scratch("splat_corners.usda");
+    if (!fs::exists(cloudPath)) {
+        io::RawSplats raw;
+        raw.source = "glass tint synthetic";
+        raw.linear = true;
+        io::SplatEncoding& e = raw.encoding;
+        e.floatsPerRecord = 14;
+        e.x = 0; e.y = 1; e.z = 2; e.opacity = 3; e.scale0 = 4; e.scale1 = 5; e.scale2 = 6;
+        e.rotW = 7; e.rotX = 8; e.rotY = 9; e.rotZ = 10; e.dc0 = 11; e.dc1 = 12; e.dc2 = 13;
+        const float dc = (1.0F - 0.5F) / 0.28209479F;
+        const float step = 0.05F;
+        const auto fill = [&](float x0, float x1, float y0, float y1) {
+            for (float y = y0 + 0.5F * step; y < y1; y += step) {
+                for (float x = x0 + 0.5F * step; x < x1; x += step) {
+                    const float r[14] = {x, y, -6.0F, 5.0F, std::log(0.04F), std::log(0.04F), std::log(0.004F),
+                                         1.0F, 0.0F, 0.0F, 0.0F, dc, dc, dc};
+                    raw.records.insert(raw.records.end(), r, r + 14);
+                    raw.count += 1;
+                }
+            }
+        };
+        fill(-4.0F, 0.0F, -0.3F, 4.0F);
+        fill(0.3F, 4.0F, -4.0F, -0.6F);
+        usd::ExportOptions options;
+        options.addCamera = false;
+        options.metersPerUnit = 1.0;
+        REQUIRE(usd::writeParticleFieldStage(*gpu->library, raw, cloudPath, options));
+    }
+    return ballStage(cloudPath);
+}
+
+}   // namespace
+
+TEST_CASE("the raster route's refraction meets splats past the screen's edge as it meets meshes there",
+          "[usd][gpu][mesh][raster][splat][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!gpu->device->caps().rasterization) {
+        SKIP("needs rasterisation");
+    }
+    const std::array<double, 4> lamp = ballQuarters(gpu, ballStage(), "raster");
+    const std::array<double, 4> cloud = ballQuarters(gpu, splatCornersStage(gpu), "raster");
+    double lit = 0.0;
+    for (uint32_t q = 0; q < 4; ++q) {
+        std::printf("  the ball's quarter %u: in front of the lamp %.3f, of the splats %.3f\n", q, lamp[q], cloud[q]);
+        lit = std::max(lit, lamp[q]);
+        CHECK(cloud[q] == Catch::Approx(lamp[q]).margin(0.08));
+    }
+    CHECK(lit > 0.4);
 }

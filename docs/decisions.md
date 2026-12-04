@@ -27878,8 +27878,7 @@ What is left is the two visibility passes and the march; a glass that
 fills the screen still pays the whole shading.
 
 **Not done:** more than two faces (glass in glass); splats behind the glass
-in the guard band, or where the frame also has points (the glass then bends
-the meshes alone); a rough glass's blur off screen (the
+where the frame also has points (the glass then bends the meshes alone); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); a bent ray that turns back
 towards the eye, or past the guard band, still reads the domes (a live cube
@@ -27978,6 +27977,26 @@ Tested ("... bends splats behind the glass as it bends meshes"): a wall of
 gaussians, grey 0.6 and linear, at z -4.5 behind a clear slab 0.1 deep of
 index 1.5; the middle of the frame passes 0.9201 of the bare wall (the two
 faces' Fresnel, 0.9216). Without the late refraction it passes nothing.
+
+**Splats in the guard band.** The band held the meshes alone, so a bent ray
+that left the screen went through a cloud standing there. The splats are
+now drawn a second time at the band's projection and size, over its shaded
+meshes and by depth (`glassSplatsWide_` into `glassSplatWideLayer_`, the
+rasteriser's own `under` layer), and the refraction reads that layer as its
+band; no kernel changed. A band pixel's depth is the splats' once they
+cover it by 0.3 (the rasteriser's threshold depth, the kernel's
+`kSplatStops`), else the mesh's under them. Unlike the screen's, the band's
+splats nearer the eye than what the ray meets are laid over it: the band
+keeps one layer.
+
+Tested ("... meets splats past the screen's edge as it meets meshes
+there"): the ball of the guard band's test in front of the same two corners
+made of 15,744 gaussians, white and linear. The two lit quarters read 0.796
+and 0.782 against 0.804 and 0.787 in front of the lamp (margin 0.08), and
+0.462 and 0.448 before. Cost, that stage, one session through the queue,
+alternating builds three times, 1920 x 1080, `--frames 30 --no-readback`,
+medians: 28.40 to 28.64 ms before, 30.98 to 31.26 ms with, 2.7 ms for the
+band's splats.
 
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a
