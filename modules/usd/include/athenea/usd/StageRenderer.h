@@ -159,10 +159,11 @@ struct BakeOptions {
     /// off a broad lobe that lands in such a cell takes it and ends. 0: every
     /// bounce traced, as the first pass's are.
     uint32_t bounceCache = 0;
-    /// And the first pass's too, past its first quarter: that quarter is
-    /// traced whole and the cache gathered from it for the rest, then
-    /// gathered again from the whole pass for the extra ones.
+    /// And the first pass's too, past its first part (bounceLeadShare): that
+    /// part is traced whole and the cache gathered from it for the rest,
+    /// then gathered again from the whole pass for the extra ones.
     bool     bounceLead = false;
+    uint32_t bounceLeadShare = 16;   ///< the part of the first pass traced whole: one in this many, 4 paths at least
     /// THE ADDED PASSES GO WHERE A GAUSSIAN'S NEIGHBOURS ARE NOISY, its own
     /// noise left out (BakeAllotCells): off, each gaussian's own variance
     /// decides, as it did.

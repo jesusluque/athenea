@@ -28275,7 +28275,36 @@ gaussian's own variance against one pass: 0.947, 0.0299, 0.0119 by
 variance; 0.974, 0.0301, 0.0102 for one pass of 256; 0.969, 0.0341, 0.0122
 for 192; 0.967, 0.0401, 0.0151 for 128.
 
-Not done: the Reflex scene with the neighbours' allotment; whether sharing
+The Reflex scene with the neighbours' allotment: 0.971, 0.0309, 0.0107,
+in 26.0 s the whole run against 24.3 s for one pass of 256.
+
+**Four paths lead the first pass, and a cell is known by its paths.** A
+cell's light is the mean of its gaussians', twenty to forty of them, so
+four paths each fill it as sixteen did: the first sixteenth of the pass is
+traced whole now, not the first quarter (`bounceLeadShare`). And since
+every bounce landing in a cell reads the one value -- an error its
+gaussians share, which no filter between neighbours takes out -- a cell is
+known only once its gaussians took 64 paths between them
+(`CacheParams::least`); short of that the bounce is traced on. The pawn,
+64 + 128, two runs each: the first pass 2.2 - 2.4 s with a quarter leading
+and 1.8 s with a sixteenth; mean 0.961 / 0.963 and 0.961 / 0.962, relMSE
+sigma 2 0.0154 / 0.0154 and 0.0156 / 0.0158.
+
+**Where the night left the pawn** (426,589 gaussians, `--bake-samples 64`,
+128 more by allotment, 3 bounces, degree 2, M5 Pro, the file written to
+/Volumes/extern at 40 MB a second):
+
+| | at the start | now |
+|---|---|---|
+| the whole run | 22.9 - 27.6 s | 15.6 - 16.5 s |
+| stage opened for the bake | 1.1 - 2.4 s | 0.2 - 0.5 s |
+| put on the device | 4.4 - 6.9 s | 3.1 - 3.6 s |
+| first pass | 3.4 s | 1.8 s |
+| added passes | 6.6 s | 3.2 s |
+| mean against 1024 paths unfiltered | 0.72 | 0.96 |
+| relMSE sigma 2 against the same | 0.082 | 0.016 |
+
+Not done: whether sharing
 by variance earns its passes over an even pass once the bake is filtered
 (on the pawn it does not: level in the mean, a tenth behind smoothed) --
 a scene whose noise lies in regions wider than the filter reaches is where

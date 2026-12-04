@@ -32,13 +32,14 @@ struct CacheParams {
     float minX;
     float minY;
     float minZ;
-    uint  pad0;
+    uint  least;          ///< paths a cell must have gathered to be known (bakeCacheResolve)
 };
 
 StructuredBuffer<float4>   sums;      // 2C + 3 a gaussian (bake_resolve)
 StructuredBuffer<float4>   rays;      // 3 a gaussian: point, surface normal, own facing
 RWStructuredBuffer<uint>   gathered;  // 4 a cell of each of the six cubes: r, g, b in fixed point, gaussians
 RWStructuredBuffer<float4> cells;     // a cell: its mean light, alpha 1 where known
+RWStructuredBuffer<uint>   pathsIn;   // a cell: the paths its gaussians took
 RWStructuredBuffer<float>  weights;   // a gaussian's worth (bake_resolve's bakeWeigh), rewritten by bakeWeighSpread
 ConstantBuffer<CacheParams> params;
 
@@ -84,6 +85,7 @@ void bakeCacheGather(uint3 tid: SV_DispatchThreadID) {
     InterlockedAdd(gathered[slot + 1], fixed.y);
     InterlockedAdd(gathered[slot + 2], fixed.z);
     InterlockedAdd(gathered[slot + 3], 1u);
+    InterlockedAdd(pathsIn[slot / 4], uint(paths));
 }
 
 [shader("compute")]
@@ -94,7 +96,10 @@ void bakeCacheResolve(uint3 tid: SV_DispatchThreadID) {
         return;
     }
     const uint n = gathered[tid.x * 4 + 3];
-    if (n == 0u) {
+    // Known only with paths enough behind it: every bounce that lands in a
+    // cell reads the one value, so its noise is not a gaussian's own but an
+    // error all of them share, which no filter between neighbours takes out.
+    if (n == 0u || pathsIn[tid.x] < params.least) {
         cells[tid.x] = float4(0.0);
         return;
     }

@@ -1954,6 +1954,7 @@ Result<void> allotBakePasses(gpu::ShaderLibrary& library, const gpu::Buffer& sum
             cursor["gathered"].setBinding(gathered->rhi());
             cursor["cells"].setBinding(sums.rhi());
             cursor["weights"].setBinding(weights->rhi());
+            cursor["pathsIn"].setBinding(gathered->rhi());   // not used by these two
             cursor["params"]["count"].setData(count);
             cursor["params"]["coefficients"].setData(coefficients);
             cursor["params"]["side"].setData(cells->side);
@@ -2150,6 +2151,8 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
                 if (!gathered) return std::move(gathered).error();
                 auto cells = make(cellsIn, 16, "bake.cacheCells");
                 if (!cells) return std::move(cells).error();
+                auto pathsIn = make(cellsIn, 4, "bake.cachePaths");
+                if (!pathsIn) return std::move(pathsIn).error();
                 auto gather = gpu::ComputeKernel::create(library, "athenea/usd/bake_cache", "bakeCacheGather");
                 if (!gather) return std::move(gather).error();
                 auto resolve = gpu::ComputeKernel::create(library, "athenea/usd/bake_cache", "bakeCacheResolve");
@@ -2160,6 +2163,8 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
                     cursor["gathered"].setBinding(gathered->rhi());
                     cursor["cells"].setBinding(cells->rhi());
                     cursor["weights"].setBinding(gathered->rhi());   // not used by these two
+                    cursor["pathsIn"].setBinding(pathsIn->rhi());
+                    cursor["params"]["least"].setData(uint32_t{64});
                     cursor["params"]["count"].setData(count);
                     cursor["params"]["coefficients"].setData(coefficients);
                     cursor["params"]["side"].setData(cacheSide);
@@ -2170,6 +2175,7 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
                 };
                 gpu::CommandBatch batch(device);
                 batch.encoder()->clearBuffer(gathered->rhi(), 0, cellsIn * 16);
+                batch.encoder()->clearBuffer(pathsIn->rhi(), 0, cellsIn * 4);
                 batch.markDirty();
                 gather->dispatch(batch, {count, 1, 1}, bindCache);
                 resolve->dispatch(batch, {static_cast<uint32_t>(cellsIn), 1, 1}, bindCache);
@@ -2190,8 +2196,9 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     // gaussian (BakePoints::sampleBase), so the two are one pass's paths.
     const uint32_t firstSamples = std::max(options.samples, 1u);
     const uint32_t lead =
-        options.bounceCache > 0 && options.bounceLead && firstSamples >= 16 ? std::max(firstSamples / 4, 8u)
-                                                                           : firstSamples;
+        options.bounceCache > 0 && options.bounceLead && firstSamples >= 16
+            ? std::max(firstSamples / std::max(options.bounceLeadShare, 1u), 4u)
+            : firstSamples;
     ATHENEA_TRY(tracePass(rays, count, lead, options.seed, false, nullptr, 0));
     if (lead < firstSamples) {
         ATHENEA_TRY(gatherCache());

@@ -3179,7 +3179,7 @@ void addMesh2Splat(CLI::App& app) {
         ->check(CLI::Range(0u, 256u));
     cmd->add_flag("--bake-trace-first-pass", o->bakeTraceFirstPass,
                   "--bake-bounce-cache: trace every bounce of the whole first pass; without it only its first "
-                  "quarter is, and the rest end in the cache gathered from that quarter");
+                  "sixteenth is (four paths at least), and the rest end in the cache gathered from that");
     cmd->add_option("--bake-pass-samples", o->bakePassSamples, "paths a gaussian in each adaptive pass")
         ->check(CLI::Range(1u, 4096u));
     cmd->add_option("--bake-filter", o->bakeFilter,
