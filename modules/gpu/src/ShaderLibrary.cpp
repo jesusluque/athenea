@@ -124,6 +124,33 @@ void ShaderLibrary::keepModules() {
             continue;
         }
         const std::filesystem::path source(file);
+        // ONE MODULE, ONE FILE. A module that came once from its binary and
+        // once from its source brings every name twice (the bare imports
+        // this folder first met: docs/development.md). Each loaded module's
+        // place in the shader tree -- its path under a search path or under
+        // this folder, without its extension -- must be its alone; a second
+        // is said once, loudly, and counted for the tests.
+        {
+            std::error_code where;
+            std::string place;
+            std::vector<std::string> roots = device_->shaderSearchPaths();
+            roots.push_back(cache.string());
+            for (const std::string& root : roots) {
+                const std::filesystem::path relative = std::filesystem::relative(source, root, where);
+                if (!where && !relative.empty() && *relative.begin() != "..") {
+                    std::filesystem::path bare = relative;
+                    bare.replace_extension();
+                    place = bare.generic_string();
+                    break;
+                }
+            }
+            if (!place.empty() && !loadedPlaces_.insert(place).second) {
+                ++twiceLoaded_;
+                log::error("shaders: module '{}' is loaded twice in this session (the second from '{}'); every name "
+                           "it brings will be ambiguous. Run with ATHENEA_MODULE_CACHE=0 and report it",
+                           place, source.string());
+            }
+        }
         if (source.extension() != ".slang") {
             continue;   // loaded from its binary already, or generated
         }

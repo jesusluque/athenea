@@ -5,6 +5,7 @@
 
 #include <array>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -38,6 +39,11 @@ struct LinkConstant {
 
 class ShaderLibrary {
 public:
+    /// Modules found loaded twice in this session, once from a binary and
+    /// once from a source (keepModules): 0 unless something names one module
+    /// two ways.
+    [[nodiscard]] uint32_t twiceLoadedModules() const noexcept { return twiceLoaded_; }
+
     explicit ShaderLibrary(std::shared_ptr<Device> device);
 
     /// `module` is a Slang module name as `import` would write it
@@ -67,6 +73,8 @@ private:
     /// The session's modules already kept as binaries (Device::moduleCache),
     /// by how many it had loaded when they were last gone through.
     SlangInt                                                  keptModules_ = 0;
+    std::set<std::string>                                     loadedPlaces_;   ///< each loaded module's place in the shader tree
+    uint32_t                                                  twiceLoaded_ = 0;
     void keepModules();
     slang::IModule* loadGenerated(const std::string& name, const std::string& source, slang::IBlob** diag);
     std::mutex                                                guard_;

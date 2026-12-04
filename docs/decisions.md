@@ -28103,7 +28103,7 @@ compiles every program again (the option is in slang-rhi's key), and a run
 after the machine has sat idle for half a minute took 6.4 and 7.4 s to put
 the stage on the device, with the cache or without: not looked into.
 
-**The binary modules are an experiment, off unless asked for.** The whole
+**The binary modules failed the whole suites, and why.** The whole
 suites, run for the first time with them (the conversions above load few
 modules; a suite loads most of them in one process), failed: technique 2
 of 64 with "ambiguous reference to 'AtheneaRay'", usd with a crash drawing
@@ -28114,9 +28114,9 @@ empty folder; another set's goes after three days unwritten). With a
 folder just made that way the usd suite failed 169 of its 189 cases, every
 one "ambiguous reference" or "ambiguous call" to names a module brought
 twice: Slang had the module once from its binary and once from its source.
-So `ATHENEA_MODULE_CACHE=1` turns them on and nothing does by default; with
-them off technique passes 64 of 64, material 16 of 16, usd 186 of 189 and
-aofx 24 of 26. The pawn's conversion is then without the 5 s they gave it.
+They were turned off for the hours it took to find why; with them off
+technique passes 64 of 64, material 16 of 16, usd 186 of 189 and aofx 24
+of 26.
 
 Why a module loaded both ways (read in Slang's `slang-session.cpp`,
 `_findOrImportModuleWithoutPolicy` and `loadSerializedModule`): the shader
@@ -28133,12 +28133,48 @@ is, `athenea.<folder>.X`; none left over; every module compiles alone with
 slangc as before), and `shader_imports_whole`
 (`cmake/CheckShaderImports.cmake`) fails on a bare one.
 
-Not done: the suites run again with the binaries on, which is what will
-say whether they may be the default; the three usd cases and the aofx one that
-fail with them off (a DistantLight's irradiance at no bounces off by 0.94
-and 1.00, a skinned cloud's zonal transfer, a cloud's shadow map at p99 26
-for 8, and the two zonal lobes) run on the commit before this work, to
-know whose they are.
+With every import whole and a folder just made, the binaries on:
+technique 64 of 64 twice (the folder written, then read), material 16 of
+16, aofx 24 of 26, usd 187 of 189 -- no "ambiguous", no crash. The Reflex
+frame rasterised, its 16-path trace and the pawn's, denoised, are the same
+to the bit with them on and off, and the rasterised one the same as before
+any of this work. `ShaderLibrary` now says, once and loudly, if a module is
+ever loaded twice in a session (its place in the shader tree, from a binary
+and from a source; `twiceLoadedModules`).
+
+So they are on again by default (`ATHENEA_MODULE_CACHE=0` for none), after
+the gpu, technique and usd suites twice more with that check built in, the
+folder written and then read: gpu 29 of 30 (one skipped) both times,
+technique 64 of 64 both times, usd 187 of 189 both times, nothing
+ambiguous and no module loaded twice.
+
+Not done: the session's options in the generated modules' key (the
+platform's are in the folder above it); a test that loads the whole tree
+both ways in one process and reads `twiceLoadedModules`; the same on CUDA
+and Vulkan.
+
+The cases that fail either way are main's: a skinned cloud's zonal
+transfer (relMSE 0.017 and 0.019 for 1e-4), a cloud's shadow map a floor
+four texels a pixel from it (p99 26 for 8) and the zonal fit of two lobes
+(769 off by more than 0.5 %) fail alike on the commit before this work
+(8a2de9ed) and on main (the neuralathenea session's ctest of the same
+night). A DistantLight's irradiance failed once (off 0.94 and 1.00), in
+the one run of the suite that shared the GPU with another session's jobs;
+it passes on both commits alone and in every run since.
+
+**The night's timings, taken again through the queue.** Until 04:10 these
+runs went through guard.sh alone, not the queue the sessions share
+(shared.sh), and from 03:30 at least another session's jobs were on the GPU
+with them; how far before that is not known. The pawn, `--bake-samples
+64`, 128 more by allotment, with nothing else on the GPU (the file written
+to /Volumes/extern, 2 s of each run):
+
+| | whole run | stage opened | put on the device | first pass | added passes |
+|---|---|---|---|---|---|
+| as the night began (not through the queue) | 22.9 - 27.6 s | 1.1 - 2.4 s | 4.4 - 6.9 s | 3.4 s | 6.6 s |
+| now, the binary modules off | 18.4 / 18.6 / 18.5 s | 1.4 s | 4.8 - 4.9 s | 2.0 s | 3.2 s |
+| now, the binary modules on | 14.7 / 15.1 / 14.7 / 14.9 s | 0.25 - 0.29 s | 2.9 - 3.0 s | 1.8 s | 3.2 s |
+| the defaults, 128 + 128, the binary modules off | 20.4 / 20.0 s | 1.1 - 1.4 s | 5.1 s | 3.6 s | 3.2 s |
 
 **The added passes' bounces end in what the first pass found.** The path
 tracer already had a cache of what a bounce meets

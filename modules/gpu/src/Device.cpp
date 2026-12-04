@@ -302,14 +302,15 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
         // empty folder, the binaries in one folder were all made from the
         // sources that are there, and another set's folder is removed once it
         // has gone unwritten for three days.
-        // OFF UNLESS ASKED FOR (ATHENEA_MODULE_CACHE=1). A process that loads
-        // few modules -- a conversion -- gains seconds from it; one that
-        // loads many -- the test suites -- was seen to load a module twice,
-        // once from its binary and once from its source, and fail on every
-        // name the two brought ("ambiguous reference"), 169 of 189 cases of
-        // the usd suite with a folder just made. Until that is understood
-        // it is an experiment, not a default.
-        if (platform::env("ATHENEA_MODULE_CACHE") == "1") {
+        // ON UNLESS ATHENEA_MODULE_CACHE IS 0. The night they were first
+        // run under the whole suites they failed them -- a module loaded
+        // twice, once from its binary and once from its source, wherever the
+        // shader tree named it two ways -- and were turned off; with every
+        // import naming its module whole (docs/development.md, the
+        // shader_imports_whole test) the suites pass with them on, the
+        // folder written and then read, and frames are the same to the bit.
+        // ShaderLibrary says so if a module is ever loaded twice again.
+        if (platform::env("ATHENEA_MODULE_CACHE") != "0") {
             uint64_t digest = 14695981039346656037ULL;
             const auto mix = [&](const char* bytes, size_t count) {
                 for (size_t k = 0; k < count; ++k) {
