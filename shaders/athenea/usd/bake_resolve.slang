@@ -282,7 +282,18 @@ void bakeCombine(uint3 tid: SV_DispatchThreadID) {
     for (uint j = 0; j < 16; ++j) {
         c[j] = j < count ? direct[k * count + j].xyz + indirect[k * count + j].xyz : float3(0.0);
     }
+    // THE MEAN IS NOT BOUNDED BY THE SAMPLES IT IS THE MEAN OF. The bound
+    // keeps the series from ringing past what any path saw, and it is taken
+    // where the series is drawn out, direction by direction: above the
+    // brightest sample and below nothing. With few paths the fit swings, the
+    // two bounds cut unequal shares, and the constant term -- the gaussian's
+    // light whole -- moved with the count of paths. It is taken from the
+    // same series made whole with no bound, and the bounded one keeps its
+    // shape.
+    float3 whole[16] = c;
+    bakeEncodeBetween(whole, count, facingOf(k), float3(-1.0e30), float3(1.0e30));
     bakeEncode(c, count, facingOf(k), brightest.xyz);
+    c[0] = max(whole[0], float3(0.0));
     for (uint j = 0; j < count; ++j) {
         float3 value = c[j];
         if (j == 0) {

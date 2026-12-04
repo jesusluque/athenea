@@ -250,7 +250,7 @@ struct Options {
     /// A-TROUS PASSES of the splat bake filter (0: none), over the whole
     /// light unless `bakeFilterIndirectOnly`.
     uint32_t                 bakeFilter = 3;
-    double                   bakeFilterLuminance = 4.0;
+    double                   bakeFilterLuminance = 2.0;
     /// The indirect half alone, as proposal 012 had it, rather than the
     /// whole light (which is where the grain was, measured on the pawn).
     bool                     bakeFilterIndirectOnly = false;

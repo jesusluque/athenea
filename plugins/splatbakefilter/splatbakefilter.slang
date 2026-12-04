@@ -65,7 +65,7 @@ struct BfParams {
     float sigmaNormal;
     float sigmaLuminance;
     float cellScale;      ///< the cell, in median footprints
-    uint  pad0;
+    uint  guidePass;      ///< 1: this run only smooths the guide; 2: iteration 0 reads the smoothed one
 };
 
 StructuredBuffer<float4>   points;
@@ -116,9 +116,12 @@ void writeAt(uint k, uint c, float4 value) {
 /// faces puts in its constant whatever the far half needs, and two neighbours
 /// a few degrees apart have constants that differ by more than their light.
 float2 guideAt(uint k) {
-    if (params.iteration == 0) {
+    if (params.iteration == 0 && params.guidePass != 2) {
         const float4 g = pointEntry(k, 2);
         return float2(g.x, max(g.y, 0.0));
+    }
+    if (params.iteration == 0) {
+        return guide[params.count + k];   // the smoothed guide, where the pass before left it
     }
     return guide[((params.iteration - 1) & 1u) * params.count + k];
 }
@@ -233,6 +236,8 @@ void bfIterate(uint3 tid: SV_DispatchThreadID) {
     // the same reason).
     float geometry = 0.0;
     float nearVariance = 0.0;
+    float nearLuminance = 0.0;
+    float nearSquares = 0.0;
     for (int ez = -1; ez <= 1; ++ez) {
         for (int ey = -1; ey <= 1; ++ey) {
             for (int ex = -1; ex <= 1; ++ex) {
@@ -254,11 +259,28 @@ void bfIterate(uint3 tid: SV_DispatchThreadID) {
                     if (!(w > 1.0e-6)) {
                         continue;
                     }
+                    const float2 near = guideAt(j);
                     geometry += w;
-                    nearVariance += w * guideAt(j).y;
+                    nearVariance += w * near.y;
+                    nearLuminance += w * near.x;
+                    nearSquares += w * w * near.y;
                 }
             }
         }
+    }
+    // THE GUIDE'S OWN PASS (guidePass 1): the luminance and its variance
+    // averaged by those weights and nothing else, kept where iteration 0
+    // reads its guide. A neighbour is then weighed by how far its smoothed
+    // light is from this one's smoothed light, and the weights are spent on
+    // the light as it was traced: weighed by the traced values themselves,
+    // the dark gaussians of a noisy patch turned the bright ones away and
+    // the patch settled under its mean (a tenth of the pawn's light at 64
+    // paths).
+    if (params.guidePass == 1) {
+        guide[params.count + i] = geometry > 0.0
+                                      ? float2(nearLuminance / geometry, nearSquares / (geometry * geometry))
+                                      : gi;
+        return;
     }
     const float noise = params.sigmaLuminance * sqrt(geometry > 0.0 ? nearVariance / geometry : vi) + 1.0e-6;
 

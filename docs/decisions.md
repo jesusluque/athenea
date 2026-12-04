@@ -28202,6 +28202,65 @@ ones. The pawn, 64 + 128 paths, against 1024 unfiltered:
 
 A seventh more error for 1.5 s; fewer paths for the same time cost more.
 
+**The tenth still missing at 64 paths: the mean bounded by its own
+samples, and a guide that was the noise.** Two more places where a
+gaussian's own noisy value decided something.
+
+`bakeEncode` draws the fitted series out direction by direction and bounds
+it between nothing and the brightest sample. With few paths the fit
+swings, the two bounds cut unequal shares, and the constant term moved
+with the count: 64 paths unfiltered read 1.056 of 1024 unfiltered.
+`bakeCombine` now takes the constant term from the same series made whole
+with no bound (`bakeEncodeBetween`) and keeps the bounded one's shape:
+1.006.
+
+The filter's first iteration weighed a neighbour by how far its traced
+luminance is from this gaussian's traced luminance. In a noisy patch the
+dark gaussians turned the bright ones away and the patch settled under its
+mean. The guide is now smoothed first, by where the gaussians stand and
+face alone (`guidePass`, a run of `bfIterate` that writes only the guide),
+and the weights it gives are spent on the light as traced -- a joint
+bilateral filter. The mean no longer moves with `--bake-filter-luminance`
+(0.905, 0.905, 0.907 at 4, 2, 1), which now only trades noise against
+light let into the shade, and its default goes from 4 to 2. The pawn,
+against 1024 paths unfiltered:
+
+| | mean | relMSE | relMSE sigma 2 | darkest quarter |
+|---|---|---|---|---|
+| 64 + 128, before these two | 0.846 | 0.0439 | 0.0290 | 1.015 |
+| the constant term unbounded | 0.857 | 0.0438 | 0.0256 | 1.058 |
+| and the guide smoothed, luminance 4 | 0.906 | 0.0501 | 0.0181 | 1.115 |
+| luminance 2 (the default now) | 0.905 | 0.0499 | 0.0211 | 1.051 |
+| luminance 1 | 0.907 | 0.0510 | 0.0228 | 1.007 |
+| 1024 paths, before | 0.971 | 0.0101 | 0.0024 | 1.069 |
+| 1024 paths, luminance 2 | 0.984 | 0.0205 | 0.0031 | 1.058 |
+
+At 1024 paths the smoothed guide costs sharpness (relMSE 0.010 to 0.020)
+for a mean 1.3 % nearer.
+
+**The added passes are what is left of it.** One pass of 64 now reads
+0.974. The same paths shared out by variance read lower and no better:
+
+| 192 paths a gaussian | bake | mean | relMSE | relMSE sigma 2 |
+|---|---|---|---|---|
+| one pass, every bounce | 11.0 s | 0.978 | 0.0448 | 0.0113 |
+| one pass, the cache past its first quarter | 6.1 s | 0.963 | 0.0502 | 0.0143 |
+| 64 + 128 by variance, every bounce | 11.1 s | 0.928 | 0.0494 | 0.0180 |
+| 64 + 128 by variance, the cache in the added passes | 6.9 s | 0.915 | 0.0483 | 0.0191 |
+| 64 + 128 by variance, the cache in both (the default) | 5.3 s | 0.905 | 0.0499 | 0.0211 |
+| one pass of 128, the cache | 4.4 s | 0.964 | 0.0582 | 0.0175 |
+| one pass of 96, the cache | 3.1 s | 0.960 | 0.0651 | 0.0207 |
+
+The allotment is decided by the paths that then enter the mean: a gaussian
+whose first paths missed the light looks settled and gets no more. It
+costs 5 % of the mean and, smoothed, a third more error than the same
+paths shared evenly; unsmoothed the two are level. The default is left as
+it was.
+
+Not done: the allotment made from the neighbourhood's variance, or half of
+it shared evenly; choosing between 64 + 128 by variance and one pass of
+128 on more than one scene.
+
 **What is left outside the bake** (`m2s.*`, `export.*`, `texture.*` under
 `ATHENEA_PHASE_TIMES`): the stage read and the meshes packed 0.3 to 1.0 s,
 the textures 0.45 s, the conversion 1.3 s (twelve meshes, each four
@@ -28224,7 +28283,7 @@ not top first, the old run-length coding, XYZE) goes to Hio as before. Tested
 come back as the light they are"): a pattern no run fits and one colour
 that is all runs, 301 x 23, every component the file's.
 
-Not done: the tenth still missing at 64 paths; the same sequence for a
+Not done: the same sequence for a
 transfer's whole-sphere directions (`bakeSphereDirection` keeps its grid);
 the materials' textures read once for the conversion and the bake (two
 stores read the same six files, 0.4 s each); the meshes' emission in one

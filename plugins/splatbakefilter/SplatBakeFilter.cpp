@@ -48,7 +48,7 @@ struct FilterUniforms {
     float    sigmaNormal = 32.0F;
     float    sigmaLuminance = 4.0F;
     float    cellScale = 1.5F;
-    uint32_t pad0 = 0;
+    uint32_t guidePass = 0;   ///< 1: this run only smooths the guide; 2: iteration 0 reads the smoothed one
 };
 static_assert(sizeof(FilterUniforms) == 64, "must match BfParams exactly");
 
@@ -219,6 +219,14 @@ public:
             !request.gpu->run(insert, aofx::Grid{uniforms.count, 1, 1}, buffers, &uniforms, sizeof(uniforms))) {
             return false;
         }
+        // The guide first: the luminance a neighbour is weighed by, smoothed
+        // by where the gaussians stand and face alone (bfIterate says why).
+        uniforms.iteration = 0;
+        uniforms.guidePass = 1;
+        if (!request.gpu->run(iterate, aofx::Grid{uniforms.count, 1, 1}, buffers, &uniforms, sizeof(uniforms))) {
+            return false;
+        }
+        uniforms.guidePass = 2;
         for (uint32_t pass = 0; pass < uniforms.iterations; ++pass) {
             uniforms.iteration = pass;
             if (!request.gpu->run(iterate, aofx::Grid{uniforms.count, 1, 1}, buffers, &uniforms,

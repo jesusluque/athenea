@@ -240,7 +240,7 @@ public void bakeFit(inout float3 c[16], float e[6][10], uint evens[6], uint ne, 
 /// rest -- and on the whole sphere the basis is orthonormal: the bounded
 /// series is a plain projection, with no matrix to solve. At degree zero it
 /// is the mean, clamped to the brightest sample.
-public void bakeEncode(inout float3 c[16], uint count, float3 n, float3 brightest) {
+public void bakeEncodeBetween(inout float3 c[16], uint count, float3 n, float3 least, float3 brightest) {
     float3 b[16];
     for (uint k = 0; k < 16; ++k) {
         b[k] = float3(0.0);
@@ -257,7 +257,7 @@ public void bakeEncode(inout float3 c[16], uint count, float3 n, float3 brightes
             for (uint k = 0; k < count; ++k) {
                 radiance += c[k] * shBasisValue(k, towards);
             }
-            const float3 bounded = clamp(radiance, float3(0.0), brightest);
+            const float3 bounded = clamp(radiance, least, brightest);
             for (uint k = 0; k < count; ++k) {
                 b[k] += bounded * (shBasisValue(k, towards) + shBasisValue(k, mirrored));
             }
@@ -267,4 +267,8 @@ public void bakeEncode(inout float3 c[16], uint count, float3 n, float3 brightes
     for (uint k = 0; k < 16; ++k) {
         c[k] = b[k] * measure;
     }
+}
+
+public void bakeEncode(inout float3 c[16], uint count, float3 n, float3 brightest) {
+    bakeEncodeBetween(c, count, n, float3(0.0), brightest);
 }
