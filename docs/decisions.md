@@ -28290,6 +28290,20 @@ known only once its gaussians took 64 paths between them
 and 1.8 s with a sixteenth; mean 0.961 / 0.963 and 0.961 / 0.962, relMSE
 sigma 2 0.0154 / 0.0154 and 0.0156 / 0.0158.
 
+**What the harmonics above the first cost at these counts.** The same
+bake at degree 1 and 0, drawn against the degree-2 bake of 1024 paths:
+degree 2 reads relMSE 0.0526 and 0.0156 smoothed, degree 1 0.0448 and
+0.0114, degree 0 0.0539 and 0.0147. At 64 + 128 paths the five
+coefficients of the second band carry more noise than light on this scene
+(marble, a checker, three small metals): a fit that shrinks a band towards
+nothing where it is not told from its noise would keep what degree 1 gains
+without losing the metals' second band. Not done.
+
+A bake of `--bake-bounces 0` is not a measure of the direct light's noise:
+its paths cannot go on, so the lights are sampled by their image alone and
+never by the material's ray (64 paths: relMSE 0.73 against its own 1024),
+where a whole bake weighs the two.
+
 **Where the night left the pawn** (426,589 gaussians, `--bake-samples 64`,
 128 more by allotment, 3 bounces, degree 2, M5 Pro, the file written to
 /Volumes/extern at 40 MB a second):
