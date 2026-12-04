@@ -5,6 +5,8 @@
 // checked by kernels, with only counters read back.
 #include "GpuTest.h"
 
+#include <string>
+#include <cstdlib>
 #include <catch2/catch_approx.hpp>
 
 #include <algorithm>
@@ -337,6 +339,68 @@ TEST_CASE("compiled shaders come back from the disk cache on a second device", "
                 static_cast<unsigned long long>(second.hits));
     CHECK(first.writes > 0);
     CHECK(second.hits > 0);
+    std::filesystem::remove_all(cache);
+}
+
+// ONE MODULE, ONE FILE, WITH SLANG'S BINARY MODULES KEPT.
+//
+// Every module of the shader tree loaded in one session, three sessions
+// running over one folder of binaries: the first writes them, the second
+// and third read them, some from binaries and some -- what a binary's
+// importer finds stale, what was never kept -- from their sources. No
+// module may be loaded twice in a session (ShaderLibrary::twiceLoadedModules:
+// once from its binary, once from its source), and no load may fail on a
+// name brought twice. That is what a shader tree naming a module two ways
+// did (a bare `import x;` beside `import athenea.dir.x;`): 169 of the usd
+// suite's 189 cases the night it was found.
+TEST_CASE("every module of the shader tree loads once in a session that keeps Slang's binary modules",
+          "[gpu][shaders][cache][modules]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (const char* off = std::getenv("ATHENEA_MODULE_CACHE"); off != nullptr && std::string(off) == "0") {
+        SKIP("ATHENEA_MODULE_CACHE is 0");
+    }
+    const std::filesystem::path cache = std::filesystem::temp_directory_path() / "athenea_test_module_cache";
+    std::filesystem::remove_all(cache);
+    const std::filesystem::path root = gpu::shaderDirectory();
+    std::vector<std::string> modules;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "athenea")) {
+        if (entry.is_regular_file() && entry.path().extension() == ".slang") {
+            std::filesystem::path relative = std::filesystem::relative(entry.path(), root);
+            relative.replace_extension();
+            modules.push_back(relative.generic_string());
+        }
+    }
+    std::sort(modules.begin(), modules.end());
+    REQUIRE(modules.size() > 100);
+    for (uint32_t session = 0; session < 3; ++session) {
+        gpu::DeviceDesc desc;
+        desc.shaderCache = cache;
+        auto device = gpu::Device::create(desc);
+        if (!device) FAIL(device.error().toString());
+        REQUIRE(!(*device)->moduleCache().empty());
+        gpu::ShaderLibrary library(*device);
+        uint32_t loaded = 0;
+        uint32_t ambiguous = 0;
+        for (const std::string& module : modules) {
+            // No entry points: the module and what it imports, nothing linked.
+            // A file that is no module of its own (a fragment another
+            // includes) fails to load, which is not what is counted.
+            auto program = library.load(module, {});
+            if (program) {
+                ++loaded;
+            } else if (program.error().toString().find("ambiguous") != std::string::npos) {
+                ++ambiguous;
+                if (ambiguous <= 3) {
+                    UNSCOPED_INFO(module << ": " << program.error().toString().substr(0, 400));
+                }
+            }
+        }
+        std::printf("  session %u: %u of %zu files loaded as modules, %u ambiguous, %u loaded twice\n", session,
+                    loaded, modules.size(), ambiguous, library.twiceLoadedModules());
+        CHECK(loaded > modules.size() / 2);
+        CHECK(ambiguous == 0);
+        CHECK(library.twiceLoadedModules() == 0);
+    }
     std::filesystem::remove_all(cache);
 }
 

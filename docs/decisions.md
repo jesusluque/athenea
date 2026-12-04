@@ -28148,10 +28148,15 @@ folder written and then read: gpu 29 of 30 (one skipped) both times,
 technique 64 of 64 both times, usd 187 of 189 both times, nothing
 ambiguous and no module loaded twice.
 
+Tested (`athenea_gpu_tests`, "every module of the shader tree loads once
+in a session that keeps Slang's binary modules"): the 387 files of the
+tree loaded in one session, three sessions over one folder of binaries --
+357 load as modules each time, none ambiguous, none loaded twice. With one
+bare import planted in the build's copy of `radix_block.slang` the test
+fails, a module loaded twice in the first session.
+
 Not done: the session's options in the generated modules' key (the
-platform's are in the folder above it); a test that loads the whole tree
-both ways in one process and reads `twiceLoadedModules`; the same on CUDA
-and Vulkan.
+platform's are in the folder above it); the same on CUDA and Vulkan.
 
 The cases that fail either way are main's: a skinned cloud's zonal
 transfer (relMSE 0.017 and 0.019 for 1e-4), a cloud's shadow map a floor
