@@ -28185,10 +28185,26 @@ light with the neighbourhood's mean too, not this gaussian's own, was
 tried and taken out (1024 paths: relMSE sigma 2 0.010 from 0.0024, the
 darkest quarter 1.34).
 
+**The first pass ends in the cache too, past its first quarter.** With the
+directions one sequence a gaussian, the split that darkened the bake
+before no longer does: the first quarter of `--bake-samples` is traced
+whole (`BakeOptions::bounceLead`; `--bake-trace-first-pass` for the whole
+pass as before), the cache gathered from it, the rest of the pass ends in
+it, and the cache is gathered again from the whole pass for the added
+ones. The pawn, 64 + 128 paths, against 1024 unfiltered:
+
+| | first pass | mean | relMSE sigma 2 |
+|---|---|---|---|
+| every bounce of the first pass | 3.6 s | 0.858 | 0.0253 |
+| its first quarter only | 2.1 s | 0.845 | 0.0290 |
+| 40 paths, every bounce (the same time) | 2.3 s | 0.826 | 0.0351 |
+| 32 paths, every bounce | 1.8 s | 0.816 | 0.0388 |
+| 32 paths, the first quarter only | 1.0 s | 0.800 | 0.0444 |
+
+A seventh more error for 1.5 s; fewer paths for the same time cost more.
+
 Not done: the tenth still missing at 64 paths; the same sequence for a
-transfer's whole-sphere directions (`bakeSphereDirection` keeps its grid);
-the first pass ending its bounces in the cache, which the sequence now
-allows. `athenea_aofx_tests` "zonal ... 2 lobes" fails one check (769 exact
+transfer's whole-sphere directions (`bakeSphereDirection` keeps its grid). `athenea_aofx_tests` "zonal ... 2 lobes" fails one check (769 exact
 lobes off by more than 0.5 %) with and without the modules' cache; it
 touches nothing changed here and was not run before these changes.
 

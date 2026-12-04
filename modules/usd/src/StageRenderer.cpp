@@ -2147,7 +2147,19 @@ Result<BakeSplit> StageRenderer::bakeSplitOnDevice(const gpu::Buffer& rays, uint
     };
     split.prepareMs = prepareMs;
     mark = clock();
-    ATHENEA_TRY(tracePass(rays, count, std::max(options.samples, 1u), options.seed, false, nullptr, 0));
+    // THE FIRST PASS IN TWO where the cache is asked for: a quarter of its
+    // paths with every bounce traced, which the cache is gathered from, and
+    // the rest ending their bounces in it. The directions are one sequence a
+    // gaussian (BakePoints::sampleBase), so the two are one pass's paths.
+    const uint32_t firstSamples = std::max(options.samples, 1u);
+    const uint32_t lead =
+        options.bounceCache > 0 && options.bounceLead && firstSamples >= 16 ? std::max(firstSamples / 4, 8u)
+                                                                           : firstSamples;
+    ATHENEA_TRY(tracePass(rays, count, lead, options.seed, false, nullptr, 0));
+    if (lead < firstSamples) {
+        ATHENEA_TRY(gatherCache());
+        ATHENEA_TRY(tracePass(rays, count, firstSamples - lead, options.seed + 104729u, true, nullptr, lead));
+    }
     split.firstMs = since(mark);
     mark = clock();
 

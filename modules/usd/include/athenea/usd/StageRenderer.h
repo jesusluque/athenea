@@ -159,6 +159,10 @@ struct BakeOptions {
     /// off a broad lobe that lands in such a cell takes it and ends. 0: every
     /// bounce traced, as the first pass's are.
     uint32_t bounceCache = 0;
+    /// And the first pass's too, past its first quarter: that quarter is
+    /// traced whole and the cache gathered from it for the rest, then
+    /// gathered again from the whole pass for the extra ones.
+    bool     bounceLead = false;
     /// SEEN FROM ONE PLACE (`mesh2splat --bake-toward`): every path of a
     /// gaussian that faces it looks from a point within `towardRadius` of
     /// `towardPoint` (world units), with the whole material -- its polish

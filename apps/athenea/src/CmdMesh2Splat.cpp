@@ -245,6 +245,7 @@ struct Options {
     uint32_t                 bakeExtra = 128;
     uint32_t                 bakePassSamples = 64;
     uint32_t                 bakeBounceCache = 96;
+    bool                     bakeTraceFirstPass = false;
     /// A-TROUS PASSES of the splat bake filter (0: none), over the whole
     /// light unless `bakeFilterIndirectOnly`.
     uint32_t                 bakeFilter = 3;
@@ -3168,6 +3169,9 @@ void addMesh2Splat(CLI::App& app) {
                     "adaptive passes end a bounce in what the first pass found: cells a side of the cube that "
                     "holds it (0: every bounce traced)")
         ->check(CLI::Range(0u, 256u));
+    cmd->add_flag("--bake-trace-first-pass", o->bakeTraceFirstPass,
+                  "--bake-bounce-cache: trace every bounce of the whole first pass; without it only its first "
+                  "quarter is, and the rest end in the cache gathered from that quarter");
     cmd->add_option("--bake-pass-samples", o->bakePassSamples, "paths a gaussian in each adaptive pass")
         ->check(CLI::Range(1u, 4096u));
     cmd->add_option("--bake-filter", o->bakeFilter,
@@ -3528,6 +3532,7 @@ void addMesh2Splat(CLI::App& app) {
                     bake.extraSamples = o->bakeExtra;
                     bake.passSamples = o->bakePassSamples;
                     bake.bounceCache = o->bakeBounceCache;
+                    bake.bounceLead = !o->bakeTraceFirstPass;
                     if (o->bakeToward.size() == 3) {
                         bake.toward = true;
                         bake.towardPoint = {o->bakeToward[0], o->bakeToward[1], o->bakeToward[2]};
