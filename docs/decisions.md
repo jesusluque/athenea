@@ -28159,6 +28159,17 @@ The conversions' own tests, through ctest (`-R mesh2splat`, 45 cases: the
 outputs made by the build of this branch and read back) and
 `shader_imports_whole`: 46 of 46.
 
+The whole ctest of the last build but its slow cases, one at a time
+through the queue, 37 minutes: 573 of 582. Eight of the nine that fail are
+main's (the neuralathenea session's ctest of the same night, on main with
+one change of its own, fails the same eight): a posed cloud's refit,
+flatten's degree 3 and its PLY against its SPZ, the skinned zonal
+transfer, the floor four texels a pixel from the shadow map, the zonal
+fit, `sheet_glass_draws_whole`, `tx_conversions_render_like_the_mesh`.
+The ninth, "a live stream shows whole epochs only, while a producer pushes
+the next", failed in that run and passes alone four times of four, the
+binaries on and off.
+
 Not done: the session's options in the generated modules' key (the
 platform's are in the folder above it); the same on CUDA and Vulkan.
 
