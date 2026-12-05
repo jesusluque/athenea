@@ -27877,9 +27877,8 @@ picture does not move (against the version before: largest difference
 What is left is the two visibility passes and the march; a glass that
 fills the screen still pays the whole shading.
 
-**Not done:** more than two faces: a glass behind another along the eye's
-own line, or inside it (the frame behind the glass has no glass in it; a
-glass beside it is met, below); splats behind the glass
+**Not done:** more than two faces: a glass inside another (a glass beside
+it or behind it is met, below); splats behind the glass
 where the frame also has points (the glass then bends the meshes alone); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); a bent ray that turns back
@@ -28029,10 +28028,38 @@ Reflex scene 30.5, 32.6 and 32.1 ms before, 33.2, 36.5 and 37.2 ms with;
 the pawn alone, one glass and one dispatch, 22.2, 23.6 and 22.9 ms before,
 22.0, 22.7 and 23.1 ms with.
 
-Not done: a glass behind another along the eye's line (it needs the frame
-behind the first glass's far side, with its own glass bent); a glass in
-the guard band, which holds none; one mesh of glass instanced twice counts
-as one and takes the single dispatch.
+**A glass behind another.** On the eye's own line the second glass is in
+no layer: the frame's ids hold the first, and the frame behind it has no
+glass. With more than one glass in the frame two more visibility passes
+draw the glass farthest from the eye at each pixel -- its near faces
+(`kGlassLayerEntry`, only what transmits) and its far side (the exit
+layer's rule) -- with the depth test turned round (`VisibilityRaster::render`'s
+`farthest`, a second pipeline made when first asked for). Between the two
+dispatches a third (`glassPass` 3) shades that glass where it is not the
+frame's own surface, stands under a glass and in front of what is behind
+it: the same kernel with that glass's ids where it reads the frame's, bent
+through the frame without glass, plus what its near face reflects of the
+domes (the frame never shaded it). It writes the second half of
+`glassSeen`, colour and view z. The last dispatch stops there too, where
+the eye sees the ray's own glass and the one behind is another.
+
+Tested ("... shows a glass behind another as the path tracer does"): the
+ball before the red slab drawn across the whole lamp, 512 x 384. The 24
+pixels square at the ball's centre reads (0.689, 0.009, 0.009) against the
+path tracer's (0.692, 0.009, 0.009), and (0.920, 0.920, 0.920) before.
+
+The Reflex scene, whose glasses do not overlap, does not change (no pixel
+by 0.01). Cost, as above, medians: the Reflex scene 31.55, 31.52 and
+31.81 ms before, 34.31, 33.39 and 33.47 ms with; the pawn alone 21.60,
+20.85 and 20.54 ms before, 20.30, 20.31 and 20.26 ms with.
+
+Not done: of three glasses on one line the middle one (the farthest is
+kept); a glass behind another the eye sees beside the ray's own; a glass
+hidden from the eye by something opaque, which a bent ray could still
+reach; the inside reflections of the glass behind that would leave by its
+near face (the frame holds no view z for it); a glass in the guard band,
+which holds none; one mesh of glass instanced twice counts as one and
+takes the single dispatch.
 
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a

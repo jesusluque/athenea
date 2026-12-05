@@ -64,7 +64,8 @@ public struct MaterialLookupParams {
     /// refraction): kGlassLayerAll every surface, as every frame did;
     /// kGlassLayerBehind none that transmits, so the pass sees what stands
     /// behind the glass; kGlassLayerExit only a solid glass's back faces,
-    /// where a ray that went into it comes out.
+    /// where a ray that went into it comes out; kGlassLayerEntry only what
+    /// transmits, the faces the eye would see.
     public uint  glassLayer;
     public uint  pad2;
 };
@@ -72,6 +73,7 @@ public struct MaterialLookupParams {
 public static const uint kGlassLayerAll = 0u;
 public static const uint kGlassLayerBehind = 1u;
 public static const uint kGlassLayerExit = 2u;
+public static const uint kGlassLayerEntry = 3u;
 
 public StructuredBuffer<MaterialRecord> materials;
 public StructuredBuffer<uint>           triangleSubsets;   // per triangle: 0, or its GeomSubset + 1; top bit: invisible face

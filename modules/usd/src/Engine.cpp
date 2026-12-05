@@ -4138,6 +4138,20 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                 // Two meshes or subsets of glass may see each other; one
                 // (the same mesh instanced aside) pays for one dispatch.
                 frame.glassSeesGlass = glassUses_ > 1;
+                // A glass behind another on the eye's line: the farthest
+                // glass at each pixel, its near faces and its far side.
+                if (frame.glassSeesGlass) {
+                    technique::MaterialFrame past = frame;
+                    past.glassLayer = 3;
+                    ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, projection, settings.width,
+                                                          settings.height, glassPastEntry_, &past, true));
+                    past.glassLayer = 2;
+                    ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, projection, settings.width,
+                                                          settings.height, glassPastExit_, &past, true));
+                    ATHENEA_TRY(batch.submit());
+                    frame.glassPastEntry = &glassPastEntry_;
+                    frame.glassPastExit = &glassPastExit_;
+                }
                 // Splats behind the glass are met once they are drawn, which
                 // is after this; points take the frame's other road, where
                 // the glass bends the meshes alone.
