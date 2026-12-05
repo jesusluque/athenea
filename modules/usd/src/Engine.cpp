@@ -4131,6 +4131,18 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                     ATHENEA_TRY(materialShading_->shade(batch, glassWideVisibility_, wide, behind, glassWideLayer_));
                     frame.glassWide = &glassWideLayer_;
                     frame.glassWideProjection = wide;
+                    // The band's glass, as panes: with one glass in the
+                    // frame there is no other for its ray to meet there.
+                    if (glassUses_ > 1) {
+                        behind.glassLayer = 3;
+                        ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, wide, wideW, wideH, glassWideEntry_,
+                                                              &behind));
+                        ATHENEA_TRY(batch.submit());
+                        behind.glassLayer = 0;
+                        ATHENEA_TRY(materialShading_->tintBand(batch, glassWideEntry_, wide, behind, glassWideLayer_,
+                                                               settings.width, settings.height));
+                        frame.glassWideTinted = true;
+                    }
                 }
                 frame.glassMask = &glassBehindMasked_;
                 frame.glassExit = &glassExitVisibility_;

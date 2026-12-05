@@ -66,6 +66,16 @@ public:
                                          const VisibilityTargets& behind, const render::Projection& projection,
                                          const MaterialFrame& frame, VisibilityTargets& masked);
 
+    /// The guard band's glass: where `glass` (the band's nearest transmitting
+    /// surface, through `projection`) stands in front of what `band` shows,
+    /// what it lets straight through and whose it is, a pixel of the band
+    /// each, in the refraction's own buffer past a frame of `frameWidth` x
+    /// `frameHeight`'s two halves. For a frame whose glass sees glass.
+    [[nodiscard]] Result<void> tintBand(gpu::CommandBatch& batch, const VisibilityTargets& glass,
+                                        const render::Projection& projection, const MaterialFrame& frame,
+                                        const render::RenderTargets& band, uint32_t frameWidth,
+                                        uint32_t frameHeight);
+
     [[nodiscard]] Result<void> shade(gpu::CommandBatch& batch, const VisibilityTargets& targets,
                                      const render::Projection& projection, const MaterialFrame& frame,
                                      render::RenderTargets& out);
@@ -147,9 +157,11 @@ private:
     std::optional<gpu::ComputeKernel> unlit_;   ///< shadeUnlit: the unlit surfaces' pixels
     std::optional<gpu::ComputeKernel> reflections_;   ///< shadeReflections: the screen-space reflections
     gpu::Buffer                       reflectionSource_;   ///< what was shaded, read by the reflections
+    [[nodiscard]] Result<void> holdGlassSeen(uint64_t bytes);
     gpu::Buffer                       glassSeen_;          ///< every glass bent once, for a glass that sees another
     std::optional<gpu::ComputeKernel> refraction_;   ///< shadeRefraction: the screen-space refraction
     std::optional<gpu::ComputeKernel> glassMask_;    ///< maskGlass: the behind layer's pixels
+    std::optional<gpu::ComputeKernel> glassTint_;    ///< tintBand: the guard band's glass
     // THE MESH LIGHTS IN CLOSED FORM: the LTC table (fitted once), the
     // tiles' lightcuts, the shadow ratio and its filtered texture, and the
     // kernels that make the last three.

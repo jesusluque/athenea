@@ -141,6 +141,9 @@ struct MaterialFrame {
     /// bent ray that leaves the screen. Null: such a ray reads the domes.
     const render::RenderTargets*  glassWide = nullptr;
     render::Projection            glassWideProjection{};
+    /// Whether MaterialShading::tintBand wrote what the band's glass lets
+    /// straight through this frame; not, the band's glass is not there.
+    bool                          glassWideTinted = false;
     /// The refraction is left to `MaterialShading::refract`, called once the
     /// frame's splats are drawn alone; the shading still drops the glass's
     /// own samples through itself.

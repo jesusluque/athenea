@@ -636,8 +636,9 @@ fs::path ballSeesSlabStage(bool behind = false) {
 }
 
 /// The mean of the ball's band 44 to 52 pixels left of its centre, 512 x 384,
-/// or of the 24 pixels square at its centre.
-render::ImageStats ballLeft(test::Gpu* gpu, const fs::path& path, const char* technique, bool centre = false) {
+/// of the 24 pixels square at its centre (1), or of the band 56 to 60 pixels
+/// left of it (2), which reads past the screen's edge.
+render::ImageStats ballLeft(test::Gpu* gpu, const fs::path& path, const char* technique, int where = 0) {
     auto renderer = usd::StageRenderer::open(path);
     if (!renderer) FAIL(renderer.error().toString());
     renderer.value()->setScreenSpaceRefraction(true);
@@ -651,7 +652,8 @@ render::ImageStats ballLeft(test::Gpu* gpu, const fs::path& path, const char* te
     desc.elementBytes = 16;
     auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
     REQUIRE(made);
-    auto stats = centre ? render::imageStats(*gpu->library, *made, 512, 384, 256 - 12, 192 - 12, 256 + 12, 192 + 12)
+    auto stats = where == 1 ? render::imageStats(*gpu->library, *made, 512, 384, 256 - 12, 192 - 12, 256 + 12, 192 + 12)
+                 : where == 2 ? render::imageStats(*gpu->library, *made, 512, 384, 256 - 60, 192 - 8, 256 - 56, 192 + 8)
                         : render::imageStats(*gpu->library, *made, 512, 384, 256 - 52, 192 - 12, 256 - 44, 192 + 12);
     REQUIRE(stats);
     return *stats;
@@ -688,14 +690,36 @@ TEST_CASE("the raster route's refraction shows a glass behind another as the pat
         SKIP("needs rasterisation and ray queries");
     }
     const fs::path path = ballSeesSlabStage(true);
-    const render::ImageStats traced = ballLeft(gpu, path, "rt", true);
-    const render::ImageStats raster = ballLeft(gpu, path, "raster", true);
+    const render::ImageStats traced = ballLeft(gpu, path, "rt", 1);
+    const render::ImageStats raster = ballLeft(gpu, path, "raster", 1);
     report("path traced, the ball's middle before the red slab", traced);
     report("raster, refracted, the same", raster);
     REQUIRE(traced.mean[0] > 0.2);
     CHECK(traced.mean[1] / traced.mean[0] < 0.1);
     CHECK(raster.mean[1] / raster.mean[0] < 0.1);
     CHECK(raster.mean[0] == Catch::Approx(traced.mean[0]).margin(0.05));
+}
+
+// GLASS IN THE GUARD BAND: the same stage, the ball's band 56 to 60 pixels
+// left of its centre, whose bent rays land on the lamp past the screen's
+// right edge, where the slab still covers it. The band is the frame without
+// glass and showed the lamp bare, white; the band's glass is now weighed in
+// as a pane.
+TEST_CASE("the raster route's refraction meets glass past the screen's edge",
+          "[usd][gpu][mesh][raster][emissive][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!tracesRays(gpu)) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const fs::path path = ballSeesSlabStage(true);
+    const render::ImageStats traced = ballLeft(gpu, path, "rt", 2);
+    const render::ImageStats raster = ballLeft(gpu, path, "raster", 2);
+    report("path traced, the ball's rim before the red slab", traced);
+    report("raster, refracted, the same", raster);
+    REQUIRE(traced.mean[0] > 0.2);
+    CHECK(traced.mean[1] / traced.mean[0] < 0.1);
+    CHECK(raster.mean[1] / raster.mean[0] < 0.1);
+    CHECK(raster.mean[0] == Catch::Approx(traced.mean[0]).margin(0.08));
 }
 
 // SPLATS BEHIND THE GLASS: a wall of gaussians at z -4.5, grey 0.6 and

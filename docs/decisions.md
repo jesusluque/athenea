@@ -28057,9 +28057,34 @@ Not done: of three glasses on one line the middle one (the farthest is
 kept); a glass behind another the eye sees beside the ray's own; a glass
 hidden from the eye by something opaque, which a bent ray could still
 reach; the inside reflections of the glass behind that would leave by its
-near face (the frame holds no view z for it); a glass in the guard band,
-which holds none; one mesh of glass instanced twice counts as one and
-takes the single dispatch.
+near face (the frame holds no view z for it); one mesh of glass instanced
+twice counts as one and takes the single dispatch.
+
+**Glass in the guard band.** The band is the frame without glass, so a
+bent ray that left the screen met none: the ball's rim showed the lamp
+bare where the slab still covered it past the screen's edge. With more
+than one glass in the frame the band's nearest glass is drawn too
+(`kGlassLayerEntry`, at the band's size) and `tintBand` writes, at each of
+the band's pixels where it stands in front of what the band shows, what it
+lets straight through -- a sheet 1 - 2R / (1 + R) of its tint, a solid
+(1 - R)^2 of its tint twice -- and whose it is. The refraction weighs what
+it reads of the band by that, unless the glass is the ray's own: the
+band's glass as a pane, unbent, which is all a slab is. It is written past
+the two halves of `glassSeen`: a buffer of its own was the kernel's 32nd,
+and Metal gives 31.
+
+Tested ("... meets glass past the screen's edge"): the same stage, the
+ball's band 56 to 60 pixels left of its centre: (0.606, 0.008, 0.008)
+against the path tracer's (0.632, 0.008, 0.008), and (0.653, 0.180, 0.180)
+before. The Reflex scene does not change (no pixel). Cost, as above,
+medians: the Reflex scene 32.67, 33.64 and 33.19 ms before, 33.82, 33.72
+and 33.35 ms with; the pawn alone 20.26, 21.11 and 20.58 ms before, 21.16,
+20.76 and 20.68 ms with.
+
+Not done: the band's glass does not bend (a ball there is a tinted pane);
+where the band shows nothing behind the glass the domes are read
+untinted; the rim's last pixels, past 61 of the ball's 70, read dark where
+the path tracer still has the lamp (0.04 against 0.46 at 64 to 67).
 
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a

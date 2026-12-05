@@ -1019,6 +1019,10 @@ Texture2D<uint4>         behindMask;      // maskGlass's: 1 in the fourth word u
 Texture2D<uint4>         exitVisibility;  // (instance + 1, triangle), row 0 on top
 StructuredBuffer<float4> wideColour;      // the guard band's: wider than the screen, bottom row first
 StructuredBuffer<float>  wideDepth;
+/// 1 when tintBand wrote what the band's glass lets through, and whose it
+/// is, a pixel of the band each, past the two halves of `glassSeen` (Metal
+/// gives a kernel 31 buffers, and this one has them).
+uniform uint             wideTinted;
 uniform float4           wideLens;        // its focalX, focalY, centreX, centreY
 uniform uint2            wideSize;        // its pixels; 0 when there is none
 StructuredBuffer<float4> splatColour;     // the frame's splats drawn alone: premultiplied, bottom row first
@@ -1299,7 +1303,16 @@ float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
                 return splatsOver(uint2(hp), behindAround(hp, spread * hi * camera.focalX / hq.z), hq.z, scale);
             }
             const float2 w = widePixel(hq);
-            return wideColour[uint(w.y) * wideSize.x + uint(w.x)].rgb;
+            const uint wi = uint(w.y) * wideSize.x + uint(w.x);
+            float3 there = wideColour[wi].rgb;
+            if (wideTinted != 0) {
+                // Through the band's glass, unless it is the ray's own.
+                const float4 glass = glassSeen[2u * camera.width * camera.height + wi];
+                if (glass.a != 0.0 && uint(glass.a) != gOwnGlass) {
+                    there *= glass.rgb;
+                }
+            }
+            return there;
         }
         previous = t;
     }
@@ -1545,6 +1558,50 @@ void maskGlass(uint3 tid: SV_DispatchThreadID) {
     }
     const uint4 behind = behindIds.Load(int3(int(tid.x), int(tid.y), 0));
     maskedIds[tid.xy] = glass ? uint4(behind.x, behind.y, 0u, 1u) : uint4(0u);
+}
+
+/// THE GUARD BAND'S GLASS (tintBand). The band is the frame without glass,
+/// so a ray that left the screen met none. Here `visibility` is the band's
+/// nearest glass, `depth` the band's own view z and `colour` what is
+/// written: at each of the band's pixels where a glass stands in front of
+/// what the band shows, what that glass lets straight through -- a sheet
+/// 1 - 2R / (1 + R) of its tint, a solid (1 - R)^2 of its tint twice -- and
+/// its instance + 1 in the fourth word; 0 there where none does. Written
+/// `tintOffset` pixels into the buffer, which is the refraction's own. The
+/// refraction weighs what it reads of the band by it: the glass as a pane,
+/// unbent, which is all a slab is and the least wrong for a ball.
+uniform uint tintOffset;
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void tintBand(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= camera.width || tid.y >= camera.height) {
+        return;
+    }
+    const uint at = tid.y * camera.width + tid.x;
+    const uint into = tintOffset + at;
+    colour[into] = float4(0.0);
+    const uint4 seen = visibility.Load(int3(int(tid.x), int(camera.height - 1 - tid.y), 0));
+    if (seen.x == 0) {
+        return;
+    }
+    const Surface s = surfaceAt(camera, tid.x, tid.y, seen);
+    const float behind = depth[at];
+    if (behind > 0.0 && s.depth >= behind) {
+        return;
+    }
+    const MaterialRecord m = materials[materialRowOf(s)];
+    const float ior = max(transmissionIndex(m), 1.0001);
+    const float cosI = saturate(abs(dot(normalize(s.viewPosition), s.normal)));
+    const float sin2T = (1.0 - cosI * cosI) / (ior * ior);
+    const float cosT = sqrt(max(1.0 - sin2T, 0.0));
+    const float rs = (cosI - ior * cosT) / (cosI + ior * cosT);
+    const float rp = (ior * cosI - cosT) / (ior * cosI + cosT);
+    const float r = 0.5 * (rs * rs + rp * rp);
+    const float3 tint = transmissionTint(m);
+    const float3 through = (m.flags & kMaterialThinGlass) != 0 ? (1.0 - 2.0 * r / (1.0 + r)) * tint
+                                                             : (1.0 - r) * (1.0 - r) * tint * tint;
+    colour[into] = float4(through, float(seen.x));
 }
 )";
 
@@ -2402,11 +2459,14 @@ Result<void> MaterialShading::setPrograms(const MaterialPrograms& programs, bool
         refraction_.emplace(std::move(*made));
         const std::string maskName = programs.module() + "_glass_mask";
         const std::string maskSource = "import " + programs.module() + ";\n" + kKernelPrelude + kGlassMaskBody;
-        auto maskProgram = library_->loadSource(maskName, maskSource, {"maskGlass"});
+        auto maskProgram = library_->loadSource(maskName, maskSource, {"maskGlass", "tintBand"});
         if (!maskProgram) return std::move(maskProgram).error();
         auto mask = gpu::ComputeKernel::create(*library_, maskName, "maskGlass");
         if (!mask) return std::move(mask).error();
         glassMask_.emplace(std::move(*mask));
+        auto tint = gpu::ComputeKernel::create(*library_, maskName, "tintBand");
+        if (!tint) return std::move(tint).error();
+        glassTint_.emplace(std::move(*tint));
     }
     // The unlit surfaces' kernel, of the same variant (kUnlitBody).
     {
@@ -2487,6 +2547,41 @@ Result<void> MaterialShading::maskGlass(gpu::CommandBatch& batch, const Visibili
     return ok();
 }
 
+Result<void> MaterialShading::holdGlassSeen(uint64_t bytes) {
+    if (!glassSeen_.valid() || glassSeen_.bytes() < bytes) {
+        gpu::BufferDesc desc;
+        desc.bytes = bytes;
+        desc.elementBytes = 16;
+        desc.label = "materials.glassSeen";
+        auto made = gpu::Buffer::create(*device_, desc);
+        if (!made) return std::move(made).error();
+        glassSeen_ = std::move(*made);
+    }
+    return ok();
+}
+
+Result<void> MaterialShading::tintBand(gpu::CommandBatch& batch, const VisibilityTargets& glass,
+                                       const render::Projection& projection, const MaterialFrame& frame,
+                                       const render::RenderTargets& band, uint32_t frameWidth,
+                                       uint32_t frameHeight) {
+    if (!glassTint_.has_value()) {
+        return Error(ErrorCode::InvalidArgument, "material shading: no programs for the band's glass");
+    }
+    const uint64_t framePixels = uint64_t{frameWidth} * frameHeight;
+    ATHENEA_TRY(holdGlassSeen((2 * framePixels + uint64_t{glass.width} * glass.height) * 16));
+    auto ids = glass.ids.view(0);
+    if (!ids) return std::move(ids).error();
+    glassTint_->dispatch(batch, {glass.width, glass.height, 1}, [&](rhi::ShaderCursor cursor) {
+        bindMaterialFrame(cursor, frame, projection);
+        cursor["visibility"].setBinding((*ids).get());
+        cursor["depth"].setBinding(band.depth.rhi());
+        cursor["colour"].setBinding(glassSeen_.rhi());
+        cursor["tintOffset"].setData(static_cast<uint32_t>(2 * framePixels));
+        setCamera(cursor["camera"], projection, glass.width, glass.height);
+    });
+    return ok();
+}
+
 Result<void> MaterialShading::refract(gpu::CommandBatch& batch, const VisibilityTargets& targets,
                                       const render::Projection& projection, const MaterialFrame& frame,
                                       render::RenderTargets& out, const render::RenderTargets* splats) {
@@ -2502,16 +2597,9 @@ Result<void> MaterialShading::refractBoth(gpu::CommandBatch& batch, const Visibi
                                           render::RenderTargets& out, const render::RenderTargets* splats) {
     // One glass sees no other: one dispatch, and a buffer of one pixel
     // where the kernel's `glassSeen` binds.
-    const uint64_t bytes = frame.glassSeesGlass ? uint64_t{targets.width} * targets.height * 32 : 16;
-    if (!glassSeen_.valid() || glassSeen_.bytes() < bytes) {
-        gpu::BufferDesc desc;
-        desc.bytes = bytes;
-        desc.elementBytes = 16;
-        desc.label = "materials.glassSeen";
-        auto made = gpu::Buffer::create(*device_, desc);
-        if (!made) return std::move(made).error();
-        glassSeen_ = std::move(*made);
-    }
+    // (The band's tint, when there is one, was written past these two
+    // halves by tintBand, which sized the buffer for all three.)
+    ATHENEA_TRY(holdGlassSeen(frame.glassSeesGlass ? uint64_t{targets.width} * targets.height * 32 : 16));
     if (!frame.glassSeesGlass) {
         return dispatchRefraction(batch, targets, projection, frame, out, splats, 0);
     }
@@ -2568,6 +2656,7 @@ Result<void> MaterialShading::dispatchRefraction(gpu::CommandBatch& batch, const
         cursor["wideLens"].setData(lens);
         const std::array<uint32_t, 2> size = {hasWide ? wide->width : 0u, hasWide ? wide->height : 0u};
         cursor["wideSize"].setData(size);
+        cursor["wideTinted"].setData(uint32_t{hasWide && frame.glassSeesGlass && frame.glassWideTinted ? 1u : 0u});
         // The frame's splats drawn alone (mean view z), or nothing.
         const bool hasSplats = splats != nullptr && splats->colour.valid();
         cursor["splatColour"].setBinding((hasSplats ? splats : frame.glassBehind)->colour.rhi());

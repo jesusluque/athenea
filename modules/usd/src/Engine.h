@@ -1212,6 +1212,7 @@ private:
     /// transmits, and a solid glass's back faces alone; and the first, shaded.
     technique::VisibilityTargets              glassBehindVisibility_;
     technique::VisibilityTargets              glassExitVisibility_;
+    technique::VisibilityTargets              glassWideEntry_;      ///< the guard band's nearest glass
     technique::VisibilityTargets              glassPastEntry_;      ///< the farthest glass's near faces
     technique::VisibilityTargets              glassPastExit_;       ///< and its far side
     technique::VisibilityTargets              glassBehindMasked_;   ///< the behind ids under the glass alone (maskGlass)
