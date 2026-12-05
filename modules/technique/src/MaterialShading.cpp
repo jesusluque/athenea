@@ -1065,6 +1065,8 @@ static const float kSplatStops = 0.3;
 static const uint  kInsideBounces = 2;
 static const uint  kInsideSteps = 24;
 static const float kInsideFloor = 0.02;
+/// What a near face must reflect for its mirror direction to be marched.
+static const float kMirrorFloor = 0.06;
 
 float2 refractPixel(float3 q) {
     return float2(q.x / q.z * camera.focalX + camera.centreX, q.y / q.z * camera.focalY + camera.centreY);
@@ -1256,9 +1258,10 @@ float3 behindAround(float2 p, float radius) {
 
 /// What a ray leaving the glass from view point `origin` along `direction`
 /// meets: marched through what stands behind the glass, as the reflections
-/// march theirs; where it meets nothing, the domes along it. `spread` is a
-/// rough glass's, in radians.
-float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
+/// march theirs. False where it meets nothing. `spread` is a rough glass's,
+/// in radians.
+bool metAlong(float3 origin, float3 direction, float scale, float spread, out float3 seen) {
+    seen = float3(0.0);
     float previous = 0.0;
     const float reach = kRefractReach * scale;
     for (uint i = 1; i <= kRefractSteps; ++i) {
@@ -1296,11 +1299,13 @@ float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
                     const float mesh = behindDepthAt(uint2(hp));
                     const float splat = splatStopAt(uint2(hp), scale);
                     if ((mesh <= 0.0 || glass < mesh) && (splat <= 0.0 || glass < splat)) {
-                        return glassSeen[(past ? camera.width * camera.height : 0u) + uint(hp.y) * camera.width +
+                        seen = glassSeen[(past ? camera.width * camera.height : 0u) + uint(hp.y) * camera.width +
                                          uint(hp.x)].rgb;
+                        return true;
                     }
                 }
-                return splatsOver(uint2(hp), behindAround(hp, spread * hi * camera.focalX / hq.z), hq.z, scale);
+                seen = splatsOver(uint2(hp), behindAround(hp, spread * hi * camera.focalX / hq.z), hq.z, scale);
+                return true;
             }
             const float2 w = widePixel(hq);
             const uint wi = uint(w.y) * wideSize.x + uint(w.x);
@@ -1312,9 +1317,19 @@ float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
                     there *= glass.rgb;
                 }
             }
-            return there;
+            seen = there;
+            return true;
         }
         previous = t;
+    }
+    return false;
+}
+
+/// The same, with the domes along it where it meets nothing.
+float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
+    float3 seen;
+    if (metAlong(origin, direction, scale, spread, seen)) {
+        return seen;
     }
     return domesAlong(viewPointToWorld(origin), normalize(viewDirToWorld(direction)));
 }
@@ -1518,19 +1533,35 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
             at = next;
         }
     }
+    // THE NEAR FACE'S OWN MIRROR. The frame's shading gave it the domes
+    // along its reflection, whatever stands there; towards the rim, where a
+    // glass reflects most, that direction runs on past the glass into what
+    // is behind it, which the same march meets. What it meets replaces the
+    // domes there. Below kMirrorFloor (a face seen square on reflects 0.04)
+    // the march is not worth its cost.
+    const float faceR = faceReflects(cosIn, ior);
+    const float mirrors = thin ? 2.0 * faceR / (1.0 + faceR) : faceR;
+    const float3 mirrorDir = reflect(v, n);
+    float3 mirrorSeen = float3(0.0);
+    const bool mirrorMet = mirrors > kMirrorFloor &&
+                           metAlong(s.viewPosition + n * (1.0e-3 * scale), mirrorDir, scale, spread, mirrorSeen);
     if (glassPass == 3) {
-        // Its own face reflects the domes: the frame never shaded it.
-        const float r = faceReflects(cosIn, ior);
-        const float3 mirrored = (thin ? 2.0 * r / (1.0 + r) : r) *
-                                domesAlong(viewPointToWorld(s.viewPosition), normalize(viewDirToWorld(reflect(v, n))));
+        // The frame never shaded this glass: the domes too.
+        const float3 mirrored = mirrors * (mirrorMet ? mirrorSeen
+                                                     : domesAlong(viewPointToWorld(s.viewPosition),
+                                                                  normalize(viewDirToWorld(mirrorDir))));
         glassSeen[pastAt] = float4(seenThere + mirrored, s.depth);
         return;
     }
+    if (mirrorMet) {
+        seenThere += mirrors * (mirrorSeen - domesAlong(viewPointToWorld(s.viewPosition),
+                                                        normalize(viewDirToWorld(mirrorDir))));
+    }
     const float4 here = colour[pixelAt];
     if (glassPass == 1) {
-        glassSeen[pixelAt] = float4(here.rgb + seenThere, here.a);
+        glassSeen[pixelAt] = float4(max(here.rgb + seenThere, float3(0.0)), here.a);
     } else {
-        colour[pixelAt] = float4(here.rgb + seenThere, here.a);
+        colour[pixelAt] = float4(max(here.rgb + seenThere, float3(0.0)), here.a);
     }
 }
 )";

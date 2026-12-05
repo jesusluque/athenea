@@ -28083,8 +28083,37 @@ and 33.35 ms with; the pawn alone 20.26, 21.11 and 20.58 ms before, 21.16,
 
 Not done: the band's glass does not bend (a ball there is a tinted pane);
 where the band shows nothing behind the glass the domes are read
-untinted; the rim's last pixels, past 61 of the ball's 70, read dark where
-the path tracer still has the lamp (0.04 against 0.46 at 64 to 67).
+untinted.
+
+**The near face's own mirror.** The frame's shading gives a glass the domes
+along its reflection, whatever stands there. Towards the rim, where a
+glass reflects most, that direction runs on past the glass into what is
+behind it -- the floor, the wall, the slab -- and the ball's rim read dark
+before a lit wall and sky-bright before a dark one. Where the face reflects
+more than `kMirrorFloor` (0.06; square on it is 0.04) the refraction marches
+that direction as it marches a bent ray (`metAlong`, the march without its
+fall to the domes), and what it meets replaces the domes there: R times
+what it met less R times the domes along it, the sum kept from going under
+zero. The glass behind another, which the frame never shaded, takes one or
+the other.
+
+On the Reflex scene, against 1024 paths (relMSE, means matched, sigma 2;
+the mean over the path tracer's in brackets): the head 0.1031 to 0.0605
+(1.183 to 1.091), the amber ball 0.1475 to 0.1087 (1.218 to 1.177), the
+cube 0.0801 to 0.0707 (1.163 to 1.146), the clear ball 0.4394 to 0.4494
+(1.288 to 1.264) -- worse there by this metric, its mean nearer. 13,176
+pixels move, all at rims and on the cube's faces seen aslant. The ball
+before the red slab, rings of 3 pixels from its centre (its radius 70):
+67 to 70 reads 0.310 for 0.089 before and the path tracer's 0.330; 64 to 67
+reads 0.115 for 0.036 and 0.455. Cost, as above, medians: the Reflex scene
+32.61, 33.74 and 34.01 ms before, 34.97, 35.51 and 34.94 ms with; the pawn
+alone 21.04, 21.90 and 21.38 ms before, 21.07, 21.48 and 21.28 ms with.
+
+Not done: the ball's rings 58 to 67 still read dark before the slab (0.27
+at 61 to 64 where the path tracer has 0.59): that is the bent ray, not the
+mirror, and is not explained yet. The subtraction takes the shading's
+dome term for R times the domes along the mirror direction, which a rough
+glass's is not.
 
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a
