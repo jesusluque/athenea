@@ -1239,15 +1239,15 @@ float behindDepthOf(float3 q, float glassZ) {
 
 /// The behind layer around pixel `p`, over a disk `radius` pixels wide:
 /// a rough glass's spread, Vogel's spiral of kRefractTaps.
-float3 behindAround(float2 p, float radius) {
-    if (radius < 0.75) {
+float3 behindAround(float2 p, float2 radius) {
+    if (max(radius.x, radius.y) < 0.75) {
         const uint2 at = uint2(clamp(p, float2(0.0), float2(camera.width - 1, camera.height - 1)));
         return behindColourAt(at);
     }
     float3 sum = float3(0.0);
     float weight = 0.0;
     for (uint k = 0; k < kRefractTaps; ++k) {
-        const float r = radius * sqrt((float(k) + 0.5) / float(kRefractTaps));
+        const float2 r = radius * sqrt((float(k) + 0.5) / float(kRefractTaps));
         const float a = float(k) * 2.39996323 + gSpiralTurn;
         const float2 q = p + r * float2(cos(a), sin(a));
         if (!onScreen(q)) {
@@ -1264,15 +1264,15 @@ float3 behindAround(float2 p, float radius) {
 }
 
 /// The guard band around its pixel `p`, the same way.
-float3 wideAround(float2 p, float radius) {
+float3 wideAround(float2 p, float2 radius) {
     const float3 centre = wideColour[uint(p.y) * wideSize.x + uint(p.x)].rgb;
-    if (radius < 0.75) {
+    if (max(radius.x, radius.y) < 0.75) {
         return centre;
     }
     float3 sum = float3(0.0);
     float weight = 0.0;
     for (uint k = 0; k < kRefractTaps; ++k) {
-        const float r = radius * sqrt((float(k) + 0.5) / float(kRefractTaps));
+        const float2 r = radius * sqrt((float(k) + 0.5) / float(kRefractTaps));
         const float a = float(k) * 2.39996323 + gSpiralTurn;
         const float2 q = p + r * float2(cos(a), sin(a));
         if (!onWide(q)) {
@@ -1292,7 +1292,7 @@ float3 wideAround(float2 p, float radius) {
 /// meets: marched through what stands behind the glass, as the reflections
 /// march theirs. False where it meets nothing. `spread` is a rough glass's,
 /// in radians.
-bool metAlong(float3 origin, float3 direction, float scale, float spread, out float3 seen) {
+bool metAlong(float3 origin, float3 direction, float scale, float2 spread, out float3 seen) {
     seen = float3(0.0);
     float previous = 0.0;
     const float reach = kRefractReach * scale;
@@ -1358,7 +1358,7 @@ bool metAlong(float3 origin, float3 direction, float scale, float spread, out fl
 }
 
 /// The same, with the domes along it where it meets nothing.
-float3 seenAlong(float3 origin, float3 direction, float scale, float spread) {
+float3 seenAlong(float3 origin, float3 direction, float scale, float2 spread) {
     float3 seen;
     if (metAlong(origin, direction, scale, spread, seen)) {
         return seen;
@@ -1553,26 +1553,32 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         // after the same length -- and how far its ray leaves from this one's
         // is the angle a pixel covers, which the reads are spread over as a
         // rough glass's are.
-        float gathered = spread;
+        // Across and down apart: a ball over a floor shows it small across
+        // and large down, and a disk as wide as it is across blurred the
+        // squares it shows two pixels tall into dashes.
+        float2 gathered = float2(spread);
         {
             const float3 mine = refract(inside, -exitNormal, ior);
-            const uint2 beside = uint2(tid.x + 1 < camera.width ? tid.x + 1 : tid.x - 1,
-                                       tid.y + 1 < camera.height ? tid.y + 1 : tid.y - 1);
-            const uint4 other = visibility.Load(int3(int(beside.x), int(camera.height - 1 - beside.y), 0));
-            if (other.x == seen.x && any(mine != float3(0.0))) {
+            for (uint axis = 0; axis < 2 && any(mine != float3(0.0)); ++axis) {
+                const uint2 beside = axis == 0 ? uint2(tid.x + 1 < camera.width ? tid.x + 1 : tid.x - 1, tid.y)
+                                               : uint2(tid.x, tid.y + 1 < camera.height ? tid.y + 1 : tid.y - 1);
+                const uint4 other = visibility.Load(int3(int(beside.x), int(camera.height - 1 - beside.y), 0));
+                if (other.x != seen.x) {
+                    continue;
+                }
                 const Surface o = surfaceAt(camera, beside.x, beside.y, other);
                 const float3 ov = normalize(o.viewPosition);
                 const float3 on = dot(o.normal, ov) > 0.0 ? -o.normal : o.normal;
                 const float3 oi = refract(ov, on, 1.0 / ior);
                 Surface of;
-                if (exitNear(o.viewPosition + oi * chord, of)) {
-                    const float3 ofn = dot(of.normal, oi) < 0.0 ? -of.normal : of.normal;
-                    const float3 theirs = refract(oi, -ofn, ior);
-                    if (any(theirs != float3(0.0))) {
-                        // The pixel is a diagonal step away, and the disk's
-                        // radius is half a pixel's share.
-                        gathered += min(0.354 * length(normalize(theirs) - normalize(mine)), kGatherMost);
-                    }
+                if (!exitNear(o.viewPosition + oi * chord, of)) {
+                    continue;
+                }
+                const float3 ofn = dot(of.normal, oi) < 0.0 ? -of.normal : of.normal;
+                const float3 theirs = refract(oi, -ofn, ior);
+                if (any(theirs != float3(0.0))) {
+                    // The pixel beside is a step away; the ellipse's radius is half of that.
+                    gathered[axis] += min(0.5 * length(normalize(theirs) - normalize(mine)), kGatherMost);
                 }
             }
         }

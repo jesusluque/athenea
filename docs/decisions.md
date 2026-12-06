@@ -28179,6 +28179,40 @@ the surfaces' curvature), which would read a mip without the bias; with
 few paths a texture seen in a mirror or through glass is noisier than it
 was.
 
+**What the corrected reference still shows, and what it is not.** Through
+the balls' upper halves the raster's checker is thin dark dashes where the
+path tracer has squares. It is not where the rays go. A ball on a floor of
+bands, a grey a band, drawn twice -- bands along x, then along z
+(`athenea-renders/refraction/stripes`) -- reads through its upper half the
+same grey as 256 paths to 0.02, a band being 0.022 or 0.025: the rays land
+where the path tracer's do, across and down. And the turns that find the
+way out, run on a sphere with its answer known, land within 0.0007 of a
+radius. It is how much there is to read: the floor behind the ball stands
+at a low angle to the eye and its squares are 6 pixels by 2 in the frame
+behind the glass, which the ball then shows twice as tall -- two pixels of
+picture, with their edges, drawn over four. The path tracer reads the
+texture itself.
+
+The spread a pixel gathers is an ellipse now, its two radii from the pixel
+beside and the pixel below, a disk before (the pixel a diagonal away): a
+ball over a floor shows it small across and large down. On the Reflex
+scene against the corrected reference (sigma 2), measured with the
+crossing below still in both builds: the clear ball 0.1936 to 0.1937, the
+amber ball 0.0370 to 0.0356, the head and the cube unchanged; 35.7 ms and
+36.3 ms a frame before and with, within the rounds' spread. The build
+that is kept (the ellipse, without the crossing) passes the eight
+refraction tests and was not measured on the scene again.
+
+Tried and left out: stopping a bent ray where it went from in front of a
+surface to behind it between two steps, whatever the thickness (a floor at
+a low angle lies deep behind a ray a step past it). 1,871 pixels moved,
+the head 0.0621 to 0.0725, the balls 0.1959 to 0.1936 and 0.0394 to
+0.0370: nothing it was written for.
+
+Not done: the surface a bent ray meets shaded where it meets it -- its
+texture read at the hit, not at the pixel the hit falls in -- which is what
+would show a magnified floor as the path tracer does.
+
 Tried and left out: where the turns never settle (a ray leaving by another
 face than the one behind its landing, at a cube's edge), marching the
 inside as the reflections do. The cube read 0.1333 for 0.1341.
