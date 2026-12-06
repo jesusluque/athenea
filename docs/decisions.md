@@ -28109,11 +28109,37 @@ reads 0.115 for 0.036 and 0.455. Cost, as above, medians: the Reflex scene
 32.61, 33.74 and 34.01 ms before, 34.97, 35.51 and 34.94 ms with; the pawn
 alone 21.04, 21.90 and 21.38 ms before, 21.07, 21.48 and 21.28 ms with.
 
-Not done: the ball's rings 58 to 67 still read dark before the slab (0.27
-at 61 to 64 where the path tracer has 0.59): that is the bent ray, not the
-mirror, and is not explained yet. The subtraction takes the shading's
-dome term for R times the domes along the mirror direction, which a rough
-glass's is not.
+Not done: the subtraction takes the shading's dome term for R times the
+domes along the mirror direction, which a rough glass's is not.
+
+**The bent ray's way out, until it settles.** The far side was looked for
+twice: from where the eye's own ray leaves, the bent ray's landing on the
+exit layer, and again from there. Towards a ball's rim the eye's chord is
+short and the bent ray's long, each turn only nears it, and two left the
+ray inside the glass with a normal from near the rim: the rings 58 to 67
+of the ball's 70 read dark (0.27 at 61 to 64 where the path tracer has
+0.59). It now turns until two landings agree to 0.2%, `kExitTurns` (12) at
+most; a pixel away from the rim settles in one or two as before.
+
+The ball before the red slab, rings of 3 pixels: 58 reads 0.627 (0.591
+before, the path tracer 0.621), 61 reads 0.604 (0.274, 0.588), 64 reads
+0.476 (0.115, 0.455), 67 reads 0.395 (0.310, 0.330). The guard band's
+ball, whose quarters read 0.807 and 0.790, reads 0.871 and 0.849 against
+0.873 and 0.852, and its test's margin went from 0.12 to 0.04. On the
+Reflex scene (relMSE, means matched, sigma 2, then sigma 4): the clear
+ball 0.4494 to 0.1951 and 0.1266 to 0.0861, the amber ball 0.1087 to
+0.0407 and 0.0364 to 0.0191, the head 0.0605 to 0.0621 and 0.0237 to
+0.0252, the cube 0.0707 to 0.1341 and 0.0396 to 0.0603. The cube is worse
+by both: what changes on it is the phase of the floor's checker seen
+through its faces, smaller than a pixel there, which the path tracer
+averages and the raster draws in teeth either way. Cost, as above,
+medians: the Reflex scene 34.44, 34.29 and 34.73 ms before, 32.74, 34.35
+and 35.10 ms with; the pawn alone 20.84, 20.95 and 20.99 ms before, 20.89,
+21.18 and 20.61 ms with.
+
+Tried and left out: where the turns never settle (a ray leaving by another
+face than the one behind its landing, at a cube's edge), marching the
+inside as the reflections do. The cube read 0.1333 for 0.1341.
 
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a

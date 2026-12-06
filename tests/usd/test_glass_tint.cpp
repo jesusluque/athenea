@@ -452,7 +452,8 @@ TEST_CASE("the raster route's refraction shifts what a tilted slab shows where t
 // the refraction reads from its guard band (the same frame without the
 // glass, three times as wide). Each quarter of the ball's middle is
 // compared with the path tracer's: without the guard band the two lit ones
-// read 0.45 where the path tracer has 0.86.
+// read 0.45 where the path tracer has 0.86; with it and the bent ray's way
+// out followed until it settles, 0.87 and 0.85 for 0.87 and 0.85.
 namespace {
 
 /// The ball: a sphere of radius 0.5 at z -3, bound to </Materials/Glass>.
@@ -572,7 +573,7 @@ TEST_CASE("the raster route's refraction turns a glass ball's view over as the p
     for (uint32_t q = 0; q < 4; ++q) {
         std::printf("  the ball's quarter %u: path traced %.3f, raster refracted %.3f\n", q, traced[q], raster[q]);
         lit = std::max(lit, traced[q]);
-        CHECK(raster[q] == Catch::Approx(traced[q]).margin(0.12));
+        CHECK(raster[q] == Catch::Approx(traced[q]).margin(0.04));
     }
     CHECK(lit > 0.4);   // some quarter is lit: the test means something
 }

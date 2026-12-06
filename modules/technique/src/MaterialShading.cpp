@@ -1065,6 +1065,9 @@ static const float kSplatStops = 0.3;
 static const uint  kInsideBounces = 2;
 static const uint  kInsideSteps = 24;
 static const float kInsideFloor = 0.02;
+/// How many times the bent ray's way out is looked for again from where
+/// the last landed. Two, as it was, left a ball's rim short of its far side.
+static const uint  kExitTurns = 12;
 /// What a near face must reflect for its mirror direction to be marched.
 static const float kMirrorFloor = 0.06;
 
@@ -1486,13 +1489,20 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         if (exitNear(s.viewPosition + v * (1.0e-4 * scale), e)) {
             float d = length(e.viewPosition - s.viewPosition);
             exitNormal = e.normal;
-            for (uint k = 0; k < 2; ++k) {
+            // Towards the rim the eye's chord is short and the bent ray's
+            // long, and each turn only nears it: until it settles.
+            for (uint k = 0; k < kExitTurns; ++k) {
                 Surface f;
                 if (!exitNear(s.viewPosition + inside * d, f)) {
                     break;
                 }
-                d = max(dot(f.viewPosition - s.viewPosition, inside), 0.0);
+                const float next = max(dot(f.viewPosition - s.viewPosition, inside), 0.0);
                 exitNormal = f.normal;
+                const bool settled = abs(next - d) < 2.0e-3 * max(next, d);
+                d = next;
+                if (settled) {
+                    break;
+                }
             }
             exitPoint = s.viewPosition + inside * d;
         }
