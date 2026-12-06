@@ -28217,6 +28217,16 @@ Tried and left out: where the turns never settle (a ray leaving by another
 face than the one behind its landing, at a cube's edge), marching the
 inside as the reflections do. The cube read 0.1333 for 0.1341.
 
+Tried and left out: reading the surface's material again where the first
+bent ray lands inside its pixel, and scaling what the frame shaded there by
+that colour over the one at the pixel's centre -- for a glass that enlarges
+the layer behind it. It evaluates two materials more a ray: the Reflex
+scene at 1080p went from 35.1 ms to 40.3 (medians of three rounds of 29
+frames, M5 Pro), the pawn alone stayed at 20.9, and as written seven of the
+eight refraction tests read black through the glass. Not looked into
+further at that cost; the change is kept as
+`athenea-renders/refraction/detail_at_hit.patch`.
+
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a
 glass cube (OpenPBR, index 1.5) on the checker floor, 960 x 540, against
