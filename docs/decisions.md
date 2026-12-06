@@ -28137,6 +28137,21 @@ medians: the Reflex scene 34.44, 34.29 and 34.73 ms before, 32.74, 34.35
 and 35.10 ms with; the pawn alone 20.84, 20.95 and 20.99 ms before, 20.89,
 21.18 and 20.61 ms with.
 
+**What a glass gathers into a pixel.** A ball shows a wide field small,
+and a pixel of it read one pixel of what stands behind. The pixel beside
+on the same glass is bent the same way -- in by its own normal, out by the
+far side's where it lands after the same length -- and the angle between
+the two rays that leave is what a pixel covers: the reads are spread over
+0.354 of it (a diagonal step, half a pixel's share), `kGatherMost` (0.08
+rad) at most, as a rough glass's are, on the screen and now in the guard
+band too (`wideAround`); each pixel turns the spiral of taps its own way.
+On the Reflex scene the disk is 0.4 to 2 pixels over most of a ball and 5
+to 8 at its rim. Against the path tracer (sigma 2): the clear ball 0.1951
+to 0.1884, the amber ball 0.0407 to 0.0342, the head 0.0621 to 0.0598, the
+cube 0.1341 to 0.1340. Cost, as above, medians: the Reflex scene 33.99,
+33.73 and 34.71 ms before, 34.80, 34.66 and 34.56 ms with; the pawn alone
+20.60, 20.69 and 20.75 ms before, 20.72, 20.78 and 20.73 ms with.
+
 Tried and left out: where the turns never settle (a ray leaving by another
 face than the one behind its landing, at a cube's edge), marching the
 inside as the reflections do. The cube read 0.1333 for 0.1341.

@@ -1048,6 +1048,7 @@ uniform uint             glassPass;
 /// near faces in the last (2); the frame's ids otherwise.
 Texture2D<uint4>         otherVisibility;
 static uint              gOwnGlass;       // the instance + 1 of the glass this pixel shades
+static float             gSpiralTurn;     // this pixel's turn of the spread's spiral, so its taps are not its neighbour's
 
 static const uint  kRefractSteps = 64;
 static const uint  kRefractRefine = 6;
@@ -1068,6 +1069,9 @@ static const float kInsideFloor = 0.02;
 /// How many times the bent ray's way out is looked for again from where
 /// the last landed. Two, as it was, left a ball's rim short of its far side.
 static const uint  kExitTurns = 12;
+/// The most a pixel's gathering spreads its reads, in radians: past it the
+/// pixel beside landed on another face, which is an edge and not a lens.
+static const float kGatherMost = 0.08;
 /// What a near face must reflect for its mirror direction to be marched.
 static const float kMirrorFloor = 0.06;
 
@@ -1244,7 +1248,7 @@ float3 behindAround(float2 p, float radius) {
     float weight = 0.0;
     for (uint k = 0; k < kRefractTaps; ++k) {
         const float r = radius * sqrt((float(k) + 0.5) / float(kRefractTaps));
-        const float a = float(k) * 2.39996323;
+        const float a = float(k) * 2.39996323 + gSpiralTurn;
         const float2 q = p + r * float2(cos(a), sin(a));
         if (!onScreen(q)) {
             continue;
@@ -1257,6 +1261,31 @@ float3 behindAround(float2 p, float radius) {
         weight += 1.0;
     }
     return weight > 0.0 ? sum / weight : float3(0.0);
+}
+
+/// The guard band around its pixel `p`, the same way.
+float3 wideAround(float2 p, float radius) {
+    const float3 centre = wideColour[uint(p.y) * wideSize.x + uint(p.x)].rgb;
+    if (radius < 0.75) {
+        return centre;
+    }
+    float3 sum = float3(0.0);
+    float weight = 0.0;
+    for (uint k = 0; k < kRefractTaps; ++k) {
+        const float r = radius * sqrt((float(k) + 0.5) / float(kRefractTaps));
+        const float a = float(k) * 2.39996323 + gSpiralTurn;
+        const float2 q = p + r * float2(cos(a), sin(a));
+        if (!onWide(q)) {
+            continue;
+        }
+        const uint i = uint(q.y) * wideSize.x + uint(q.x);
+        if (wideDepth[i] <= 0.0) {
+            continue;
+        }
+        sum += wideColour[i].rgb;
+        weight += 1.0;
+    }
+    return weight > 0.0 ? sum / weight : centre;
 }
 
 /// What a ray leaving the glass from view point `origin` along `direction`
@@ -1312,7 +1341,7 @@ bool metAlong(float3 origin, float3 direction, float scale, float spread, out fl
             }
             const float2 w = widePixel(hq);
             const uint wi = uint(w.y) * wideSize.x + uint(w.x);
-            float3 there = wideColour[wi].rgb;
+            float3 there = wideAround(w, spread * hi * wideLens.x / hq.z);
             if (wideTinted != 0) {
                 // Through the band's glass, unless it is the ray's own.
                 const float4 glass = glassSeen[2u * camera.width * camera.height + wi];
@@ -1448,6 +1477,7 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         }
     }
     gOwnGlass = seen.x;
+    gSpiralTurn = 6.2831853 * frac(52.9829189 * frac(0.06711056 * float(tid.x) + 0.00583715 * float(tid.y)));
     const bool thin = (m.flags & kMaterialThinGlass) != 0;
     const float ior = max(transmissionIndex(m), 1.0001);
     const float3 tint = transmissionTint(m);
@@ -1515,6 +1545,37 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
         // to the next face: the bright ring a ball's rim shows.
         const float chord = length(exitPoint - s.viewPosition);
         const float reach = 3.0 * max(chord, 0.01 * scale);
+        // HOW MUCH THE GLASS GATHERS INTO THIS PIXEL. A ball shows a wide
+        // field small: one pixel of it is many of what stands behind, and a
+        // floor's checker read at one of them comes out as squares it never
+        // had. The pixel beside this one, on the same glass, is bent the same
+        // way -- in by its own normal, out by the far side's where it lands
+        // after the same length -- and how far its ray leaves from this one's
+        // is the angle a pixel covers, which the reads are spread over as a
+        // rough glass's are.
+        float gathered = spread;
+        {
+            const float3 mine = refract(inside, -exitNormal, ior);
+            const uint2 beside = uint2(tid.x + 1 < camera.width ? tid.x + 1 : tid.x - 1,
+                                       tid.y + 1 < camera.height ? tid.y + 1 : tid.y - 1);
+            const uint4 other = visibility.Load(int3(int(beside.x), int(camera.height - 1 - beside.y), 0));
+            if (other.x == seen.x && any(mine != float3(0.0))) {
+                const Surface o = surfaceAt(camera, beside.x, beside.y, other);
+                const float3 ov = normalize(o.viewPosition);
+                const float3 on = dot(o.normal, ov) > 0.0 ? -o.normal : o.normal;
+                const float3 oi = refract(ov, on, 1.0 / ior);
+                Surface of;
+                if (exitNear(o.viewPosition + oi * chord, of)) {
+                    const float3 ofn = dot(of.normal, oi) < 0.0 ? -of.normal : of.normal;
+                    const float3 theirs = refract(oi, -ofn, ior);
+                    if (any(theirs != float3(0.0))) {
+                        // The pixel is a diagonal step away, and the disk's
+                        // radius is half a pixel's share.
+                        gathered += min(0.354 * length(normalize(theirs) - normalize(mine)), kGatherMost);
+                    }
+                }
+            }
+        }
         float3 carried = (1.0 - faceReflects(cosIn, ior)) * tint;
         float3 at = exitPoint;
         float3 d = inside;
@@ -1525,7 +1586,7 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
             const float3 bent = refract(d, -face, ior);
             if (reflects < 1.0 && any(bent != float3(0.0))) {
                 const float3 out = normalize(bent);
-                seenThere += carried * (1.0 - reflects) * seenAlong(at + out * (1.0e-3 * scale), out, scale, spread);
+                seenThere += carried * (1.0 - reflects) * seenAlong(at + out * (1.0e-3 * scale), out, scale, gathered);
             }
             carried *= reflects;
             if (all(carried < float3(kInsideFloor))) {
@@ -1537,7 +1598,7 @@ void shadeRefraction(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
                 // Where the layers lose it, or past the last face followed,
                 // what it still carries is read along its turn, the nearest
                 // guess of where it comes out.
-                seenThere += carried * seenAlong(at + d * (1.0e-3 * scale), d, scale, spread);
+                seenThere += carried * seenAlong(at + d * (1.0e-3 * scale), d, scale, gathered);
                 break;
             }
             at = next;
