@@ -28152,6 +28152,33 @@ cube 0.1341 to 0.1340. Cost, as above, medians: the Reflex scene 33.99,
 33.73 and 34.71 ms before, 34.80, 34.66 and 34.56 ms with; the pawn alone
 20.60, 20.69 and 20.75 ms before, 20.72, 20.78 and 20.73 ms with.
 
+**The reference blurred what glass shows: a bounce's textures at level 0.**
+Through a ball's upper half the raster showed the floor's checker in
+squares, and the path tracer a flat grey: taken for the raster's aliasing,
+and it was the reference. `shadeSurface` gave every hit the camera pixel's
+footprint for its texture level (`materialInputsAt`, "right for the
+camera's hit and an approximation for a bounce's"): past a glass that
+pixel's own rays, carried on to the floor's plane, land far apart, and the
+floor was read from a small mip. A hit that is not the camera's now takes
+no footprint (`shadeFound`'s `eyes`): level 0, which enough paths average
+as the scene does. The Reflex scene at 1024 paths shows the checker
+through both balls and the cube as the raster does
+(`athenea-renders/refraction/ptfoot_crops.png`), in 2 min 27 s as before;
+outside the glass its mean moves by 0.0002. The glasses' metrics against
+it (sigma 2): the head 0.0621, the clear ball 0.1959, the amber ball
+0.0394, the cube 0.1476 -- a checker of high contrast punishes any shift
+of phase, and this metric no longer says much about these glasses.
+
+The whole ctest with it, 11,717 s through the queue: 10 fail. Eight are
+main's eight, by name. The other two are slow cases main's run left out:
+`matx_sampled`, which fails the same without this change (run alone,
+1,082 s), and `tx_gate_corvette`, not run without it.
+
+Not done: a bounce's own footprint (a ray cone over the path's length and
+the surfaces' curvature), which would read a mip without the bias; with
+few paths a texture seen in a mirror or through glass is noisier than it
+was.
+
 Tried and left out: where the turns never settle (a ray leaving by another
 face than the one behind its landing, at a cube's edge), marching the
 inside as the reflections do. The cube read 0.1333 for 0.1341.

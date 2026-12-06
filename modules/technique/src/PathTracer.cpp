@@ -1323,9 +1323,9 @@ void copyShaded(inout Shaded to, __constref Shaded from) {
 // and again where it is assigned. `emission` is what the surface gives off,
 // and with `emissionOnly` that is all that is written: a light point is
 // shaded for its emission alone, and `out` stays the vertex that chose it.
-void shadeSurface(uint2 pixel, __constref Surface s, bool emissionOnly, inout Shaded out, out float3 emission) {
+void shadeSurface(uint2 pixel, __constref Surface s, bool emissionOnly, bool eyes, inout Shaded out, out float3 emission) {
     // A bake takes no footprint from the camera it does not have.
-    const MaterialInputs inputs = materialInputsAt(camera, toWorld, pixel.x, pixel.y, s, lookup.time, !kBake);
+    const MaterialInputs inputs = materialInputsAt(camera, toWorld, pixel.x, pixel.y, s, lookup.time, !kBake && eyes);
     const MaterialRecord m = materials[materialRowOf(s)];
     evaluateMaterial(m.function, inputs, m.blob);
     // A MeshLightAPI prim's own emission, and an emission group's level.
@@ -1590,7 +1590,7 @@ R"(float cellThrough(float3 p, float3 n, float3 wi, uint mask, bool selfTransmit
 }
 
 /// What was found, its material evaluated: the kernel's one call of it.
-void shadeFound(uint2 pixel, __constref Found f, bool emissionOnly, inout Shaded out, out float3 emission) {
+void shadeFound(uint2 pixel, __constref Found f, bool emissionOnly, bool eyes, inout Shaded out, out float3 emission) {
     emission = float3(0.0);
     if (!emissionOnly) {
         out.valid = false;
@@ -1603,7 +1603,7 @@ void shadeFound(uint2 pixel, __constref Found f, bool emissionOnly, inout Shaded
     if (!f.valid) {
         return;
     }
-    shadeSurface(pixel, f.s, emissionOnly, out, emission);
+    shadeSurface(pixel, f.s, emissionOnly, eyes, out, emission);
     if (emissionOnly) {
         return;
     }
@@ -2847,7 +2847,7 @@ R"(                    }
             if (cameraHit && firstShaded) {
                 copyShaded(cur, first);
             } else {
-                shadeFound(tid, target, lightStep, cur, lit);
+                shadeFound(tid, target, lightStep, cameraHit, cur, lit);
                 if (cameraHit) {
                     copyShaded(first, cur);
                     firstShaded = true;
@@ -3739,7 +3739,7 @@ void pathGuides(uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
     const Found found = ownRays ? foundLensSample(tid, 0u, sampleMask(tid, 0u)) : foundAt(tid, seen);
     Shaded sh;
     float3 gives;
-    shadeFound(tid, found, false, sh, gives);
+    shadeFound(tid, found, false, true, sh, gives);
     float4 albedo = float4(0.0);
     float4 normal = float4(0.0);
     if (sh.valid) {
