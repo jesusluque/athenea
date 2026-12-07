@@ -184,7 +184,8 @@ float3 meshClosedForm(uint2 tid, float3 p, float3 n, float3 toEye, float shadow,
         const bool twoSided = (m.flags & kLightTwoSided) != 0u;
         if (top.links.w == 0u) {
             // A node: E = P cos(emitter) cos(receiver) / d^2, P its rgb power.
-            const float3 centre = 0.5 * (top.lo.xyz + top.hi.xyz);
+)"
+    R"(            const float3 centre = 0.5 * (top.lo.xyz + top.hi.xyz);
             const float3 offset = centre - p;
             const float radius2 = 0.25 * dot(top.hi.xyz - top.lo.xyz, top.hi.xyz - top.lo.xyz);
             const float d2 = max(dot(offset, offset), radius2);
@@ -1331,7 +1332,8 @@ bool metAlong(float3 origin, float3 direction, float scale, float2 spread, out f
                     const float mesh = behindDepthAt(uint2(hp));
                     const float splat = splatStopAt(uint2(hp), scale);
                     if ((mesh <= 0.0 || glass < mesh) && (splat <= 0.0 || glass < splat)) {
-                        seen = glassSeen[(past ? camera.width * camera.height : 0u) + uint(hp.y) * camera.width +
+)"
+    R"(                        seen = glassSeen[(past ? camera.width * camera.height : 0u) + uint(hp.y) * camera.width +
                                          uint(hp.x)].rgb;
                         return true;
                     }

@@ -794,7 +794,8 @@ float3 bakeDirection(uint at, uint sample) {
     // and its neighbour nowhere near it, and they must cover the hemisphere
     // evenly. A grid with a jitter in each cell did, for a count that is a
     // square: for any other, cells were left empty -- 32 paths on a grid of
-    // six a side never looked along a sixth of the turn near the normal --
+)"
+    R"(    // six a side never looked along a sixth of the turn near the normal --
     // while every path was still weighed as one of a whole cover, and the
     // bake came out darker (two passes of 32 for one of 64: 5 % under). The
     // R2 sequence (Roberts 2018) covers evenly at any count, and shifted
@@ -1411,7 +1412,8 @@ Found foundHit(PathHit hit, float3 from, float3 direction) {
     const float3 d = direction;
     const float3 viewDirection = float3(toWorld.row0.x * d.x + toWorld.row1.x * d.y + toWorld.row2.x * d.z,
                                         toWorld.row0.y * d.x + toWorld.row1.y * d.y + toWorld.row2.y * d.z,
-                                        toWorld.row0.z * d.x + toWorld.row1.z * d.y + toWorld.row2.z * d.z);
+)"
+    R"(                                        toWorld.row0.z * d.x + toWorld.row1.z * d.y + toWorld.row2.z * d.z);
     const float3 weights = float3(1.0 - hit.barycentrics.x - hit.barycentrics.y, hit.barycentrics.x,
                                   hit.barycentrics.y);
     Found f;
@@ -2185,7 +2187,8 @@ bool pathGoesOn(uint charged, uint crossed, __constref Shaded sh, float3 wi) {
 
 float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, uint crossed, uint mask, out uint group) {
     group = 0;
-    if (lightCount == 0) {
+)"
+    R"(    if (lightCount == 0) {
         // A stage without lights is lit as the raster lights it, when the
         // engine asks: the headlight, unit radiance from the eye, at the
         // first vertex alone. Paths go on and find nothing more, so both
@@ -3243,7 +3246,8 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
             }
             // Out of bounces, the path goes on only through a glass.
             const bool through = throughGlass(cur, ms.wi);
-            if (!pathGoesOn(bounce - crossed, crossed, cur, ms.wi)) {
+)"
+    R"(            if (!pathGoesOn(bounce - crossed, crossed, cur, ms.wi)) {
                 break;
             }
             // BELOW THE FLAT SURFACE IS THE RELIEF. A raised gaussian is
@@ -3516,7 +3520,8 @@ R"(            // deep before the ray is out again, and at the default of one
     }
     if (splitMode) {
         // THE SUMS, UNFITTED (PathParams.bakeSplit): the direct half's
-        // planes, the indirect's, then the brightest sample with the opacity
+)"
+    R"(        // planes, the indirect's, then the brightest sample with the opacity
         // summed, the luminance's moments, and the cost with the count.
         const uint count = min(path.bakeCount, 16u);
         for (uint c = 0; c < count; ++c) {

@@ -2,14 +2,14 @@
 #include "athenea/gpu/Device.h"
 
 #if defined(__APPLE__)
-#include <chrono>
-#include <iterator>
-#include <fstream>
 #include <TargetConditionals.h>
 #endif
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
