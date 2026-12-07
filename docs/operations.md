@@ -2414,7 +2414,7 @@ found and does not.
 | `athenea:splatShadows` | bool | `false` | rt: a relit cloud shadows itself |
 | `athenea:cloudShadows` | bool | `true` | a cloud's transmittance map at each light |
 | `athenea:domePrefiltered` | bool | `true` | raster: a dome lights a mesh prefiltered, no sample and no ray |
-| `athenea:skyOcclusion` | bool | `false` | raster: a prefiltered dome's diffuse light is occluded by four rays a half-resolution texel, and a ray that hits brings the light of what it met; a glossy lobe of GGX alpha under 0.5 sends one ray a pixel along the mirror's direction; needs hardware ray tracing and `athenea:domePrefiltered` |
+| `athenea:skyOcclusion` | bool | `false` | raster: a prefiltered dome's diffuse light is occluded by four rays a half-resolution texel, and a ray that hits brings the light of what it met; a glossy lobe of GGX alpha under 0.7 sends one ray a pixel in a direction drawn from the lobe; needs hardware ray tracing and `athenea:domePrefiltered` |
 | `athenea:cloudShadowResolution` | int | `1024` | texels a side, per light |
 | `athenea:cloudShadowTerms` | int | `0` | 1 is the total; 3, 5, 7 add Fourier pairs; 0 lets what receives decide |
 | `athenea:cloudShadowDensity` | float | `1.0` | multiplier on the cloud's optical depth |

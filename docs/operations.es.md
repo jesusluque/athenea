@@ -2483,7 +2483,7 @@ en un panel; el segundo se lee donde se encuentre y no sale.
 | `athenea:splatShadows` | bool | `false` | rt: una nube relit se sombrea a sí misma |
 | `athenea:cloudShadows` | bool | `true` | el mapa de transmitancia de una nube en cada luz |
 | `athenea:domePrefiltered` | bool | `true` | raster: un domo ilumina una malla prefiltrado, sin muestra ni rayo |
-| `athenea:skyOcclusion` | bool | `false` | raster: la luz difusa de un domo prefiltrado se ocluye con cuatro rayos por texel a media resolución, y el rayo que choca trae la luz de lo que encontró; un lóbulo glossy con alpha GGX menor que 0.5 lanza un rayo por píxel en la dirección del espejo; requiere ray tracing por hardware y `athenea:domePrefiltered` |
+| `athenea:skyOcclusion` | bool | `false` | raster: la luz difusa de un domo prefiltrado se ocluye con cuatro rayos por texel a media resolución, y el rayo que choca trae la luz de lo que encontró; un lóbulo glossy con alpha GGX menor que 0.7 lanza un rayo por píxel en una dirección muestreada del lóbulo; requiere ray tracing por hardware y `athenea:domePrefiltered` |
 | `athenea:cloudShadowResolution` | int | `1024` | texels por lado, por luz |
 | `athenea:cloudShadowTerms` | int | `0` | 1 es solo el total; 3, 5, 7 añaden pares de Fourier; 0 deja decidir a quien recibe |
 | `athenea:cloudShadowDensity` | float | `1.0` | multiplicador de la profundidad óptica de la nube |

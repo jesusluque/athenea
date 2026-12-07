@@ -53,8 +53,8 @@ static const uint  kSkyRays = 4;
 static const int   kSkyReach = 3;        // texels each way the correction is gathered over
 static const float kSkyUnseen = 0.35;    // what a surface off the screen gives back of the sky it faces
 static const int   kSkyMirrorReach = 2;  // pixels each way the mirror rays are gathered over
-static const float kSkySharp = 0.15;     // GGX alpha up to which a glossy lobe is its mirror ray alone
-static const float kSkyRough = 0.5;      // and from which it is the diffuse light's correction alone
+static const float kSkySharp = 0.35;     // GGX alpha up to which a glossy lobe is its mirror ray alone
+static const float kSkyRough = 0.7;      // and from which it is the diffuse light's correction alone
 static const float kSkyPi = 3.14159265358979;
 
 float3 skyApply(float3 x, float w) {
@@ -108,22 +108,24 @@ float3 skyMet(float3 hit, float3 d, float scale) {
         const float over = camera.orthographic != 0 ? 1.0 : hv.z;
         const float2 px = float2(hv.x / over * camera.focalX + camera.centreX,
                                  hv.y / over * camera.focalY + camera.centreY);
-        if (px.x >= 0.0 && px.y >= 0.0 && px.x < float(camera.width) && px.y < float(camera.height)) {
-            const uint index = uint(px.y) * camera.width + uint(px.x);
-            // The frame holds the point where the pixel's own surface passes
-            // through it: by its plane where the pixel kept one (a floor seen
-            // along itself spans more depth in a pixel than any margin of
-            // depth allows), by its depth where it did not.
-            const int3 there = int3(int(px.x), int(px.y), 0);
-            const float gap = abs(depth[index] - hv.z);
-            if (domeDiffuse.Load(there).w > 0.0) {
-                const float4 held = domePoint.Load(there);
-                if (abs(dot(skyNormalOf(held), hit - held.xyz)) < 4.0e-3 * scale && gap < 0.15 * hv.z) {
-                    return colour[index].rgb;
-                }
-            } else if (gap < 0.02 * hv.z + 2.0e-3 * scale) {
+        // Past the frame's edge the nearest pixel of the edge is asked: a
+        // wall that goes on above the frame is the wall the top row holds.
+        const float2 held2 = clamp(px, float2(0.0), float2(float(camera.width) - 1.0, float(camera.height) - 1.0));
+        const bool inside = all(held2 == px);
+        const int3 there = int3(int(held2.x), int(held2.y), 0);
+        const uint index = uint(there.y) * camera.width + uint(there.x);
+        // The frame holds the point where the pixel's own surface passes
+        // through it: by its plane where the pixel kept one (a floor seen
+        // along itself spans more depth in a pixel than any margin of
+        // depth allows), by its depth where it did not.
+        const float gap = abs(depth[index] - hv.z);
+        if (domeDiffuse.Load(there).w > 0.0) {
+            const float4 held = domePoint.Load(there);
+            if (abs(dot(skyNormalOf(held), hit - held.xyz)) < 4.0e-3 * scale && (!inside || gap < 0.15 * hv.z)) {
                 return colour[index].rgb;
             }
+        } else if (inside && gap < 0.02 * hv.z + 2.0e-3 * scale) {
+            return colour[index].rgb;
         }
     }
     return kSkyUnseen * skyIrradiance(-d) * (1.0 / kSkyPi);
@@ -209,10 +211,29 @@ void skyMirror(uint3 tid: SV_DispatchThreadID) {
     const float3 eye = -(toView.row0.xyz * toView.row0.w + toView.row1.xyz * toView.row1.w +
                          toView.row2.xyz * toView.row2.w) / size;
     const float3 look = camera.orthographic != 0 ? normalize(toView.row2.xyz) : normalize(p - eye);
-    const float3 d = reflect(look, n);
+    // One direction of the lobe: the eye reflected about a facet drawn from
+    // the GGX distribution, the pixel's own of the 5 x 5 that are gathered.
+    float3 facet = n;
+    if (glossy.w > 1.0e-3) {
+        const float r1 = skyNoise(float2(tid.xy) + 0.5);
+        const float r2 = skyNoise(float2(tid.yx) + float2(17.5, 43.5));
+        const float cosine = sqrt((1.0 - r1) / (1.0 + (glossy.w * glossy.w - 1.0) * r1));
+        const float sine = sqrt(max(1.0 - cosine * cosine, 0.0));
+        const float3 up = abs(n.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+        const float3 tx = normalize(cross(up, n));
+        const float3 ty = cross(n, tx);
+        const float phi = 2.0 * kSkyPi * r2;
+        facet = normalize(tx * (sine * cos(phi)) + ty * (sine * sin(phi)) + n * cosine);
+    }
+    const float3 d = reflect(look, facet);
     const float scale = max(1.0, length(p));
     float3 hit;
-    if (!(dot(d, n) > 0.0) || !skyRay(p, n, d, scale, hit)) {
+    if (!(dot(d, n) > 0.0)) {
+        // Under the surface: the lobe sends nothing there, and nothing was asked.
+        skyMirrored[tid.xy] = float4(0.0);
+        return;
+    }
+    if (!skyRay(p, n, d, scale, hit)) {
         // The sky stays: no change, and a neighbour gathering knows it was asked.
         skyMirrored[tid.xy] = float4(0.0, 0.0, 0.0, 0.5);
         return;

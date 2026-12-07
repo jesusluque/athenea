@@ -28291,9 +28291,11 @@ as bright as open floor. `athenea:skyOcclusion` (`athenea stage
   at the hit's side. What is kept is the mean of (what the ray met - the
   harmonics' radiance in its direction): the correction to the light
   already added, not the light.
-- `skyMirror`, at full size: one ray a pixel along the eye's reflection,
-  for a glossy lobe of GGX alpha under 0.5. It keeps what the ray met, read
-  as `skyTrace` reads it, or that it escaped.
+- `skyMirror`, at full size: one ray a pixel for a glossy lobe of GGX alpha
+  under 0.7, along the eye's reflection about a facet drawn from the GGX
+  distribution (the mirror's direction itself at alpha 0). It keeps what
+  the ray met, read as `skyTrace` reads it, or that it escaped; a
+  direction under the surface asks nothing.
 - `skyApplyDelta`, at full size. For the diffuse lobe, a joint bilateral
   filter over 7 x 7 half texels, weighted by the normals' agreement and
   the distance to the pixel's plane, adds albedo x coverage x the mean
@@ -28301,12 +28303,15 @@ as bright as open floor. `athenea:skyOcclusion` (`athenea stage
   around that face the same way are taken together: the mean of what they
   met takes the place of the sky the lobe took (`domeSkyGloss`, which
   `domeShade` leaves when the setting is on), by the share of them that
-  met something. Up to alpha 0.15 the glossy lobe takes the mirror rays
-  alone, from 0.5 the diffuse lobe's correction alone, and a mix between.
+  met something. Up to alpha 0.35 the glossy lobe takes those rays
+  alone, from 0.7 the diffuse lobe's correction alone, and a mix between.
 
 The frame holds a ray's hit where the pixel's own surface passes through
 it: by the plane the pixel kept in `domePoint`, or by depth where it kept
-none.
+none. A hit that projects past the frame's edge is asked of the nearest
+pixel of the edge, by its plane alone: a wall that goes on above the frame
+is the wall the top row holds, and the ray brings that row's colour
+instead of the grey.
 
 The mirror rays are gathered over neighbours for two reasons. One ray a
 pixel on a curved mirror reads one texel of a fine pattern, and the gold
@@ -28323,16 +28328,24 @@ setting):
 
 | | whole frame | lower third | relMSE whole | relMSE lower third | frame |
 |---|---|---|---|---|---|
-| prefiltered | 1.209 | 1.226 | 0.190 | 0.098 | 35.4 ms |
+| prefiltered | 1.209 | 1.226 | 0.190 | 0.098 | 35.2 ms |
 | sky occlusion, the diffuse lobe alone | 1.043 | 0.999 | 0.054 | 0.023 | 39.0 ms |
-| sky occlusion, diffuse and glossy | 0.990 | 0.941 | 0.019 | 0.029 | 44.9 ms |
+| diffuse, and the mirror's ray up to alpha 0.5 | 0.990 | 0.941 | 0.019 | 0.029 | 44.9 ms |
+| diffuse, and a ray of the lobe up to alpha 0.7 | 0.979 | 0.922 | 0.019 | 0.030 | 45.8 ms |
+| the same, a hit past the edge read at the edge | 1.004 | 0.955 | 0.018 | 0.028 | 45.8 ms |
 | one sample and a shadow ray (`--no-dome-prefilter`) | 0.775 | 0.801 | 0.154 | 0.147 | 64.5 ms |
+
+The read at the edge adds no ray; its own run was timed with the machine
+busier (36.5 to 38.8 ms without the setting, 49.9 ms with it).
 
 The chrome and gold balls now mirror the floor and the pieces, and over
 the half of the frame the glossy correction changes the relative MSE goes
-from 0.088 to 0.027. The floor reads 6% under the path trace where it read
-level before: its glossy lobe now takes the grey of 0.35 for what its
-mirror ray meets off the screen.
+from 0.088 to 0.022. The floor's glossy lobe (alpha 0.36) meets the wall
+above the frame along most of its rays; with the grey for those the open
+floor read 4 to 8% under the path trace, and with the edge's read it
+stands between 0.95 and 1.02 of it (`sky_ratio.py`). What is left on the
+floor is around the glasses, under by more than 30%: the rays take a
+glass for a wall.
 
 `test_sky_occlusion.cpp` draws a floor under an even dome with a roof 24
 across one unit above it, out of view: the roof covers 144/145 of the
@@ -28344,9 +28357,14 @@ nothing.
 
 ### Not done
 
-- A glossy lobe's ray is the mirror's alone: its width is not sampled, and
-  between alpha 0.15 and 0.5 the lobe mixes the mirror ray with the diffuse
-  lobe's correction.
+- A glass stops a ray as any mesh does: the floor under a glass ball is
+  as dark as under a solid one.
+- The sky a ray would have met is the harmonics': a bright part of the
+  dome casts no shadow of its own (the wall beside the rook and the knight
+  reads over the path trace).
+- One direction of a glossy lobe a pixel, twenty-five gathered; between
+  alpha 0.35 and 0.7 the lobe mixes them with the diffuse lobe's
+  correction.
 - A sharp mirror reads the frame through the 5 x 5 gathering: the floor's
   checker in the chrome ball is a grey where the path trace keeps it.
 - What a ray meets off the screen is a grey, not that surface shaded.
