@@ -28739,3 +28739,48 @@ the eighth figure.
 and the QA materials stage (3 bounces), 16 paths against 1024: 27.52 / 27.51 / 27.51 dB and 37.24 / 37.24 /
 37.23 by power, reach and what was seen, the means the same to the fifth figure.
 
+## Fewer paths under the denoiser: what a frame and a shoot lose at 8 and 4 (7 Dec)
+
+Asked: neural ways to lower the render's time. A reading of what is published (not in the tree) found none
+that pays in a megakernel at 16 to 64 paths, and that the first thing to know is how much a frame loses, once
+denoised, with fewer paths -- OIDN being the network the engine already has, and its time nothing in a frame.
+
+**A frame.** The flat Sponza with the glass knight, 960x540, 3 bounces, the light by what was seen, denoised,
+passes of 8 (of 4 at 4 paths), against 2048 paths not denoised; Metal (M5 Pro), ms a view the second of two:
+
+| paths | ms a view | k00: PSNR, SSIM | k39: PSNR, SSIM |
+|---|---|---|---|
+| 32 | 3361 | 34.45 dB, 0.8769 | 28.50 dB, 0.7431 |
+| 16 | 1802 | 33.60 dB, 0.8712 | 27.99 dB, 0.7366 |
+| 8 | 1106 | 33.15 dB, 0.8650 | 27.74 dB, 0.7299 |
+| 4 | 703 | 32.83 dB, 0.8584 | 27.48 dB, 0.7216 |
+
+An eighth of the paths costs 1.0 to 1.6 dB and a fifth of the time is left. (16 paths read 34.25 and 28.19 dB
+on 4 Dec, in one pass of 16; here in two of 8. Not looked into.)
+
+**The guides taken as clean** (`cleanAux` set on the filter, a build of its own, not in the tree): the same.
+PSNR within 0.07 dB of the filter as it is at every count (32.83 and 27.53 at 4 paths, 34.47 and 28.48 at
+32), SSIM within 0.004. The guides are the first hit's and were clean enough already. OIDN is 2.5.1, the
+latest published.
+
+**A shoot.** Sponza with its lamps, twenty views at 960x540, 3 bounces, denoised, the light by what was seen;
+four views not taken, against the stage at 512 paths and 8 bounces (4 Dec's reference); seconds are the
+looks of views 2 to 20 added up -- the first view's holds the kernels' compiling and the stage's reading,
+73 to 162 s on this day's disk, and the walls (194, 162, 222 s) say nothing:
+
+| paths a view | views 2-20 | k10 | k45 | a | b |
+|---|---|---|---|---|---|
+| 16 | 56.0 s | 27.55 dB, 0.8884 | 23.43 dB, 0.7547 | 25.91 dB, 0.8610 | 24.01 dB, 0.8079 |
+| 8 | 37.0 s | 27.35 dB, 0.8841 | 23.40 dB, 0.7477 | 25.66 dB, 0.8547 | 24.07 dB, 0.8011 |
+| 4 | 29.1 s | 27.33 dB, 0.8803 | 23.38 dB, 0.7394 | 25.64 dB, 0.8502 | 24.04 dB, 0.7925 |
+
+16 paths are 4 Dec's figures to the hundredth. 8 paths take a third off the views' time for at most 0.25 dB
+and 0.007 of SSIM; 4 take half off for at most 0.27 dB and 0.015. What a view's time does not lose is the
+scene's own work, which grows with the gaussians standing (a view at 4 paths goes from 0.8 s to 2.2 s over
+the walk).
+
+**Not done.** No default is changed: `shoot` takes its paths as asked. Textured Sponza at 8 bounces, where a
+frame is 11 s, was not run at fewer paths. Colour not premultiplied before the filter (noted long ago) was
+not tried. Of what was read: a cache of indirect light evaluated outside the path kernel at the first hit,
+whose ceiling can be measured with a reference before any network is written; a bake of one bounce that
+gathers from the gaussians already baked; a learnt choice among more than 16 lights. None is begun.
