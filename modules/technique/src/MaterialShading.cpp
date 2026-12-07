@@ -3273,6 +3273,8 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
                 cursor["toView"]["row1"].setData(toView.data() + 4, sizeof(float) * 4);
                 cursor["toView"]["row2"].setData(toView.data() + 8, sizeof(float) * 4);
                 cursor["scene"].setBinding(frame.shadows);
+                cursor["instances"].setBinding(frame.scene->instanceRecords().rhi());
+                cursor["materials"].setBinding(frame.records->rhi());
                 cursor["domeLighting"].setBinding(frame.domeLighting);
             };
             skyTrace_->dispatch(batch, {skyWidth, skyHeight, 1}, traced);

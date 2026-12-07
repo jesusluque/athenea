@@ -25,6 +25,7 @@ module dome_occlusion;
 import athenea.light.environment;
 import athenea.technique.camera;
 import athenea.common.octahedral;
+import athenea.world.scene_types;
 
 struct SkyAffine {
     float4 row0;
@@ -35,6 +36,16 @@ struct SkyAffine {
 ConstantBuffer<CameraParams> camera;        // the frame's, full size
 ConstantBuffer<SkyAffine>    toView;        // world to view
 RaytracingAccelerationStructure scene;
+/// A material's row as material_lookup.slang lays it: what a ray reads of a
+/// glass without evaluating it.
+struct SkyMaterial {
+    uint function;
+    uint blob;
+    uint flags;
+    uint pad0;   // a transmitting row's tint, three bytes, and its index over 1 to 4 in the fourth
+};
+StructuredBuffer<InstanceRecord> instances;
+StructuredBuffer<SkyMaterial>    materials;
 Texture2D<float4>            domeDiffuse;   // (diffuse albedo, coverage)
 Texture2D<float4>            domeGlossy;    // (glossy albedo, GGX alpha)
 Texture2D<float4>            domePoint;     // (where it stands, normal)
@@ -55,6 +66,9 @@ static const float kSkyUnseen = 0.35;    // what a surface off the screen gives 
 static const int   kSkyMirrorReach = 2;  // pixels each way the mirror rays are gathered over
 static const float kSkySharp = 0.35;     // GGX alpha up to which a glossy lobe is its mirror ray alone
 static const float kSkyRough = 0.7;      // and from which it is the diffuse light's correction alone
+static const uint  kSkyGlassShadow = 16u;  // kMaterialGlassShadow: a ray passes it, tinted
+static const uint  kSkyThinGlass = 32u;    // kMaterialThinGlass: one face is the whole glass
+static const uint  kSkyGlassFaces = 6;     // faces of glass a ray passes before the next stops it
 static const float kSkyPi = 3.14159265358979;
 
 float3 skyApply(float3 x, float w) {
@@ -131,18 +145,46 @@ float3 skyMet(float3 hit, float3 d, float scale) {
     return kSkyUnseen * skyIrradiance(-d) * (1.0 / kSkyPi);
 }
 
-/// Whether a ray from p along d meets a mesh, and where.
-bool skyRay(float3 p, float3 n, float3 d, float scale, out float3 hit) {
+/// What a ray brings: the sky where it escaped, what it met where it did
+/// not, through the glass it passed.
+float3 through0(bool met, float3 hit, float3 d, float scale, float3 through, float3 sky) {
+    return through * (met ? skyMet(hit, d, scale) : sky);
+}
+
+/// Whether a ray from p along d meets a mesh that stops it, and where; and
+/// what the faces of glass on its way let through (the path tracer's
+/// glassPasses, straight on, with the Fresnel of a ray along the normal: the
+/// instance's own row, not a GeomSubset's).
+bool skyRay(float3 p, float3 n, float3 d, float scale, out float3 hit, out float3 through) {
+    through = float3(1.0);
+    hit = float3(0.0);
     RayDesc ray;
     ray.Origin = p + (n + d) * (1.0e-3 * scale);
     ray.Direction = d;
     ray.TMin = 1.0e-3 * scale;
     ray.TMax = 1.0e30;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
-    query.Proceed();
-    hit = ray.Origin + d * query.CommittedRayT();
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    for (uint face = 0; face <= kSkyGlassFaces; ++face) {
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+        query.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
+        query.Proceed();
+        if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+            return false;
+        }
+        const float t = query.CommittedRayT();
+        const SkyMaterial m = materials[(instances[query.CommittedInstanceID()].flags >> 8) & 0xFFFFu];
+        if ((m.flags & kSkyGlassShadow) == 0u || face == kSkyGlassFaces) {
+            hit = ray.Origin + d * t;
+            return true;
+        }
+        const float index = 1.0 + 3.0 * float(m.pad0 >> 24) / 255.0;
+        const float root = (index - 1.0) / (index + 1.0);
+        const float R = root * root;
+        const float reflected = (m.flags & kSkyThinGlass) != 0u ? 2.0 * R / (1.0 + R) : R;
+        through *= saturate(float3(float(m.pad0 & 0xffu), float((m.pad0 >> 8) & 0xffu), float((m.pad0 >> 16) & 0xffu)) /
+                            255.0 * (1.0 - reflected));
+        ray.TMin = t + max(1.0e-4, t * 1.0e-5);
+    }
+    return false;
 }
 
 [shader("compute")]
@@ -180,11 +222,10 @@ void skyTrace(uint3 tid: SV_DispatchThreadID) {
         const float phi = 2.0 * kSkyPi * v;
         const float3 d = normalize(tx * (radius * cos(phi)) + ty * (radius * sin(phi)) + n * sqrt(max(1.0 - u, 0.0)));
         float3 hit;
-        if (!skyRay(p, n, d, scale, hit)) {
-            continue;
-        }
-        const float3 met = skyMet(hit, d, scale);
-        sum += met - skyRadiance(d);
+        float3 through;
+        const float3 sky = skyRadiance(d);
+        // Through glass alone the sky comes tinted; past it, what was met does.
+        sum += through0(skyRay(p, n, d, scale, hit, through), hit, d, scale, through, sky) - sky;
     }
     skyDelta[tid.xy] = float4(sum / float(kSkyRays), 1.0);
     skyAt[tid.xy] = at;
@@ -228,17 +269,19 @@ void skyMirror(uint3 tid: SV_DispatchThreadID) {
     const float3 d = reflect(look, facet);
     const float scale = max(1.0, length(p));
     float3 hit;
+    float3 through;
     if (!(dot(d, n) > 0.0)) {
         // Under the surface: the lobe sends nothing there, and nothing was asked.
         skyMirrored[tid.xy] = float4(0.0);
         return;
     }
-    if (!skyRay(p, n, d, scale, hit)) {
+    const bool met = skyRay(p, n, d, scale, hit, through);
+    if (!met && all(through > float3(0.999))) {
         // The sky stays: no change, and a neighbour gathering knows it was asked.
         skyMirrored[tid.xy] = float4(0.0, 0.0, 0.0, 0.5);
         return;
     }
-    skyMirrored[tid.xy] = float4(skyMet(hit, d, scale), 1.0);
+    skyMirrored[tid.xy] = float4(through0(met, hit, d, scale, through, skyGloss.Load(texel).rgb), 1.0);
 }
 
 [shader("compute")]

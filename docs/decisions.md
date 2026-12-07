@@ -28313,6 +28313,15 @@ pixel of the edge, by its plane alone: a wall that goes on above the frame
 is the wall the top row holds, and the ray brings that row's colour
 instead of the grey.
 
+A ray passes a glass. A hit whose instance wears a row with
+`kMaterialGlassShadow` (a transmission that is a delta, the rows the path
+tracer's shadow rays pass) does not stop it: the ray goes on from there,
+up to six faces, and what it brings in the end -- the sky, or what it met
+-- is multiplied by each face's tint and by one less the Fresnel of a ray
+along the normal (2R / (1 + R) for a thin wall), read from the row as
+`glassPasses` reads it. The kernel takes the instances' records and the
+materials' rows for that, and evaluates no material.
+
 The mirror rays are gathered over neighbours for two reasons. One ray a
 pixel on a curved mirror reads one texel of a fine pattern, and the gold
 band of the rook showed the floor's checker as grain. And the mean is of
@@ -28333,6 +28342,7 @@ setting):
 | diffuse, and the mirror's ray up to alpha 0.5 | 0.990 | 0.941 | 0.019 | 0.029 | 44.9 ms |
 | diffuse, and a ray of the lobe up to alpha 0.7 | 0.979 | 0.922 | 0.019 | 0.030 | 45.8 ms |
 | the same, a hit past the edge read at the edge | 1.004 | 0.955 | 0.018 | 0.028 | 45.8 ms |
+| the same, and a ray passes glass | 1.030 | 1.012 | 0.015 | 0.018 | 47.1 ms |
 | one sample and a shadow ray (`--no-dome-prefilter`) | 0.775 | 0.801 | 0.154 | 0.147 | 64.5 ms |
 
 The read at the edge adds no ray; its own run was timed with the machine
@@ -28343,22 +28353,27 @@ the half of the frame the glossy correction changes the relative MSE goes
 from 0.088 to 0.022. The floor's glossy lobe (alpha 0.36) meets the wall
 above the frame along most of its rays; with the grey for those the open
 floor read 4 to 8% under the path trace, and with the edge's read it
-stands between 0.95 and 1.02 of it (`sky_ratio.py`). What is left on the
-floor is around the glasses, under by more than 30%: the rays take a
-glass for a wall.
+stands between 0.95 and 1.02 of it (`sky_ratio.py`). Around the glasses
+it was still under by more than 30%, the rays taking a glass for a wall;
+with the rays passing glass the lower half reads 0.99 to 1.02 in every
+eighth of its width (0.88 to 1.02 before).
 
 `test_sky_occlusion.cpp` draws a floor under an even dome with a roof 24
 across one unit above it, out of view: the roof covers 144/145 of the
 cosine-weighted sky, every ray that meets it brings 0.35 of the dome, and
 the floor reads 0.353 of the open floor's level (0.354 expected). The same
-floor a mirror reads 0.350 of the open mirror (0.35 expected). Without the
+floor a mirror reads 0.350 of the open mirror (0.35 expected), and under a
+roof of clear glass, one face of index 1.5, the floor reads 0.959 (0.960
+expected). Without the
 setting the roof changes nothing, and in the open the setting changes
 nothing.
 
 ### Not done
 
-- A glass stops a ray as any mesh does: the floor under a glass ball is
-  as dark as under a solid one.
+- A ray passes a glass straight on, with the Fresnel of a ray along the
+  normal and by its instance's row: no bend, no light gathered under a
+  ball (the path trace's caustic), and a GeomSubset of glass on an opaque
+  mesh stops it.
 - The sky a ray would have met is the harmonics': a bright part of the
   dome casts no shadow of its own (the wall beside the rook and the knight
   reads over the path trace).

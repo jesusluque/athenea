@@ -14,6 +14,9 @@
 // The same floor a mirror (a metal of no roughness) takes the sky along one
 // ray, the eye's reflected: under the roof that ray meets the roof, which
 // the frame does not hold, and the floor reads 0.35 of the open mirror.
+//
+// A roof of clear glass, one face of index 1.5, lets 0.96 of a ray through:
+// the floor reads 1/145 + 144/145 x 0.96 = 0.960 of the open floor.
 #include "../gpu/GpuTest.h"
 
 #include <catch2/catch_approx.hpp>
@@ -41,7 +44,7 @@ namespace {
 constexpr uint32_t kWidth = 192;
 constexpr uint32_t kHeight = 144;
 
-fs::path floorStage(const std::string& name, bool roof, bool mirror = false) {
+fs::path floorStage(const std::string& name, bool roof, bool mirror = false, bool glass = false) {
     const fs::path dir = fs::temp_directory_path() / "athenea-tests" / "sky_occlusion";
     fs::create_directories(dir);
     const fs::path path = dir / name;
@@ -67,7 +70,17 @@ fs::path floorStage(const std::string& name, bool roof, bool mirror = false) {
                "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
                "    point3f[] points = [(-12, 1, 12), (12, 1, 12), (12, 1, -12), (-12, 1, -12)]\n"
                "    uniform token subdivisionScheme = \"none\"\n"
-               "    uniform bool doubleSided = 1\n}\n";
+            << (glass ? "    rel material:binding = </Glass>\n" : "") << "    uniform bool doubleSided = 1\n}\n";
+    }
+    if (glass) {
+        out << "def Material \"Glass\"\n{\n"
+               "    token outputs:mtlx:surface.connect = </Glass/Surface.outputs:out>\n"
+               "    def Shader \"Surface\"\n    {\n"
+               "        uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n"
+               "        float inputs:transmission_weight = 1\n"
+               "        color3f inputs:transmission_color = (1, 1, 1)\n"
+               "        float inputs:specular_roughness = 0\n        float inputs:specular_ior = 1.5\n"
+               "        token outputs:out\n    }\n}\n";
     }
     out << "def Camera \"Camera\"\n{\n"
            "    double3 xformOp:translate = (0, 0.6, 0)\n"
@@ -138,4 +151,19 @@ TEST_CASE("a roof takes from a mirror floor the sky its reflection meets, on the
     CHECK(openOccluded == Catch::Approx(openPlain).epsilon(0.01));
     CHECK(roofedPlain == Catch::Approx(openPlain).epsilon(0.01));
     CHECK(roofedOccluded / openPlain == Catch::Approx(0.35).epsilon(0.03));
+}
+
+TEST_CASE("a roof of glass takes from a floor what its face reflects, on the raster route",
+          "[usd][gpu][mesh][raster][dome][sky]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const gpu::Caps& caps = gpu->device->caps();
+    if (!caps.rasterization || !caps.rayQuery || !caps.accelerationStructure) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const double open = floorLevel(gpu, floorStage("open.usda", false), false);
+    const double glazed = floorLevel(gpu, floorStage("glazed.usda", true, false, true), true);
+    std::printf("  the floor in the open %.4f; under a roof of glass, with the setting %.4f (%.3f)\n", open, glazed,
+                glazed / open);
+    REQUIRE(open > 0.05);
+    CHECK(glazed / open == Catch::Approx(1.0 / 145.0 + 144.0 / 145.0 * 0.96).epsilon(0.02));
 }
