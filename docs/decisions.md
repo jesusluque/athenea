@@ -28329,6 +28329,20 @@ what the rays met, not of their difference with the sky: a neighbour's
 difference added to a pixel whose own sky is darker went below zero along
 the chrome ball's rim.
 
+The gathering is as wide as the lobe is: a Gaussian of sigma one pixel from
+a GGX alpha of 0.03, and of a quarter of a pixel up to an alpha of 0.005,
+where every ray of a pixel goes one way and what its neighbours met is
+another part of the reflection. With the full width at every alpha the
+chrome ball (roughness 0.05) showed the floor's checker as a grey; narrow
+at every alpha under 0.1, the rook's gold band showed its grain again. On
+the Reflex scene at 960 x 540 the relative MSE against the path trace
+(unblurred, over the crop of the balls) goes from 0.248 to 0.224 and the
+mean gradient of its luminance from 0.127 to 0.144 (the path trace's is
+0.172); the rook's crop keeps 0.169 / 0.170, the frame 0.196 / 0.194. The
+frame's time is the same within the runs' spread: 46.5 ms against 47.1 ms,
+and 35.1 ms without the setting (medians of three runs alternated,
+1920 x 1080).
+
 Reflex scene, 960 x 540, against the path trace (mean luminance ratio;
 relative MSE of the images blurred sigma 4); times are medians of three
 runs alternated in one session, 1920 x 1080, `--frames 30` (the diffuse
@@ -28380,8 +28394,9 @@ nothing.
 - One direction of a glossy lobe a pixel, twenty-five gathered; between
   alpha 0.35 and 0.7 the lobe mixes them with the diffuse lobe's
   correction.
-- A sharp mirror reads the frame through the 5 x 5 gathering: the floor's
-  checker in the chrome ball is a grey where the path trace keeps it.
+- A sharp mirror reads the frame along one ray a pixel: the floor's
+  checker in the chrome ball is kept, and aliased where the path trace
+  averages a pixel's paths.
 - What a ray meets off the screen is a grey, not that surface shaded.
 - No accumulation over frames: the rays are filtered in space only.
 - A device without hardware ray tracing draws as without the setting.

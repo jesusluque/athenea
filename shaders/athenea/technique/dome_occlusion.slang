@@ -64,6 +64,8 @@ static const uint  kSkyRays = 4;
 static const int   kSkyReach = 3;        // texels each way the correction is gathered over
 static const float kSkyUnseen = 0.35;    // what a surface off the screen gives back of the sky it faces
 static const int   kSkyMirrorReach = 2;  // pixels each way the mirror rays are gathered over
+static const float kSkyMirror = 0.005;   // GGX alpha up to which a lobe is a mirror's, its rays gathered narrowly
+static const float kSkyNarrow = 0.03;    // and from which they are gathered at their full width
 static const float kSkySharp = 0.35;     // GGX alpha up to which a glossy lobe is its mirror ray alone
 static const float kSkyRough = 0.7;      // and from which it is the diffuse light's correction alone
 static const uint  kSkyGlassShadow = 16u;  // kMaterialGlassShadow: a ray passes it, tinted
@@ -337,6 +339,10 @@ void skyApplyDelta(uint3 tid: SV_DispatchThreadID) {
         float3 met = float3(0.0);
         float hits = 0.0;
         float asked = 0.0;
+        // A lobe near a mirror's sends its rays one way: what it gathers
+        // from around is the frame's own grain alone, so it gathers narrowly
+        // and what it reflects stays sharp.
+        const float narrow = lerp(8.0, 0.5, smoothstep(kSkyMirror, kSkyNarrow, glossy.w));
         for (int dy = -kSkyMirrorReach; dy <= kSkyMirrorReach; ++dy) {
             for (int dx = -kSkyMirrorReach; dx <= kSkyMirrorReach; ++dx) {
                 const int2 q = int2(tid.xy) + int2(dx, dy);
@@ -348,7 +354,7 @@ void skyApplyDelta(uint3 tid: SV_DispatchThreadID) {
                     continue;
                 }
                 const float facing = max(dot(n, skyNormalOf(domePoint.Load(int3(q, 0)))), 0.0);
-                const float w = pow(facing, 16.0) * exp(-0.5 * float(dx * dx + dy * dy));
+                const float w = pow(facing, 16.0) * exp(-narrow * float(dx * dx + dy * dy));
                 asked += w;
                 if (there.w > 0.75) {
                     met += there.rgb * w;
