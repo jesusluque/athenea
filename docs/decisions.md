@@ -28280,43 +28280,77 @@ nothing stands between the point and the sky, so a floor under a piece is
 as bright as open floor. `athenea:skyOcclusion` (`athenea stage
 --sky-occlusion`, off by default) takes the missing shadow from rays.
 
-`dome_occlusion.slang` holds two kernels, run after the domes' shading:
+`dome_occlusion.slang` holds three kernels, run after the domes' shading:
 
 - `skyTrace`, at half the frame's size: four cosine-distributed rays a
   texel from the G-buffer's point and normal (`domePoint`), inline against
   the shadows' acceleration structure, with no limit of length. A ray that
   escapes changes nothing. A ray that hits is projected to the screen: if
-  the frame holds that point (its depth agrees), the ray brings the shaded
-  colour there, one bounce read from the frame; if not, a grey of 0.35
-  under the irradiance at the hit's side. What is kept is the mean of
-  (what the ray met - the harmonics' radiance in its direction): the
-  correction to the light already added, not the light.
-- `skyApplyDelta`, at full size: a joint bilateral filter over 7 x 7 half
-  texels, weighted by the normals' agreement and the distance to the
-  pixel's plane, adds albedo x coverage x the mean correction to the
-  colour.
+  the frame holds that point, the ray brings the shaded colour there, one
+  bounce read from the frame; if not, a grey of 0.35 under the irradiance
+  at the hit's side. What is kept is the mean of (what the ray met - the
+  harmonics' radiance in its direction): the correction to the light
+  already added, not the light.
+- `skyMirror`, at full size: one ray a pixel along the eye's reflection,
+  for a glossy lobe of GGX alpha under 0.5. It keeps what the ray met, read
+  as `skyTrace` reads it, or that it escaped.
+- `skyApplyDelta`, at full size. For the diffuse lobe, a joint bilateral
+  filter over 7 x 7 half texels, weighted by the normals' agreement and
+  the distance to the pixel's plane, adds albedo x coverage x the mean
+  correction. For the glossy lobe, the mirror rays of the 5 x 5 pixels
+  around that face the same way are taken together: the mean of what they
+  met takes the place of the sky the lobe took (`domeSkyGloss`, which
+  `domeShade` leaves when the setting is on), by the share of them that
+  met something. Up to alpha 0.15 the glossy lobe takes the mirror rays
+  alone, from 0.5 the diffuse lobe's correction alone, and a mix between.
+
+The frame holds a ray's hit where the pixel's own surface passes through
+it: by the plane the pixel kept in `domePoint`, or by depth where it kept
+none.
+
+The mirror rays are gathered over neighbours for two reasons. One ray a
+pixel on a curved mirror reads one texel of a fine pattern, and the gold
+band of the rook showed the floor's checker as grain. And the mean is of
+what the rays met, not of their difference with the sky: a neighbour's
+difference added to a pixel whose own sky is darker went below zero along
+the chrome ball's rim.
 
 Reflex scene, 960 x 540, against the path trace (mean luminance ratio;
 relative MSE of the images blurred sigma 4); times are medians of three
-runs alternated in one session, 1920 x 1080, `--frames 30`:
+runs alternated in one session, 1920 x 1080, `--frames 30` (the diffuse
+lobe alone was timed in an earlier session, against 35.0 ms without the
+setting):
 
 | | whole frame | lower third | relMSE whole | relMSE lower third | frame |
 |---|---|---|---|---|---|
-| prefiltered | 1.209 | 1.226 | 0.190 | 0.098 | 35.0 ms |
-| prefiltered, sky occlusion | 1.043 | 0.999 | 0.054 | 0.023 | 39.0 ms |
+| prefiltered | 1.209 | 1.226 | 0.190 | 0.098 | 35.4 ms |
+| sky occlusion, the diffuse lobe alone | 1.043 | 0.999 | 0.054 | 0.023 | 39.0 ms |
+| sky occlusion, diffuse and glossy | 0.990 | 0.941 | 0.019 | 0.029 | 44.9 ms |
 | one sample and a shadow ray (`--no-dome-prefilter`) | 0.775 | 0.801 | 0.154 | 0.147 | 64.5 ms |
+
+The chrome and gold balls now mirror the floor and the pieces, and over
+the half of the frame the glossy correction changes the relative MSE goes
+from 0.088 to 0.027. The floor reads 6% under the path trace where it read
+level before: its glossy lobe now takes the grey of 0.35 for what its
+mirror ray meets off the screen.
 
 `test_sky_occlusion.cpp` draws a floor under an even dome with a roof 24
 across one unit above it, out of view: the roof covers 144/145 of the
 cosine-weighted sky, every ray that meets it brings 0.35 of the dome, and
-the floor reads 0.353 of the open floor's level (0.354 expected). Without
-the setting the roof changes nothing, and in the open the setting changes
+the floor reads 0.353 of the open floor's level (0.354 expected). The same
+floor a mirror reads 0.350 of the open mirror (0.35 expected). Without the
+setting the roof changes nothing, and in the open the setting changes
 nothing.
 
 ### Not done
 
-- The glossy lobe keeps the unoccluded prefiltered image.
-- No accumulation over frames: four rays a texel, filtered in space only.
+- A glossy lobe's ray is the mirror's alone: its width is not sampled, and
+  between alpha 0.15 and 0.5 the lobe mixes the mirror ray with the diffuse
+  lobe's correction.
+- A sharp mirror reads the frame through the 5 x 5 gathering: the floor's
+  checker in the chrome ball is a grey where the path trace keeps it.
+- What a ray meets off the screen is a grey, not that surface shaded.
+- No accumulation over frames: the rays are filtered in space only.
 - A device without hardware ray tracing draws as without the setting.
 
 ## mesh2splat: where the time goes, and the materials' documents made side by side

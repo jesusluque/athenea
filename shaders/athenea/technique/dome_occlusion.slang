@@ -15,8 +15,12 @@
 //
 // -- and what the frame added for the domes' diffuse light is corrected by
 // the mean of those differences, gathered over the texels around a pixel
-// that lie on its plane and face its way. The glossy lobes are left as they
-// are.
+// that lie on its plane and face its way.
+//
+// The glossy lobes took the sky along the mirror's way. A sharp one sends one
+// ray that way, a pixel, and what it meets takes that sky's place; a rough
+// one takes the correction gathered for the diffuse light, its lobe being
+// near as wide; between the two, a mix by the roughness.
 module dome_occlusion;
 import athenea.light.environment;
 import athenea.technique.camera;
@@ -32,12 +36,15 @@ ConstantBuffer<CameraParams> camera;        // the frame's, full size
 ConstantBuffer<SkyAffine>    toView;        // world to view
 RaytracingAccelerationStructure scene;
 Texture2D<float4>            domeDiffuse;   // (diffuse albedo, coverage)
+Texture2D<float4>            domeGlossy;    // (glossy albedo, GGX alpha)
 Texture2D<float4>            domePoint;     // (where it stands, normal)
 Texture2D<float4>            domeLighting;  // Environment::meshView
 RWStructuredBuffer<float4>   colour;
 RWStructuredBuffer<float>    depth;
 RWTexture2D<float4>          skyDelta;      // half size: (radiance in the sky's place less the sky, 1 where traced)
 RWTexture2D<float4>          skyAt;         // half size: the point and normal it was traced from
+Texture2D<float4>            skyGloss;      // full size: the sky the glossy lobes took (dome_shade.slang)
+RWTexture2D<float4>          skyMirrored;   // full size: (what the mirror's ray met, 1), (0, 0.5) where it escaped, 0 where none was sent
 uniform uint                 halfWidth;
 uniform uint                 halfHeight;
 
@@ -45,6 +52,9 @@ static const uint  kSkyRows = 4;
 static const uint  kSkyRays = 4;
 static const int   kSkyReach = 3;        // texels each way the correction is gathered over
 static const float kSkyUnseen = 0.35;    // what a surface off the screen gives back of the sky it faces
+static const int   kSkyMirrorReach = 2;  // pixels each way the mirror rays are gathered over
+static const float kSkySharp = 0.15;     // GGX alpha up to which a glossy lobe is its mirror ray alone
+static const float kSkyRough = 0.5;      // and from which it is the diffuse light's correction alone
 static const float kSkyPi = 3.14159265358979;
 
 float3 skyApply(float3 x, float w) {
@@ -89,6 +99,50 @@ float skyNoise(float2 p) {
     return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
 }
 
+/// What a ray along d brings from the surface it met at `hit`: what the frame
+/// shaded there where the frame holds it, a grey under the sky of the ray's
+/// side where it does not.
+float3 skyMet(float3 hit, float3 d, float scale) {
+    const float3 hv = skyApply(hit, 1.0);
+    if (hv.z > camera.nearZ) {
+        const float over = camera.orthographic != 0 ? 1.0 : hv.z;
+        const float2 px = float2(hv.x / over * camera.focalX + camera.centreX,
+                                 hv.y / over * camera.focalY + camera.centreY);
+        if (px.x >= 0.0 && px.y >= 0.0 && px.x < float(camera.width) && px.y < float(camera.height)) {
+            const uint index = uint(px.y) * camera.width + uint(px.x);
+            // The frame holds the point where the pixel's own surface passes
+            // through it: by its plane where the pixel kept one (a floor seen
+            // along itself spans more depth in a pixel than any margin of
+            // depth allows), by its depth where it did not.
+            const int3 there = int3(int(px.x), int(px.y), 0);
+            const float gap = abs(depth[index] - hv.z);
+            if (domeDiffuse.Load(there).w > 0.0) {
+                const float4 held = domePoint.Load(there);
+                if (abs(dot(skyNormalOf(held), hit - held.xyz)) < 4.0e-3 * scale && gap < 0.15 * hv.z) {
+                    return colour[index].rgb;
+                }
+            } else if (gap < 0.02 * hv.z + 2.0e-3 * scale) {
+                return colour[index].rgb;
+            }
+        }
+    }
+    return kSkyUnseen * skyIrradiance(-d) * (1.0 / kSkyPi);
+}
+
+/// Whether a ray from p along d meets a mesh, and where.
+bool skyRay(float3 p, float3 n, float3 d, float scale, out float3 hit) {
+    RayDesc ray;
+    ray.Origin = p + (n + d) * (1.0e-3 * scale);
+    ray.Direction = d;
+    ray.TMin = 1.0e-3 * scale;
+    ray.TMax = 1.0e30;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
+    query.Proceed();
+    hit = ray.Origin + d * query.CommittedRayT();
+    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void skyTrace(uint3 tid: SV_DispatchThreadID) {
@@ -123,35 +177,47 @@ void skyTrace(uint3 tid: SV_DispatchThreadID) {
         const float radius = sqrt(u);
         const float phi = 2.0 * kSkyPi * v;
         const float3 d = normalize(tx * (radius * cos(phi)) + ty * (radius * sin(phi)) + n * sqrt(max(1.0 - u, 0.0)));
-        RayDesc ray;
-        ray.Origin = p + (n + d) * (1.0e-3 * scale);
-        ray.Direction = d;
-        ray.TMin = 1.0e-3 * scale;
-        ray.TMax = 1.0e30;
-        RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-        query.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
-        query.Proceed();
-        if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        float3 hit;
+        if (!skyRay(p, n, d, scale, hit)) {
             continue;
         }
-        const float3 hit = ray.Origin + d * query.CommittedRayT();
-        const float3 hv = skyApply(hit, 1.0);
-        float3 met = kSkyUnseen * skyIrradiance(-d) * (1.0 / kSkyPi);
-        if (hv.z > camera.nearZ) {
-            const float over = camera.orthographic != 0 ? 1.0 : hv.z;
-            const float2 px = float2(hv.x / over * camera.focalX + camera.centreX,
-                                     hv.y / over * camera.focalY + camera.centreY);
-            if (px.x >= 0.0 && px.y >= 0.0 && px.x < float(camera.width) && px.y < float(camera.height)) {
-                const uint index = uint(px.y) * camera.width + uint(px.x);
-                if (abs(depth[index] - hv.z) < 0.02 * hv.z + 2.0e-3 * scale) {
-                    met = colour[index].rgb;
-                }
-            }
-        }
+        const float3 met = skyMet(hit, d, scale);
         sum += met - skyRadiance(d);
     }
     skyDelta[tid.xy] = float4(sum / float(kSkyRays), 1.0);
     skyAt[tid.xy] = at;
+}
+
+/// The mirror's ray of a sharp glossy lobe, a pixel: what it met.
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void skyMirror(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= camera.width || tid.y >= camera.height) {
+        return;
+    }
+    const int3 texel = int3(int(tid.x), int(tid.y), 0);
+    const float4 glossy = domeGlossy.Load(texel);
+    if (!(domeDiffuse.Load(texel).w > 0.0) || !any(glossy.rgb > float3(0.0)) || glossy.w >= kSkyRough) {
+        skyMirrored[tid.xy] = float4(0.0);
+        return;
+    }
+    const float4 at = domePoint.Load(texel);
+    const float3 p = at.xyz;
+    const float3 n = skyNormalOf(at);
+    // The eye in the world, from the view's own rows.
+    const float size = dot(toView.row0.xyz, toView.row0.xyz);
+    const float3 eye = -(toView.row0.xyz * toView.row0.w + toView.row1.xyz * toView.row1.w +
+                         toView.row2.xyz * toView.row2.w) / size;
+    const float3 look = camera.orthographic != 0 ? normalize(toView.row2.xyz) : normalize(p - eye);
+    const float3 d = reflect(look, n);
+    const float scale = max(1.0, length(p));
+    float3 hit;
+    if (!(dot(d, n) > 0.0) || !skyRay(p, n, d, scale, hit)) {
+        // The sky stays: no change, and a neighbour gathering knows it was asked.
+        skyMirrored[tid.xy] = float4(0.0, 0.0, 0.0, 0.5);
+        return;
+    }
+    skyMirrored[tid.xy] = float4(skyMet(hit, d, scale), 1.0);
 }
 
 [shader("compute")]
@@ -162,7 +228,8 @@ void skyApplyDelta(uint3 tid: SV_DispatchThreadID) {
     }
     const int3 texel = int3(int(tid.x), int(tid.y), 0);
     const float4 diffuse = domeDiffuse.Load(texel);
-    if (!(diffuse.w > 0.0) || !any(diffuse.rgb > float3(0.0))) {
+    const float4 glossy = domeGlossy.Load(texel);
+    if (!(diffuse.w > 0.0) || !(any(diffuse.rgb > float3(0.0)) || any(glossy.rgb > float3(0.0)))) {
         return;
     }
     const float4 at = domePoint.Load(texel);
@@ -192,11 +259,43 @@ void skyApplyDelta(uint3 tid: SV_DispatchThreadID) {
             total += w;
         }
     }
-    if (!(total > 1.0e-4)) {
-        return;
-    }
     // delta is a mean of radiances over the cosine: pi times it is the
     // irradiance, and a diffuse lobe gives back its albedo over pi of that.
-    const float3 change = diffuse.rgb * diffuse.w * (sum / total);
+    const float3 spread = total > 1.0e-4 ? sum / total : float3(0.0);
+    // The mirror's rays of the pixels around that face the same way, taken
+    // together: a curved mirror gathers into one pixel more of the frame
+    // than one ray reads, and a fine pattern met by one ray a pixel is grain.
+    // What they met takes the place of this pixel's own sky, by the share of
+    // them that met something.
+    float3 mirrored = float3(0.0);
+    const float rough = smoothstep(kSkySharp, kSkyRough, glossy.w);
+    if (rough < 1.0 && any(glossy.rgb > float3(0.0))) {
+        float3 met = float3(0.0);
+        float hits = 0.0;
+        float asked = 0.0;
+        for (int dy = -kSkyMirrorReach; dy <= kSkyMirrorReach; ++dy) {
+            for (int dx = -kSkyMirrorReach; dx <= kSkyMirrorReach; ++dx) {
+                const int2 q = int2(tid.xy) + int2(dx, dy);
+                if (q.x < 0 || q.y < 0 || q.x >= int(camera.width) || q.y >= int(camera.height)) {
+                    continue;
+                }
+                const float4 there = skyMirrored[q];
+                if (!(there.w > 0.0)) {
+                    continue;
+                }
+                const float facing = max(dot(n, skyNormalOf(domePoint.Load(int3(q, 0)))), 0.0);
+                const float w = pow(facing, 16.0) * exp(-0.5 * float(dx * dx + dy * dy));
+                asked += w;
+                if (there.w > 0.75) {
+                    met += there.rgb * w;
+                    hits += w;
+                }
+            }
+        }
+        if (hits > 1.0e-4) {
+            mirrored = (met / hits - skyGloss.Load(texel).rgb) * (hits / asked);
+        }
+    }
+    const float3 change = (diffuse.rgb * spread + glossy.rgb * lerp(mirrored, spread, rough)) * diffuse.w;
     colour[index] = float4(max(colour[index].rgb + change, float3(0.0)), colour[index].a);
 }

@@ -139,14 +139,23 @@ private:
     rhi::ComPtr<rhi::ITextureView>   domeDiffuseView_;
     rhi::ComPtr<rhi::ITextureView>   domeGlossyView_;
     rhi::ComPtr<rhi::ITextureView>   domePointView_;
-    /// athenea:skyOcclusion (dome_occlusion.slang): the two kernels and the
-    /// half-size images between them.
+    /// athenea:skyOcclusion (dome_occlusion.slang): the three kernels, the
+    /// half-size images between them, and the sky the glossy lobes took and
+    /// what their mirror rays met, a texel a pixel (one texel where the setting is off: the dome kernel
+    /// names the texture either way).
     std::optional<gpu::ComputeKernel> skyTrace_;
+    std::optional<gpu::ComputeKernel> skyMirror_;
     std::optional<gpu::ComputeKernel> skyApply_;
     gpu::Texture                     skyDelta_;
     gpu::Texture                     skyAt_;
+    gpu::Texture                     skyGloss_;
+    gpu::Texture                     skyNoGloss_;
+    gpu::Texture                     skyMirrored_;
     rhi::ComPtr<rhi::ITextureView>   skyDeltaView_;
     rhi::ComPtr<rhi::ITextureView>   skyAtView_;
+    rhi::ComPtr<rhi::ITextureView>   skyGlossView_;
+    rhi::ComPtr<rhi::ITextureView>   skyNoGlossView_;
+    rhi::ComPtr<rhi::ITextureView>   skyMirroredView_;
     /// What stands for the cloud map where a frame has none.
     gpu::Texture                     domeNoMap_;
     rhi::ComPtr<rhi::ITextureView>   domeNoMapView_;
