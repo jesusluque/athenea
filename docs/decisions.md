@@ -28284,7 +28284,7 @@ as bright as open floor. `athenea:skyOcclusion` (`athenea stage
 
 - `skyTrace`, at half the frame's size: four cosine-distributed rays a
   texel from the G-buffer's point and normal (`domePoint`), inline against
-  the shadows' acceleration structure, three units long. A ray that
+  the shadows' acceleration structure, with no limit of length. A ray that
   escapes changes nothing. A ray that hits is projected to the screen: if
   the frame holds that point (its depth agrees), the ray brings the shaded
   colour there, one bounce read from the frame; if not, a grey of 0.35
@@ -28306,12 +28306,18 @@ runs alternated in one session, 1920 x 1080, `--frames 30`:
 | prefiltered, sky occlusion | 1.043 | 0.999 | 0.054 | 0.023 | 39.0 ms |
 | one sample and a shadow ray (`--no-dome-prefilter`) | 0.775 | 0.801 | 0.154 | 0.147 | 64.5 ms |
 
+`test_sky_occlusion.cpp` draws a floor under an even dome with a roof 24
+across one unit above it, out of view: the roof covers 144/145 of the
+cosine-weighted sky, every ray that meets it brings 0.35 of the dome, and
+the floor reads 0.353 of the open floor's level (0.354 expected). Without
+the setting the roof changes nothing, and in the open the setting changes
+nothing.
+
 ### Not done
 
 - The glossy lobe keeps the unoccluded prefiltered image.
 - No accumulation over frames: four rays a texel, filtered in space only.
 - A device without hardware ray tracing draws as without the setting.
-- No test of its own; the refraction's eight cases pass with it built in.
 
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 

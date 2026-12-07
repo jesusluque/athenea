@@ -1,0 +1,107 @@
+// Copyright (c) 2026 jesus luque.
+//
+// THE SKY A MESH DOES NOT SEE (`athenea:skyOcclusion`, docs/decisions.md,
+// "The sky a mesh does not see, on the raster route"): a floor under an even
+// white dome, drawn by the rasteriser with the dome prefiltered. A roof 24
+// across one unit above it, out of the camera's view, covers every direction
+// whose tangent from the normal is under 12: 144/145 of the cosine-weighted
+// sky (the rays have no limit of length). Those rays meet a surface the frame
+// does not hold, so each brings 0.35 of the dome's radiance, and the floor
+// reads 1/145 + 144/145 x 0.35 = 0.354 of what it reads in the open. Without
+// the setting the roof changes nothing, and with it an open floor keeps its
+// level.
+#include "../gpu/GpuTest.h"
+
+#include <catch2/catch_approx.hpp>
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include <pxr/base/plug/registry.h>
+
+#include "athenea/render/ReferenceRenderer.h"
+#include "athenea/usd/StageRenderer.h"
+
+using namespace athenea;
+namespace fs = std::filesystem;
+
+namespace {
+
+[[maybe_unused]] const bool kPluginsRegistered = [] {
+    pxr::PlugRegistry::GetInstance().RegisterPlugins(fs::path(ATHENEA_HYDRA_PLUGIN_DIR).string());
+    return true;
+}();
+
+constexpr uint32_t kWidth = 192;
+constexpr uint32_t kHeight = 144;
+
+fs::path floorStage(const std::string& name, bool roof) {
+    const fs::path dir = fs::temp_directory_path() / "athenea-tests" / "sky_occlusion";
+    fs::create_directories(dir);
+    const fs::path path = dir / name;
+    std::ofstream out(path);
+    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+           "def DomeLight \"Sky\"\n{\n    float inputs:intensity = 1\n}\n"
+           "def Mesh \"Floor\"\n{\n"
+           "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+           "    point3f[] points = [(-20, 0, 20), (20, 0, 20), (20, 0, -20), (-20, 0, -20)]\n"
+           "    uniform token subdivisionScheme = \"none\"\n"
+           "    uniform bool doubleSided = 1\n}\n";
+    if (roof) {
+        out << "def Mesh \"Roof\"\n{\n"
+               "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+               "    point3f[] points = [(-12, 1, 12), (12, 1, 12), (12, 1, -12), (-12, 1, -12)]\n"
+               "    uniform token subdivisionScheme = \"none\"\n"
+               "    uniform bool doubleSided = 1\n}\n";
+    }
+    out << "def Camera \"Camera\"\n{\n"
+           "    double3 xformOp:translate = (0, 0.6, 0)\n"
+           "    float xformOp:rotateX = -35\n"
+           "    uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateX\"]\n"
+           "    float focalLength = 50\n"
+           "    float horizontalAperture = 24.576\n    float verticalAperture = 18.432\n"
+           "    float2 clippingRange = (0.05, 1000)\n}\n";
+    return path;
+}
+
+/// The middle third of the frame, drawn by the rasteriser.
+double floorLevel(test::Gpu* gpu, const fs::path& path, bool occluded) {
+    auto renderer = usd::StageRenderer::open(path);
+    if (!renderer) FAIL(renderer.error().toString());
+    (*renderer)->setSkyOcclusion(occluded);
+    auto image = (*renderer)->render("/Camera", 0.0, kWidth, kHeight, "raster");
+    if (!image) FAIL(image.error().toString());
+    gpu::BufferDesc desc;
+    desc.bytes = image->rgba.size() * sizeof(float);
+    desc.elementBytes = 16;
+    auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
+    REQUIRE(made);
+    auto stats = render::imageStats(*gpu->library, *made, kWidth, kHeight, kWidth / 3, kHeight / 3,
+                                    2 * kWidth / 3, 2 * kHeight / 3);
+    REQUIRE(stats);
+    return stats->mean[1];
+}
+
+}   // namespace
+
+TEST_CASE("a roof takes from a floor the sky it covers, on the raster route", "[usd][gpu][mesh][raster][dome][sky]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const gpu::Caps& caps = gpu->device->caps();
+    if (!caps.rasterization || !caps.rayQuery || !caps.accelerationStructure) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const fs::path open = floorStage("open.usda", false);
+    const fs::path roofed = floorStage("roofed.usda", true);
+    const double openPlain = floorLevel(gpu, open, false);
+    const double openOccluded = floorLevel(gpu, open, true);
+    const double roofedPlain = floorLevel(gpu, roofed, false);
+    const double roofedOccluded = floorLevel(gpu, roofed, true);
+    std::printf("  the floor in the open %.4f, with the setting %.4f; under the roof %.4f, with the setting %.4f (%.3f)\n",
+                openPlain, openOccluded, roofedPlain, roofedOccluded, roofedOccluded / openPlain);
+    REQUIRE(openPlain > 0.05);
+    CHECK(openOccluded == Catch::Approx(openPlain).epsilon(0.01));
+    CHECK(roofedPlain == Catch::Approx(openPlain).epsilon(0.01));
+    CHECK(roofedOccluded / openPlain == Catch::Approx(1.0 / 145.0 + 144.0 / 145.0 * 0.35).epsilon(0.03));
+}
