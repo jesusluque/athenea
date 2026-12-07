@@ -834,6 +834,7 @@ void Engine::setHeadlight(bool headlight) { headlight_.store(headlight); }
 void Engine::setRayMargin(float margin) { rayMargin_.store(std::clamp(margin, 1.0e-6F, 1.0e-1F)); }
 void Engine::setDomeVisible(bool visible) { domeVisible_.store(visible); }
 void Engine::setScreenSpaceReflections(bool on) { screenSpaceReflections_.store(on); }
+void Engine::setSkyOcclusion(bool on) { skyOcclusion_.store(on); }
 void Engine::setScreenSpaceRefraction(bool on) { screenSpaceRefraction_.store(on); }
 
 void Engine::setMeshAntialias(uint32_t samples) {
@@ -3703,7 +3704,8 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         // Mesh lights cast shadows too: sampled, a ray a sample; in closed
         // form, the ratio's few rays.
         const bool meshLightsCast = meshLightInputs.on && meshLights_->clusters() > 0;
-        if (((lightTable_->anyShadow() || meshLightsCast) && inlineRays) ||
+        const bool skyOcclusion = skyOcclusion_.load() && !pathTracing;
+        if (((lightTable_->anyShadow() || meshLightsCast || skyOcclusion) && inlineRays) ||
             (pathTracing && (inlineRays || pipelineRays))) {
             if (!rayTracingScene_.has_value()) {
                 auto accel = world::RayTracingScene::create(*library_);
@@ -3761,6 +3763,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         frame.stSlot = scene_->slotOf("st");
         frame.lit = anyLit;
         frame.reflections = screenSpaceReflections_.load() && !pathTracing;
+        frame.skyOcclusion = skyOcclusion_.load() && !pathTracing;
         frame.reflectanceSlot = scene_->slotOf("athenea:reflectance");
         frame.roughnessSlot = scene_->slotOf("athenea:roughness");
         frame.scene = &*scene_;

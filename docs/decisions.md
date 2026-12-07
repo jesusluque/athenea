@@ -28272,6 +28272,47 @@ the pawn (one run of 318 ms, stopped by the thermal guard, left out):
 
 No cost the frame shows: only the rim's pixels carry enough to march again.
 
+## The sky a mesh does not see, on the raster route (7 Dec)
+
+A prefiltered dome lights a mesh's diffuse lobe with the irradiance of the
+whole hemisphere (spherical harmonics, `dome_shade.slang`), with no ray:
+nothing stands between the point and the sky, so a floor under a piece is
+as bright as open floor. `athenea:skyOcclusion` (`athenea stage
+--sky-occlusion`, off by default) takes the missing shadow from rays.
+
+`dome_occlusion.slang` holds two kernels, run after the domes' shading:
+
+- `skyTrace`, at half the frame's size: four cosine-distributed rays a
+  texel from the G-buffer's point and normal (`domePoint`), inline against
+  the shadows' acceleration structure, three units long. A ray that
+  escapes changes nothing. A ray that hits is projected to the screen: if
+  the frame holds that point (its depth agrees), the ray brings the shaded
+  colour there, one bounce read from the frame; if not, a grey of 0.35
+  under the irradiance at the hit's side. What is kept is the mean of
+  (what the ray met - the harmonics' radiance in its direction): the
+  correction to the light already added, not the light.
+- `skyApplyDelta`, at full size: a joint bilateral filter over 7 x 7 half
+  texels, weighted by the normals' agreement and the distance to the
+  pixel's plane, adds albedo x coverage x the mean correction to the
+  colour.
+
+Reflex scene, 960 x 540, against the path trace (mean luminance ratio;
+relative MSE of the images blurred sigma 4); times are medians of three
+runs alternated in one session, 1920 x 1080, `--frames 30`:
+
+| | whole frame | lower third | relMSE whole | relMSE lower third | frame |
+|---|---|---|---|---|---|
+| prefiltered | 1.209 | 1.226 | 0.190 | 0.098 | 35.0 ms |
+| prefiltered, sky occlusion | 1.043 | 0.999 | 0.054 | 0.023 | 39.0 ms |
+| one sample and a shadow ray (`--no-dome-prefilter`) | 0.775 | 0.801 | 0.154 | 0.147 | 64.5 ms |
+
+### Not done
+
+- The glossy lobe keeps the unoccluded prefiltered image.
+- No accumulation over frames: four rays a texel, filtered in space only.
+- A device without hardware ray tracing draws as without the setting.
+- No test of its own; the refraction's eight cases pass with it built in.
+
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 
 A bake's "traced in" held the stage's opening and its first frame, so 64

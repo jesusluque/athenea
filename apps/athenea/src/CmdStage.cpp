@@ -197,6 +197,7 @@ void addStage(CLI::App& app) {
         bool cloudShadows = true;
         bool domePrefiltered = true;
         bool screenSpaceReflections = false;
+        bool skyOcclusion = false;
         bool screenSpaceRefraction = false;
         uint32_t meshAntialias = 4;
         bool antialias = true;
@@ -272,6 +273,9 @@ void addStage(CLI::App& app) {
     cmd->add_flag("!--no-cloud-shadows", o->cloudShadows,
                   "the frame's clouds do not shadow its meshes (they do by default: a map from each "
                   "light, no ray, so it works where nothing can be traced)");
+    cmd->add_flag("--sky-occlusion", o->skyOcclusion,
+                  "raster: the domes take a few rays to what stands between a surface and the sky "
+                  "(athenea:skyOcclusion)");
     cmd->add_flag("--screen-space-reflections", o->screenSpaceReflections,
                   "raster: the meshes that reflect show the frame's meshes along their reflection "
                   "(athenea:screenSpaceReflections)");
@@ -378,6 +382,7 @@ void addStage(CLI::App& app) {
         (*renderer)->setCloudShadows(o->cloudShadows);
         (*renderer)->setDomePrefiltered(o->domePrefiltered);
         (*renderer)->setScreenSpaceReflections(o->screenSpaceReflections);
+        (*renderer)->setSkyOcclusion(o->skyOcclusion);
         (*renderer)->setScreenSpaceRefraction(o->screenSpaceRefraction);
         (*renderer)->setMeshAntialias(o->meshAntialias);
         (*renderer)->setCloudShadowResolution(o->cloudShadowTexels);

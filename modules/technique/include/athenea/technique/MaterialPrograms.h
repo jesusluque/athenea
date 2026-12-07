@@ -183,6 +183,10 @@ struct MaterialFrame {
     /// the scene slots of the constant primvars an unlit surface says it
     /// reflects with: `athenea:reflectance` (F0) and `athenea:roughness`.
     bool                          reflections = false;
+    /// What stands between a surface and the sky (dome_occlusion.slang):
+    /// the domes read prefiltered, corrected by a few rays a texel of a
+    /// half-size image. Needs `shadows`.
+    bool                          skyOcclusion = false;
     uint32_t                      reflectanceSlot = ~0u;
     uint32_t                      roughnessSlot = ~0u;
     /// The frame's lights. None: the headlight, as meshes were lit before

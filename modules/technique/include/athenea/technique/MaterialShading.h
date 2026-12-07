@@ -139,6 +139,14 @@ private:
     rhi::ComPtr<rhi::ITextureView>   domeDiffuseView_;
     rhi::ComPtr<rhi::ITextureView>   domeGlossyView_;
     rhi::ComPtr<rhi::ITextureView>   domePointView_;
+    /// athenea:skyOcclusion (dome_occlusion.slang): the two kernels and the
+    /// half-size images between them.
+    std::optional<gpu::ComputeKernel> skyTrace_;
+    std::optional<gpu::ComputeKernel> skyApply_;
+    gpu::Texture                     skyDelta_;
+    gpu::Texture                     skyAt_;
+    rhi::ComPtr<rhi::ITextureView>   skyDeltaView_;
+    rhi::ComPtr<rhi::ITextureView>   skyAtView_;
     /// What stands for the cloud map where a frame has none.
     gpu::Texture                     domeNoMap_;
     rhi::ComPtr<rhi::ITextureView>   domeNoMapView_;

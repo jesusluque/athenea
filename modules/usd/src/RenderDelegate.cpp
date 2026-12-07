@@ -379,6 +379,10 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     screenSpaceReflections.name = "Screen-space reflections on the meshes that reflect";
     screenSpaceReflections.key = TfToken("athenea:screenSpaceReflections");
     screenSpaceReflections.defaultValue = VtValue(false);
+    HdRenderSettingDescriptor skyOcclusion;
+    skyOcclusion.name = "Raster: what stands between a surface and the sky";
+    skyOcclusion.key = TfToken("athenea:skyOcclusion");
+    skyOcclusion.defaultValue = VtValue(false);
     HdRenderSettingDescriptor screenSpaceRefraction;
     screenSpaceRefraction.name = "Raster: screen-space refraction through the meshes that transmit";
     screenSpaceRefraction.key = TfToken("athenea:screenSpaceRefraction");
@@ -465,7 +469,7 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     return {technique, settle,      visibility,  samples,     choose,     lightChoice, paths,       bounces,
             total,     denoise,     adaptive,    error,       mis,        glassShadows, motion,     transferIndirect, displayBlend, reflectCloud, splatShadows,
             cloudShadows, cloudTexels, cloudTerms, cloudDensity, antialias, domePrefiltered, domeVisible, splatView,
-            screenSpaceReflections, screenSpaceRefraction, meshAntialias, meshLights, meshLightSamples, volumeCache, volumeFilter, rayMargin, headlight};
+            screenSpaceReflections, skyOcclusion, screenSpaceRefraction, meshAntialias, meshLights, meshLightSamples, volumeCache, volumeFilter, rayMargin, headlight};
 }
 
 athenea::world::VolumeFilter HdAtheneaRenderDelegate::GetVolumeFilter() const {
@@ -659,6 +663,11 @@ bool HdAtheneaRenderDelegate::GetDomeVisible() const {
 
 bool HdAtheneaRenderDelegate::GetScreenSpaceReflections() const {
     const VtValue value = GetRenderSetting(TfToken("athenea:screenSpaceReflections"));
+    return value.IsHolding<bool>() && value.UncheckedGet<bool>();
+}
+
+bool HdAtheneaRenderDelegate::GetSkyOcclusion() const {
+    const VtValue value = GetRenderSetting(TfToken("athenea:skyOcclusion"));
     return value.IsHolding<bool>() && value.UncheckedGet<bool>();
 }
 

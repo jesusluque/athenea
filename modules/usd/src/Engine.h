@@ -585,6 +585,9 @@ public:
     /// Whether a dome is drawn behind the frame (true) or its pixels are left
     /// transparent (false); either way the dome lights what the frame holds.
     void setScreenSpaceReflections(bool on);
+    /// athenea:skyOcclusion: the domes read prefiltered take a few rays to
+    /// what stands over a surface (raster).
+    void setSkyOcclusion(bool on);
     /// Screen-space refraction (`athenea:screenSpaceRefraction`): on the
     /// raster route, a transmitting mesh shows the frame drawn without it,
     /// bent at its two faces, in place of the domes alone.
@@ -1005,6 +1008,7 @@ private:
     std::atomic<float>                        rayMargin_{1.0e-3F};
     std::atomic<bool>                         domeVisible_{true};
     std::atomic<bool>                         screenSpaceReflections_{false};
+    std::atomic<bool>                         skyOcclusion_{false};
     std::atomic<bool>                         screenSpaceRefraction_{false};
     std::atomic<uint32_t>                     meshAntialias_{0};
     std::atomic<bool>                         transferIndirect_{true};

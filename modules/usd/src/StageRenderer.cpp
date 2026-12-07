@@ -1409,6 +1409,10 @@ void StageRenderer::setDomeVisible(bool visible) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:domeVisible"), VtValue(visible));
 }
 
+void StageRenderer::setSkyOcclusion(bool on) {
+    impl_->delegate->SetRenderSetting(TfToken("athenea:skyOcclusion"), VtValue(on));
+}
+
 void StageRenderer::setScreenSpaceReflections(bool on) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:screenSpaceReflections"), VtValue(on));
 }

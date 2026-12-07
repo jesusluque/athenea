@@ -2843,6 +2843,38 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
         if (!made) return std::move(made).error();
         domeKernel_.emplace(std::move(*made));
     }
+    const bool skyOccluded = domes && frame.skyOcclusion && frame.shadows != nullptr;
+    const uint32_t skyWidth = (targets.width + 1) / 2;
+    const uint32_t skyHeight = (targets.height + 1) / 2;
+    if (skyOccluded && (!skyDelta_.valid() || skyDelta_.width() < skyWidth || skyDelta_.height() < skyHeight)) {
+        const auto make = [&](gpu::Texture& into, rhi::ComPtr<rhi::ITextureView>& view,
+                              const char* label) -> Result<void> {
+            gpu::TextureDesc desc;
+            desc.type = rhi::TextureType::Texture2D;
+            desc.width = std::max(skyWidth, skyDelta_.valid() ? skyDelta_.width() : 0u);
+            desc.height = std::max(skyHeight, skyDelta_.valid() ? skyDelta_.height() : 0u);
+            desc.format = rhi::Format::RGBA32Float;
+            desc.usage = rhi::TextureUsage::UnorderedAccess | rhi::TextureUsage::ShaderResource;
+            desc.label = label;
+            auto made = gpu::Texture::create(*device_, desc);
+            if (!made) return std::move(made).error();
+            into = std::move(*made);
+            auto madeView = into.view(0);
+            if (!madeView) return std::move(madeView).error();
+            view = std::move(*madeView);
+            return ok();
+        };
+        ATHENEA_TRY(make(skyAt_, skyAtView_, "materials.skyAt"));
+        ATHENEA_TRY(make(skyDelta_, skyDeltaView_, "materials.skyDelta"));
+    }
+    if (skyOccluded && !skyTrace_.has_value()) {
+        auto trace = gpu::ComputeKernel::create(*library_, "athenea/technique/dome_occlusion", "skyTrace");
+        if (!trace) return std::move(trace).error();
+        skyTrace_.emplace(std::move(*trace));
+        auto apply = gpu::ComputeKernel::create(*library_, "athenea/technique/dome_occlusion", "skyApplyDelta");
+        if (!apply) return std::move(apply).error();
+        skyApply_.emplace(std::move(*apply));
+    }
     // ATHENEA_STAGES: each kernel submitted, waited for and timed.
     times_ = {};
     auto stageStart = std::chrono::steady_clock::now();
@@ -3180,6 +3212,32 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
             cursor["groupCount"].setData(groups ? std::min(frame.groups.count, kMaxLightGroups) : 0u);
             setCamera(cursor["camera"], projection, targets.width, targets.height);
         });
+        // WHAT STANDS BETWEEN A SURFACE AND THE SKY (dome_occlusion.slang):
+        // traced at half size against what the frame holds by now, then
+        // gathered into each pixel the domes lit.
+        if (skyOccluded) {
+            const std::array<float, 12> toView = projection.worldToView.rows3x4();
+            const auto common = [&](rhi::ShaderCursor cursor) {
+                cursor["domeDiffuse"].setBinding(domeDiffuseView_.get());
+                cursor["domePoint"].setBinding(domePointView_.get());
+                cursor["skyDelta"].setBinding(skyDeltaView_.get());
+                cursor["skyAt"].setBinding(skyAtView_.get());
+                cursor["colour"].setBinding(out.colour.rhi());
+                cursor["depth"].setBinding(out.depth.rhi());
+                cursor["halfWidth"].setData(skyWidth);
+                cursor["halfHeight"].setData(skyHeight);
+                setCamera(cursor["camera"], projection, targets.width, targets.height);
+            };
+            skyTrace_->dispatch(batch, {skyWidth, skyHeight, 1}, [&](rhi::ShaderCursor cursor) {
+                common(cursor);
+                cursor["toView"]["row0"].setData(toView.data(), sizeof(float) * 4);
+                cursor["toView"]["row1"].setData(toView.data() + 4, sizeof(float) * 4);
+                cursor["toView"]["row2"].setData(toView.data() + 8, sizeof(float) * 4);
+                cursor["scene"].setBinding(frame.shadows);
+                cursor["domeLighting"].setBinding(frame.domeLighting);
+            });
+            skyApply_->dispatch(batch, {targets.width, targets.height, 1}, common);
+        }
         ATHENEA_TRY(stage(times_.domes));
     }
     // THE REFRACTION (kRefractionBody): what the glass bends the eye onto,

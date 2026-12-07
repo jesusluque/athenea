@@ -783,6 +783,7 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--no-antialias` | flag | antialias encendido | |
 | `--no-cloud-shadows` | flag | sombras de nube encendidas | |
 | `--no-dome-prefilter` | flag | prefiltrado | raster: un domo ilumina una malla con una muestra por píxel y un rayo de sombra |
+| `--sky-occlusion` | flag | apagado | raster: `athenea:skyOcclusion` |
 | `--screen-space-reflections` | flag | apagado | raster: `athenea:screenSpaceReflections` |
 | `--screen-space-refraction` | flag | apagado | raster: `athenea:screenSpaceRefraction` |
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, muestras por píxel de las que se resuelven los bordes de las mallas; 0 es una muestra por píxel |
@@ -2482,6 +2483,7 @@ en un panel; el segundo se lee donde se encuentre y no sale.
 | `athenea:splatShadows` | bool | `false` | rt: una nube relit se sombrea a sí misma |
 | `athenea:cloudShadows` | bool | `true` | el mapa de transmitancia de una nube en cada luz |
 | `athenea:domePrefiltered` | bool | `true` | raster: un domo ilumina una malla prefiltrado, sin muestra ni rayo |
+| `athenea:skyOcclusion` | bool | `false` | raster: la luz difusa de un domo prefiltrado se ocluye con cuatro rayos por texel a media resolución, y el rayo que choca trae la luz de lo que encontró; requiere ray tracing por hardware y `athenea:domePrefiltered` |
 | `athenea:cloudShadowResolution` | int | `1024` | texels por lado, por luz |
 | `athenea:cloudShadowTerms` | int | `0` | 1 es solo el total; 3, 5, 7 añaden pares de Fourier; 0 deja decidir a quien recibe |
 | `athenea:cloudShadowDensity` | float | `1.0` | multiplicador de la profundidad óptica de la nube |

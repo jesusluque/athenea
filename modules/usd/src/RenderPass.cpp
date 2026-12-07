@@ -230,6 +230,7 @@ void HdAtheneaRenderPass::_Execute(HdRenderPassStateSharedPtr const& state, TfTo
         _engine->setDomePrefiltered(_delegate->GetDomePrefiltered());
         _engine->setDomeVisible(_delegate->GetDomeVisible());
         _engine->setScreenSpaceReflections(_delegate->GetScreenSpaceReflections());
+        _engine->setSkyOcclusion(_delegate->GetSkyOcclusion());
         _engine->setScreenSpaceRefraction(_delegate->GetScreenSpaceRefraction());
         _engine->setMeshAntialias(_delegate->GetMeshAntialias());
         _engine->setCloudShadowResolution(_delegate->GetCloudShadowResolution());

@@ -586,6 +586,9 @@ public:
     /// athenea:screenSpaceReflections: the meshes that reflect show what the
     /// frame's meshes hold along their reflection (off by default).
     void setScreenSpaceReflections(bool on);
+    /// athenea:skyOcclusion: raster, the domes read prefiltered corrected by
+    /// a few rays to what stands over a surface. Off by default.
+    void setSkyOcclusion(bool on);
     /// athenea:screenSpaceRefraction: on the raster route a transmitting mesh
     /// shows the frame drawn without it, bent at its faces (off by default).
     void setScreenSpaceRefraction(bool on);

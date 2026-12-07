@@ -1,0 +1,202 @@
+// Copyright (c) 2026 jesus luque.
+//
+// WHAT STANDS BETWEEN A SURFACE AND THE SKY (athenea:skyOcclusion).
+//
+// A dome read prefiltered (dome_shade.slang) lights a surface as if nothing
+// stood over it: a floor under a wall takes the whole sky. One sample a pixel
+// with a shadow ray takes the sky away and gives nothing back, and grains.
+// Between the two: a few rays a texel of a half-size image, over the
+// hemisphere by the cosine, each asking what it meets --
+//
+//   nothing            the sky was already counted: no change
+//   a surface on screen what the frame shaded there takes the sky's place
+//                       along that ray (one bounce, from the frame itself)
+//   a surface elsewhere a grey lit by the sky from where the ray came
+//
+// -- and what the frame added for the domes' diffuse light is corrected by
+// the mean of those differences, gathered over the texels around a pixel
+// that lie on its plane and face its way. The glossy lobes are left as they
+// are.
+module dome_occlusion;
+import athenea.light.environment;
+import athenea.technique.camera;
+import athenea.common.octahedral;
+
+struct SkyAffine {
+    float4 row0;
+    float4 row1;
+    float4 row2;
+};
+
+ConstantBuffer<CameraParams> camera;        // the frame's, full size
+ConstantBuffer<SkyAffine>    toView;        // world to view
+RaytracingAccelerationStructure scene;
+Texture2D<float4>            domeDiffuse;   // (diffuse albedo, coverage)
+Texture2D<float4>            domePoint;     // (where it stands, normal)
+Texture2D<float4>            domeLighting;  // Environment::meshView
+RWStructuredBuffer<float4>   colour;
+RWStructuredBuffer<float>    depth;
+RWTexture2D<float4>          skyDelta;      // half size: (radiance in the sky's place less the sky, 1 where traced)
+RWTexture2D<float4>          skyAt;         // half size: the point and normal it was traced from
+uniform uint                 halfWidth;
+uniform uint                 halfHeight;
+
+static const uint  kSkyRows = 4;
+static const uint  kSkyRays = 4;
+static const int   kSkyReach = 3;        // texels each way the correction is gathered over
+static const float kSkyUnseen = 0.35;    // what a surface off the screen gives back of the sky it faces
+static const float kSkyPi = 3.14159265358979;
+
+float3 skyApply(float3 x, float w) {
+    return float3(dot(toView.row0.xyz, x) + toView.row0.w * w, dot(toView.row1.xyz, x) + toView.row1.w * w,
+                  dot(toView.row2.xyz, x) + toView.row2.w * w);
+}
+
+float3 skyNormalOf(float4 at) {
+    const uint packed = asuint(at.w);
+    return octDecode(float2(float(packed & 0xFFFFu), float(packed >> 16u)) / 65534.0);
+}
+
+/// Every prepared dome's radiance along d, and the irradiance facing n.
+float3 skyRadiance(float3 d) {
+    float3 sum = float3(0.0);
+    for (uint r = 0; r < kSkyRows; ++r) {
+        if (!(domeLighting.Load(int3(11, int(r), 0)).x > 0.5)) {
+            continue;
+        }
+        for (uint k = 0; k < kEnvIrradianceCoefficients; ++k) {
+            sum += domeLighting.Load(int3(int(k), int(r), 0)).rgb * envBasisValue(k, d);
+        }
+    }
+    return max(sum, float3(0.0));
+}
+
+float3 skyIrradiance(float3 n) {
+    float3 sum = float3(0.0);
+    for (uint r = 0; r < kSkyRows; ++r) {
+        if (!(domeLighting.Load(int3(11, int(r), 0)).x > 0.5)) {
+            continue;
+        }
+        for (uint k = 0; k < kEnvIrradianceCoefficients; ++k) {
+            sum += domeLighting.Load(int3(int(k), int(r), 0)).rgb * (envBandWeight(k) * envBasisValue(k, n));
+        }
+    }
+    return max(sum, float3(0.0));
+}
+
+/// Interleaved gradient noise: a pixel's own number, its neighbours' far from it.
+float skyNoise(float2 p) {
+    return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void skyTrace(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= halfWidth || tid.y >= halfHeight) {
+        return;
+    }
+    // The first of the texel's four pixels the domes are read prefiltered at.
+    int3 texel = int3(0, 0, 0);
+    bool found = false;
+    for (uint k = 0; k < 4 && !found; ++k) {
+        const uint2 at = min(tid.xy * 2 + uint2(k & 1u, k >> 1u), uint2(camera.width - 1, camera.height - 1));
+        texel = int3(int(at.x), int(at.y), 0);
+        found = domeDiffuse.Load(texel).w > 0.0;
+    }
+    if (!found) {
+        skyDelta[tid.xy] = float4(0.0);
+        return;
+    }
+    const float4 at = domePoint.Load(texel);
+    const float3 p = at.xyz;
+    const float3 n = skyNormalOf(at);
+    const float3 up = abs(n.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    const float3 tx = normalize(cross(up, n));
+    const float3 ty = cross(n, tx);
+    const float r1 = skyNoise(float2(tid.xy) + 0.5);
+    const float r2 = skyNoise(float2(tid.yx) + float2(17.5, 43.5));
+    const float scale = max(1.0, length(p));
+    float3 sum = float3(0.0);
+    for (uint i = 0; i < kSkyRays; ++i) {
+        const float u = (float(i) + r1) / float(kSkyRays);
+        const float v = frac(r2 + float(i) * 0.61803399);
+        const float radius = sqrt(u);
+        const float phi = 2.0 * kSkyPi * v;
+        const float3 d = normalize(tx * (radius * cos(phi)) + ty * (radius * sin(phi)) + n * sqrt(max(1.0 - u, 0.0)));
+        RayDesc ray;
+        ray.Origin = p + (n + d) * (1.0e-3 * scale);
+        ray.Direction = d;
+        ray.TMin = 1.0e-3 * scale;
+        ray.TMax = 1.0e30;
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+        query.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
+        query.Proceed();
+        if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+            continue;
+        }
+        const float3 hit = ray.Origin + d * query.CommittedRayT();
+        const float3 hv = skyApply(hit, 1.0);
+        float3 met = kSkyUnseen * skyIrradiance(-d) * (1.0 / kSkyPi);
+        if (hv.z > camera.nearZ) {
+            const float over = camera.orthographic != 0 ? 1.0 : hv.z;
+            const float2 px = float2(hv.x / over * camera.focalX + camera.centreX,
+                                     hv.y / over * camera.focalY + camera.centreY);
+            if (px.x >= 0.0 && px.y >= 0.0 && px.x < float(camera.width) && px.y < float(camera.height)) {
+                const uint index = uint(px.y) * camera.width + uint(px.x);
+                if (abs(depth[index] - hv.z) < 0.02 * hv.z + 2.0e-3 * scale) {
+                    met = colour[index].rgb;
+                }
+            }
+        }
+        sum += met - skyRadiance(d);
+    }
+    skyDelta[tid.xy] = float4(sum / float(kSkyRays), 1.0);
+    skyAt[tid.xy] = at;
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void skyApplyDelta(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= camera.width || tid.y >= camera.height) {
+        return;
+    }
+    const int3 texel = int3(int(tid.x), int(tid.y), 0);
+    const float4 diffuse = domeDiffuse.Load(texel);
+    if (!(diffuse.w > 0.0) || !any(diffuse.rgb > float3(0.0))) {
+        return;
+    }
+    const float4 at = domePoint.Load(texel);
+    const float3 p = at.xyz;
+    const float3 n = skyNormalOf(at);
+    const uint index = tid.y * camera.width + tid.x;
+    // How far a texel of the half image spans on the surface here.
+    const float span = 4.0 * max(depth[index], camera.nearZ) / camera.focalX;
+    const int2 centre = int2(tid.xy / 2);
+    float3 sum = float3(0.0);
+    float total = 0.0;
+    for (int dy = -kSkyReach; dy <= kSkyReach; ++dy) {
+        for (int dx = -kSkyReach; dx <= kSkyReach; ++dx) {
+            const int2 q = centre + int2(dx, dy);
+            if (q.x < 0 || q.y < 0 || q.x >= int(halfWidth) || q.y >= int(halfHeight)) {
+                continue;
+            }
+            const float4 delta = skyDelta[q];
+            if (!(delta.w > 0.0)) {
+                continue;
+            }
+            const float4 from = skyAt[q];
+            const float facing = max(dot(n, skyNormalOf(from)), 0.0);
+            const float off = abs(dot(n, from.xyz - p)) / span;
+            const float w = pow(facing, 16.0) * exp(-off * off);
+            sum += delta.rgb * w;
+            total += w;
+        }
+    }
+    if (!(total > 1.0e-4)) {
+        return;
+    }
+    // delta is a mean of radiances over the cosine: pi times it is the
+    // irradiance, and a diffuse lobe gives back its albedo over pi of that.
+    const float3 change = diffuse.rgb * diffuse.w * (sum / total);
+    colour[index] = float4(max(colour[index].rgb + change, float3(0.0)), colour[index].a);
+}
