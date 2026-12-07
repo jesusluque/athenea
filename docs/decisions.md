@@ -28784,3 +28784,57 @@ frame is 11 s, was not run at fewer paths. Colour not premultiplied before the f
 not tried. Of what was read: a cache of indirect light evaluated outside the path kernel at the first hit,
 whose ceiling can be measured with a reference before any network is written; a bake of one bounce that
 gathers from the gaussians already baked; a learnt choice among more than 16 lights. None is begun.
+
+## A bake whose bounces end in its own light: built on `neural`, and main had it already (7 Dec)
+
+The second of what 7 Dec's reading left -- a bake of one bounce that gathers from the gaussians already
+baked -- was built here as `mesh2splat --bake-gather` and is not in the tree: main's b7a12d04
+(`--bake-bounce-cache`, on by default, six cubes of cells by orientation filled from the first part of the
+first pass) is the same idea, was there first, and measures better. `neural` stood 39 commits behind main
+and did not see it. What is kept is what was measured.
+
+**What a bounce costs the bake without any cache** (M5 Pro, Metal, release, this branch's tree; the bake's
+own time as `mesh2splat` prints it, 128 paths and 128 more shared out, degree 2, a run before the ones
+timed; against the stage at 512 paths and 6 bounces over 512 x 512, `--validate`):
+
+| | 3 bounces | 1 bounce |
+|---|---|---|
+| the pawn's body under its sky, 727 697 gaussians | 15.9 s, relMSE 0.0519 | 13.5 s, 0.0500 |
+| the pawn's top (gold), 674 256 | 21.7 s, 0.370 | 21.3 s, 0.370 |
+| a room lit off its ceiling, 374 404 | 5.6 s, 0.0283 | 3.1 s, 0.1769 |
+
+Under a sky the bounces are a sixth of the body's bake and bring a hundredth of its light; in the room
+(4 x 3 x 4, two boxes, one rectangle facing the ceiling) they are 45 % of the bake and a fifth of the
+light, and three are not enough: six take 8.9 s for relMSE 0.0119. A first run of a job holds the kernels'
+compiling (22 to 28 s read for the pawn's body) and is not the bake.
+
+**The gather as built**: six short passes of 16 paths and one bounce, each leaving a mean light a cell of
+one cube over the stage's bounds (the scene cache a frame's `--scene-cache` reads, `!kBake` taken out of
+its condition), then the bake reading them. The room: 3.3 s and relMSE 0.0122 with 32 cells an axis --
+six bounces' error in 37 % of their time. The pawn: body 13.2 s for 15.9, top 24.3 s for 21.7, the two
+together unchanged at 37.6 s. With it `[volume][repeat]` parted in 0 floats and the bake and mesh2splat
+tests passed.
+
+**Against main's cache**, measured by main's session on the same room at the default resolution
+(1 495 321 gaussians; validate 256 x 256 at 256 paths; two rounds alternated after a warm one):
+
+| | time | relMSE |
+|---|---|---|
+| this branch, 3 bounces | 25.3, 20.2 s | 0.0364, 0.0365 |
+| this branch, 6 bounces | 32.6, 32.5 s | 0.0238, 0.0240 |
+| this branch, `--bake-gather 32` | 11.9, 11.9 s | 0.0247, 0.0245 |
+| main, `--bake-bounce-cache 0`, 3 bounces | 19.6, 22.9 s | 0.0303, 0.0304 |
+| main, its cache (96), 3 bounces | 9.8, 9.7 s | 0.0204, 0.0203 |
+| main, its cache, 6 bounces | 10.1, 10.2 s | 0.0228, 0.0230 |
+
+Main's is 18 % faster and nearer the stage. Both reach six bounces' error in a third of six bounces' time.
+
+**Two things learnt that hold for either.** Ending every path of the bake in a cell, broad lobe or not,
+halves the bake of the pawn's gold (10.8 to 12.2 s for 21.7) and leaves it 0.226, 0.249, 0.124 of mean
+where the stage has 0.391, 0.424, 0.297: a metal's reflection is not the mean light of where it lands. And
+a path that lands where the conversion left few gaussians bounces on and holds its group to it: the room
+with its boxes as `Cube` prims, which convert to 512 gaussians in all, gained 15 % where it gains 40 %.
+
+**Not done.** No network: a table already gives six bounces' error, so a learnt cache has direction and
+position finer than a cell left to add, and no scene here that asks for them. A mesh light's emission read
+whole from a cell, where a path would weigh it against the light's own sample, was not measured in either.
