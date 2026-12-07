@@ -27758,7 +27758,7 @@ in): 567 pass, 10 fail, and each of the ten is one main had before the merge.
 | 415 a floor four texels a pixel from the map | p99 over 8 | the same |
 | 564 `sheet_glass_draws_whole`, 574 `tx_conversions_render_like_the_mesh` | the sheet's brightness; two of the conversions | the same |
 | 561 `matx_sampled` | one of twelve: `standard_surface_brass_tiled`, the hollow's hue 6.6% from the path trace's against 5%; copper is reported pending, not failed | failing since 0.4.1 by the backlog; not run on 17 Nov (slow) |
-| 558 `tx_gate_corvette` | one material of those on screen: Chrome, TX 0.505 against first 0.416 | never run to its end before; not compared with the trunk |
+| 558 `tx_gate_corvette` | three materials of the twenty-three on screen: Chrome, TX 0.505 against first 0.416; Brushed_steel, 0.0623 against 0.0461; Metal_rough, 0.0613 against 0.0560 (this row named Chrome alone until 7 Dec; the run's log had the three) | never run to its end before; not compared with the trunk |
 
 The two slow ones were not in the eight because slow tests were not run then. The merge brings no file
 under what the corvette gate bakes with other than the path tracer's, so its Chrome is taken as the chrome
@@ -28694,7 +28694,13 @@ under it or not by what a cell had counted -- so a frame of one light chooses as
   sizes, the finer taking the coarser's as its prior (athenea-research's proposal).
 - Vulkan and CUDA: not run. The laptop's copy of the sources was deleted on 1 Dec to make room.
 - `athenea view` takes it as an option and has no panel row for it.
-- The four tests labelled slow (`tx_gate_corvette`, `catcher_gate_corvette`, `matx_gate`, `matx_sampled`): not run with it.
+- The four tests labelled slow, run with it on 7 Dec (Metal, `ctest -L slow`, 7410 s with the thermal stops in
+  it): as on 22-23 Nov before it. `catcher_gate_corvette` passes and `matx_gate` is skipped, as then.
+  `tx_gate_corvette` fails by the same three materials at the same values to three figures (Chrome 0.505
+  against 0.416 both days; Brushed_steel 0.06227 against 0.04609, then 0.06231 against 0.04611; Metal_rough
+  0.06128 against 0.05607, then 0.06127 against 0.05604), and the other twenty on screen pass both days.
+  `matx_sampled` fails by `standard_surface_brass_tiled` alone, relMSE 0.2933 and the hollow's hue 6.6% off
+  against 5%, both days. Why the three materials are worse in TX than in the first transfer is not looked into.
 
 **The suite, Metal, with `seen` the default** (`ctest -LE slow`, 574 tests, 3857 s): 566 pass, and the eight
 that do not are the eight main had (17 Nov, 22-23 Nov) -- 78, 131, 132, 367, 415, 500, `sheet_glass_draws_whole`
