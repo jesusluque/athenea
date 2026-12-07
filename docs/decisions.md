@@ -28658,6 +28658,30 @@ was not looked for. `reachOn()` is false there by a constant, the functions are 
 volume chooses by power as it did; `[repeat]`'s six pass. The Beer-Lambert test compares a frame with a volume and without,
 path for path, and now draws both by power.
 
+**Looked for on 7 Dec: it is not the counts.** `athenea_usd_tests "[volume][repeat]"` (a fog over the boxes
+under a sky and a sun, 1920x1080, 32 paths in passes of 8, two bounces, two renderers; Metal, M5 Pro), each
+kernel a build of its own with `reachOn()` true in the kernel with media, floats that differ between the two
+frames of 8 294 400:
+
+| the kernel with media | floats that differ | mean (r, g, b) |
+|---|---|---|
+| as committed: the light by power | 0 | 0.1510, 0.1712, 0.3081 |
+| the light by what was seen | 148 912, 200 185, 199 108 (three runs) | 0.1508, 0.1711, 0.3079 |
+| by reach alone, `seenOn()` false | 175 839, 175 867 | 0.1507, 0.1709, 0.3074 |
+| by what was seen, the counts never written | 31 422, 31 552 | 0.1509, 0.1712, 0.3081 |
+| by what was seen, the counts written and a share always a half | 73 526, 75 890 | 0.1509, 0.1711, 0.3080 |
+
+Reach alone has no table and no atomic and parts as far as the choice with both; how many floats differ goes
+by what text is in the kernel, not by what the counts do. That is the 18 Nov defect's mark (a thread's memory),
+though the frame's size is still not something the device says. One cut was tried and makes it worse: the
+first hit's shading not cached in the kernel with media (`cameraHit` false there, `first` out of the frame),
+with the light by what was seen 5 250 081, 5 239 175 and 5 279 964 floats differ and the mean falls to 0.1216,
+0.1395, 0.2713; the same cut with the light by power as committed, 5 215 907 and 5 240 083, mean 0.1204,
+0.1383, 0.2702 -- so the cut alone breaks that kernel, as zeroing `lightPoint` did on 18 Nov, and says nothing
+of the choice. Nothing of this is in the tree: the kernel with media chooses by power, and its frame is what
+has to come down (18 Nov's "Not done": `first`, the five `Found`, the materials' own stacks) before anything
+is added to it.
+
 **Tests.** `athenea_usd_tests "[choice]"` (`tests/usd/test_light_choice.cpp`): a room under a roof on a land of
 120 m, a lamp, a spot, a dome and a sun, direct light, 16 paths against 2048 -- the three choices' means
 within 3% of the reference's (they are within 0.2%), relMSE 4.82 by power, 0.095 by reach, 0.063 by what was
