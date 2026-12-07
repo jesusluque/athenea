@@ -28672,15 +28672,19 @@ frames of 8 294 400:
 | by what was seen, the counts written and a share always a half | 73 526, 75 890 | 0.1509, 0.1711, 0.3080 |
 
 Reach alone has no table and no atomic and parts as far as the choice with both; how many floats differ goes
-by what text is in the kernel, not by what the counts do. That is the 18 Nov defect's mark (a thread's memory),
-though the frame's size is still not something the device says. One cut was tried and makes it worse: the
-first hit's shading not cached in the kernel with media (`cameraHit` false there, `first` out of the frame),
-with the light by what was seen 5 250 081, 5 239 175 and 5 279 964 floats differ and the mean falls to 0.1216,
-0.1395, 0.2713; the same cut with the light by power as committed, 5 215 907 and 5 240 083, mean 0.1204,
-0.1383, 0.2702 -- so the cut alone breaks that kernel, as zeroing `lightPoint` did on 18 Nov, and says nothing
-of the choice. Nothing of this is in the tree: the kernel with media chooses by power, and its frame is what
-has to come down (18 Nov's "Not done": `first`, the five `Found`, the materials' own stacks) before anything
-is added to it.
+by what text is in the kernel, not by what the counts do. That is the defect of "A lobe of 128 bytes, and what
+a thread's memory does not explain" (18 Nov): a change of no meaning makes the kernel with media draw other
+values, the plain kernel compiled from the same text is right, and the size of what a thread keeps was shown
+there not to be the cause (arrays are borne to 128 KB; this kernel keeps 16 to 21 KB). It is as unexplained
+now as then -- Apple's compiler past the front end, or something in the kernel with media that reads what it
+did not write. One cut was tried and makes it worse: the first hit's shading not cached in the kernel with
+media (`cameraHit` false there), with the light by what was seen 5 250 081, 5 239 175 and 5 279 964 floats
+differ and the mean falls to 0.1216, 0.1395, 0.2713; the same cut with the light by power as committed,
+5 215 907 and 5 240 083, mean 0.1204, 0.1383, 0.2702 -- so the cut alone breaks that kernel and says nothing
+of the choice. Nothing of this is in the tree: the kernel with media chooses by power. Until that defect is
+found, any text added to the kernel with media has to be held by `[volume][repeat]`, and this one does not
+pass it. (This paragraph first laid it to a thread's memory and to the frame having to come down, 18bfef36;
+that was the earlier 18 Nov section's reading, which the later one had already taken back.)
 
 **Tests.** `athenea_usd_tests "[choice]"` (`tests/usd/test_light_choice.cpp`): a room under a roof on a land of
 120 m, a lamp, a spot, a dome and a sun, direct light, 16 paths against 2048 -- the three choices' means
