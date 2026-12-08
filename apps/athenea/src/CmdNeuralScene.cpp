@@ -141,11 +141,11 @@ struct SceneOptions {
     float                    exposure = 0.0F;
     // shoot
     std::string              stage;
-    unsigned                 samples = 64;
-    unsigned                 passSamples = 1;
+    unsigned                 samples = 16;            // with the denoiser, what a shoot's views were measured to need (docs/decisions.md, 8 Dec)
+    unsigned                 passSamples = 8;
     unsigned                 bounces = 4;
     std::string              lightChoice;             // shoot: what a path's one light a vertex is chosen by (athenea:lightChoice); empty: the engine's
-    bool                     denoise = false;
+    bool                     denoise = true;
     float                    rayMargin = 0.0F;
     unsigned                 coarsest = 8;
     float                    glassOpacity = 0.05F;
@@ -4750,7 +4750,7 @@ void addNeuralScene(CLI::App& app) {
     shoot->add_option("--bounces", o.bounces, "bounces after the first hit");
     shoot->add_option("--light-choice", o.lightChoice, "what a path's one light a vertex is chosen by (athenea:lightChoice)")
         ->check(CLI::IsMember({"power", "reach", "seen"}));
-    shoot->add_flag("--denoise", o.denoise, "denoise the whole frame before its last look");
+    shoot->add_flag("--denoise,!--no-denoise", o.denoise, "denoise the whole frame before its last look (on; --no-denoise leaves it as it gathered)");
     shoot->add_option("--ray-margin", o.rayMargin, "athenea:rayMargin");
     shoot->add_option("--coarsest", o.coarsest, "pixels a side of the first look's cells (a power of two; 1: one look, when the frame is whole)");
     shoot->add_option("--spread", o.shootSpread, "a gaussian's standard deviation, in cells at its depth");

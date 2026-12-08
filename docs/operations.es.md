@@ -397,7 +397,7 @@ athenea neural-scene render hall.aths --camera door --compare -o door.exr
 athenea neural-scene info   hall.aths
 
 # Un render cuyo resultado es la escena, encontrada mientras reúne caminos; la imagen se hace de ella después.
-athenea neural-scene shoot  stage.usda hall.aths --views views.txt --focal 20 --samples 64 --denoise
+athenea neural-scene shoot  stage.usda hall.aths --views views.txt --focal 20
 athenea neural-scene render hall.aths --camera door -o door.png          # o .exr
 athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # la escena como estaba
 ```
@@ -470,7 +470,7 @@ athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # la es
 | `--covered-enough` | `shoot` | 0..1 | `0.8` | una vista de la que la escena ya cubre esta fracción -- la cobertura media de su frame, dibujado antes de trazar un camino -- toma solo su última mirada, a un píxel: las miradas gruesas son para un render que aún no tiene nada que enseñar. Por encima de `1`, todas las vistas las toman todas |
 | `--free-each-frame` | `shoot` | flag | apagado | la escena sale del dispositivo tras cada frame y el siguiente vuelve a leer del disco lo que ve. Apagado, una vista conserva en el dispositivo las piezas de la vista anterior que su frustum sigue tocando, y lee solo las demás: una cámara que avanza un paso no lee nada |
 | `--time-step` | `shoot` | time codes | `0` | `--views`: cada vista del fichero es esto más tarde que la anterior, desde `--time`: una secuencia, un frame por línea, con la cámara y el stage moviéndose |
-| `--samples`, `--pass-samples`, `--bounces`, `--denoise`, `--ray-margin` | `shoot` | | `64`, `1`, `4`, apagado, el de `athenea:rayMargin` | los del path tracer: caminos por píxel en total y por pasada, rebotes, si el frame entero pasa por denoise antes de su última mirada, y cuánto se separa un rayo de una superficie (§3) |
+| `--samples`, `--pass-samples`, `--bounces`, `--denoise` / `--no-denoise`, `--ray-margin` | `shoot` | | `16`, `8`, `4`, encendido, el de `athenea:rayMargin` | los del path tracer: caminos por píxel en total y por pasada, rebotes, si el frame entero pasa por denoise antes de su última mirada, y cuánto se separa un rayo de una superficie (§3). Los caminos son los que necesita un frame con denoise; un build sin Open Image Denoise, o `--no-denoise`, pide `--samples 64` o más |
 | `--light-choice` | `shoot` | `power`, `reach`, `seen` | el del motor (`seen`) | por qué se elige la única luz que un camino pide en cada vértice (`athenea:lightChoice`, §4) |
 | `--coarsest` | `shoot` | píxeles | `8` | el lado de las celdas de la primera mirada, una potencia de dos; las miradas siguen a la mitad hasta un píxel. Una mirada en celdas de `f` espera a `samples / f²` caminos por píxel, así que las gaussianas de cada mirada reúnen los mismos caminos. `1`: una sola mirada, cuando el frame está entero |
 | `--spread`, `--tolerance`, `--refine`, `--repaint` | `shoot` | | `0.5`, `0.06`, `1.5`, `0` | como los de `discover`, el ancho de un disco en celdas de la mirada. Media celda es con lo que cierra sus superficies una escena dibujada sin la compensación del filtro 2D (abajo); una escena dibujada con ella (`--antialias`) quiere `1` |

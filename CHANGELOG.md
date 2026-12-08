@@ -19,6 +19,9 @@ whole `ctest` has not been run on the merged tree with each backend.
   detail a phone can hold, a part a frame and its history; lights in groups
   that can be relit; `bake` freezes it into an `.athc`. The format is in
   `docs/formats.md`.
+- `neural-scene shoot` takes 16 paths a view in passes of 8 and denoises the
+  frame unless `--no-denoise` (it took 64 in passes of 1, not denoised): on
+  Sponza 30 % of the views' time, 0.30 dB and 0.052 of SSIM nearer the stage.
 - **A web player** for those scenes (`scripts/examples/neural-scene-viewer`).
 - **`neural-fit`, `wall-fit`, `lift`**: a cloud's colours learnt by a latent a
   gaussian and one network; where each gaussian reads an LED wall's picture;

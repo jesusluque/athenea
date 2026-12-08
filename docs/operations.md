@@ -393,7 +393,7 @@ athenea neural-scene render hall.aths --camera door --compare -o door.exr
 athenea neural-scene info   hall.aths
 
 # A render whose result is the scene, found as it gathers; the picture is made of it afterwards.
-athenea neural-scene shoot  stage.usda hall.aths --views views.txt --focal 20 --samples 64 --denoise
+athenea neural-scene shoot  stage.usda hall.aths --views views.txt --focal 20
 athenea neural-scene render hall.aths --camera door -o door.png          # or .exr
 athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # the scene as it stood
 ```
@@ -466,7 +466,7 @@ athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # the s
 | `--covered-enough` | `shoot` | 0..1 | `0.8` | a view the scene already covers this much of -- its frame's mean cover, drawn before a path is traced -- takes only its last look, at one pixel: the coarse looks are for a render with nothing yet to show. Over `1`, every view takes them all |
 | `--free-each-frame` | `shoot` | flag | off | the scene leaves the device after every frame and the next reads back from the disk what it sees. Off, a view keeps on the device the pieces the last view held that its own frustum still meets, and reads only the others: a camera a step on reads nothing |
 | `--time-step` | `shoot` | time codes | `0` | `--views`: each view of the file is this much later than the last, from `--time`: a sequence, a frame a line, the camera and the stage both moving |
-| `--samples`, `--pass-samples`, `--bounces`, `--denoise`, `--ray-margin` | `shoot` | | `64`, `1`, `4`, off, `athenea:rayMargin`'s | the path tracer's: paths a pixel in all and a pass, bounces, whether the whole frame is denoised before its last look, and how far a ray leaves a surface (§3) |
+| `--samples`, `--pass-samples`, `--bounces`, `--denoise` / `--no-denoise`, `--ray-margin` | `shoot` | | `16`, `8`, `4`, on, `athenea:rayMargin`'s | the path tracer's: paths a pixel in all and a pass, bounces, whether the whole frame is denoised before its last look, and how far a ray leaves a surface (§3). The paths are what a denoised frame needs; a build without Open Image Denoise, or `--no-denoise`, wants `--samples 64` or more |
 | `--light-choice` | `shoot` | `power`, `reach`, `seen` | the engine's (`seen`) | what a path's one light a vertex is chosen by (`athenea:lightChoice`, §4) |
 | `--coarsest` | `shoot` | pixels | `8` | the side of the first look's cells, a power of two; the looks go on at half of it down to one pixel. A look at cells of `f` waits for `samples / f²` paths a pixel, so every look's gaussians hold as many paths. `1`: one look, when the frame is whole |
 | `--spread`, `--tolerance`, `--refine`, `--repaint` | `shoot` | | `0.5`, `0.06`, `1.5`, `0` | as `discover`'s, a disc's width in cells of the look. Half a cell is what a scene drawn without the 2D filter's compensation closes its surfaces with (below); a scene drawn with it (`--antialias`) wants `1` |

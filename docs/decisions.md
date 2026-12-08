@@ -28838,3 +28838,30 @@ with its boxes as `Cube` prims, which convert to 512 gaussians in all, gained 15
 **Not done.** No network: a table already gives six bounces' error, so a learnt cache has direction and
 position finer than a cell left to add, and no scene here that asks for them. A mesh light's emission read
 whole from a cell, where a path would weigh it against the light's own sample, was not measured in either.
+
+## `shoot`'s defaults: 16 paths a view in passes of 8, denoised (8 Dec)
+
+Until this day `shoot` took 64 paths a view in passes of 1 and left the frame as it gathered. 7 Dec's table
+compared 16, 8 and 4 paths, all denoised, and never the defaults themselves. Here they are, on the same shoot
+(Sponza with its lamps, twenty views at 960x540, 3 bounces, the light by what was seen; four views not taken,
+against the stage at 512 paths and 8 bounces, rendered again this day; one run each after a warm one, no
+thermal stop among them). Seconds are the looks of eighteen views added up -- the first holds the kernels'
+compiling, and the eleventh's line is broken in every log by another's:
+
+| paths a view, a pass | denoised | 18 views | k10 | k45 | a | b | mean |
+|---|---|---|---|---|---|---|---|
+| 64, 1 (the defaults before) | no | 175.3 s | 27.93 dB, 0.8531 | 22.57 dB, 0.6996 | 25.62 dB, 0.8067 | 23.59 dB, 0.7456 | 24.93 dB, 0.7763 |
+| 64, 8 | no | 158.8 s | 27.75 dB, 0.8520 | 22.64 dB, 0.7053 | 25.54 dB, 0.8090 | 23.69 dB, 0.7512 | 24.91 dB, 0.7794 |
+| 64, 8 | yes | 158.2 s | 28.44 dB, 0.8918 | 23.03 dB, 0.7511 | 26.26 dB, 0.8672 | 24.20 dB, 0.8116 | 25.48 dB, 0.8304 |
+| 16, 8 (the defaults now) | yes | 53.1 s | 27.55 dB, 0.8884 | 23.43 dB, 0.7547 | 25.91 dB, 0.8610 | 24.01 dB, 0.8079 | 25.23 dB, 0.8280 |
+| 8, 8 | yes | 35.3 s | 27.35 dB, 0.8841 | 23.40 dB, 0.7477 | 25.66 dB, 0.8547 | 24.07 dB, 0.8012 | 25.12 dB, 0.8219 |
+
+The denoiser is worth more than the paths: 16 paths denoised are 0.30 dB and 0.052 of SSIM over 64 as they
+gathered, in 30 % of the time, and the denoiser itself costs nothing that shows (158.2 s against 158.8).
+Sixteen is taken over eight for being what every measurement of a scene since 4 Dec was made at, 18 s of 53
+for 0.11 dB and 0.006; 64 denoised is three times the time for 0.25 dB and 0.002 more. The 16 and 8 rows are
+7 Dec's to the hundredth.
+
+**Not done.** One scene. A build without Open Image Denoise gets 16 paths as they gathered, which is under
+what it had: the manual says to ask for 64 there, and `shoot` does not look for the denoiser to choose.
+`--no-denoise` is new with this; nothing else of `shoot` changes.
