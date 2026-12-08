@@ -28388,6 +28388,30 @@ it was still under by more than 30%, the rays taking a glass for a wall;
 with the rays passing glass the lower half reads 0.99 to 1.02 in every
 eighth of its width (0.88 to 1.02 before).
 
+A hit the frame does not hold, behind the surface the frame holds at its
+pixel, is most often the far side of the piece seen there: the rook's back
+for a ray from the wall behind it. The grey of 0.35 gave that ray a third
+of the open sky where a dark marble in its own shade gives almost none,
+and the wall beside a piece kept part of the light the piece covers. Such
+a hit now takes the albedo the pixel in front of it holds (diffuse and
+glossy, `domeDiffuse` and `domeGlossy`) in the grey's place; a hit past
+the frame's edge or in front of what the frame holds keeps the grey. On
+the Reflex scene (960 x 540, against the path trace, images blurred sigma
+4):
+
+| | mean / path trace, before | after | relMSE before | after |
+|---|---|---|---|---|
+| frame | 1.014 | 0.991 | 0.0102 | 0.0086 |
+| wall (rows 0-300) | 1.033 | 0.994 | 0.0063 | 0.0039 |
+| wall beside the rook | 1.148 | 1.006 | 0.0218 | 0.0025 |
+| wall beside the knight | 1.082 | 1.043 | 0.0112 | 0.0060 |
+| lower third | 0.990 | 0.986 | 0.0158 | 0.0160 |
+
+The frame's time does not change: 46.8 ms with the setting, 35.2 ms
+without it (medians of three runs alternated, 1920 x 1080; 46.5 ms and
+35.1 ms before). The three tests keep their levels; none draws a hit
+behind a held surface, and this read has no test of its own.
+
 `test_sky_occlusion.cpp` draws a floor under an even dome with a roof 24
 across one unit above it, out of view: the roof covers 144/145 of the
 cosine-weighted sky, every ray that meets it brings 0.35 of the dome, and
@@ -28406,8 +28430,11 @@ nothing.
   mesh stops it.
 - The sky a covered ray of the diffuse light would have met is the dome's
   image at the mip a lobe of alpha 0.12 reads, four rays a texel: a lamp's
-  shadow is as soft as that, and the wall beside the rook still reads 15%
-  over the path trace (18% with the harmonics).
+  shadow is as soft as that.
+- A hit behind what the frame holds takes the albedo of the pixel in front
+  under the open sky of its side: the piece in front may be another, and
+  the hidden side's own shade is not counted. The wall beside the knight
+  still reads 4% over the path trace.
 - One direction of a glossy lobe a pixel, twenty-five gathered; between
   alpha 0.35 and 0.7 the lobe mixes them with the diffuse lobe's
   correction.

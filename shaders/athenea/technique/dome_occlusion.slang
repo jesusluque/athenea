@@ -11,7 +11,8 @@
 //   nothing            the sky was already counted: no change
 //   a surface on screen what the frame shaded there takes the sky's place
 //                       along that ray (one bounce, from the frame itself)
-//   a surface elsewhere a grey lit by the sky from where the ray came
+//   a surface elsewhere a grey lit by the sky from where the ray came; behind
+//                       what the frame holds, that pixel's albedo for the grey
 //
 // -- and what the frame added for the domes' diffuse light is corrected by
 // the mean of those differences, gathered over the texels around a pixel
@@ -182,6 +183,14 @@ float3 skyMet(float3 hit, float3 d, float scale) {
             }
         } else if (inside && gap < 0.02 * hv.z + 2.0e-3 * scale) {
             return colour[index].rgb;
+        }
+        // Behind what the frame holds there: most often the far side of the
+        // piece itself, so the piece's own albedo stands for the grey.
+        if (inside && hv.z > depth[index]) {
+            const float4 before = domeDiffuse.Load(there);
+            if (before.w > 0.0) {
+                return (before.rgb + domeGlossy.Load(there).rgb) * skyIrradiance(-d) * (1.0 / kSkyPi);
+            }
         }
     }
     return kSkyUnseen * skyIrradiance(-d) * (1.0 / kSkyPi);
