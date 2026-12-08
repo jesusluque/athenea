@@ -159,7 +159,7 @@ float skyNoise(float2 p) {
 /// What a ray along d brings from the surface it met at `hit`: what the frame
 /// shaded there where the frame holds it, a grey under the sky of the ray's
 /// side where it does not.
-float3 skyMet(float3 hit, float3 d, float scale) {
+float3 skyMet(float3 hit, float3 d, float scale, float3 n, float3 back) {
     const float3 hv = skyApply(hit, 1.0);
     if (hv.z > camera.nearZ) {
         const float over = camera.orthographic != 0 ? 1.0 : hv.z;
@@ -189,7 +189,14 @@ float3 skyMet(float3 hit, float3 d, float scale) {
         if (inside && hv.z > depth[index]) {
             const float4 before = domeDiffuse.Load(there);
             if (before.w > 0.0) {
-                return (before.rgb + domeGlossy.Load(there).rgb) * skyIrradiance(-d) * (1.0 / kSkyPi);
+                // That side faces back along the ray, and the surface the
+                // ray left lies before it: as a plane, it covers (1 + cos) / 2
+                // of what the side sees by the cosine, the ray's own cosine,
+                // and gives it what the frame shaded where the ray left; the
+                // sky has the rest.
+                const float covered = 0.5 * (1.0 + saturate(dot(n, d)));
+                return (before.rgb + domeGlossy.Load(there).rgb) *
+                       lerp(skyIrradiance(-d) * (1.0 / kSkyPi), back, covered);
             }
         }
     }
@@ -198,8 +205,8 @@ float3 skyMet(float3 hit, float3 d, float scale) {
 
 /// What a ray brings: the sky where it escaped, what it met where it did
 /// not, through the glass it passed.
-float3 through0(bool met, float3 hit, float3 d, float scale, float3 through, float3 sky) {
-    return through * (met ? skyMet(hit, d, scale) : sky);
+float3 through0(bool met, float3 hit, float3 d, float scale, float3 through, float3 sky, float3 n, float3 back) {
+    return through * (met ? skyMet(hit, d, scale, n, back) : sky);
 }
 
 /// Whether a ray from p along d meets a mesh that stops it, and where; and
@@ -259,6 +266,7 @@ void skyTrace(uint3 tid: SV_DispatchThreadID) {
     const float4 at = domePoint.Load(texel);
     const float3 p = at.xyz;
     const float3 n = skyNormalOf(at);
+    const float3 back = colour[uint(texel.y) * camera.width + uint(texel.x)].rgb;
     const float3 up = abs(n.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
     const float3 tx = normalize(cross(up, n));
     const float3 ty = cross(n, tx);
@@ -276,7 +284,7 @@ void skyTrace(uint3 tid: SV_DispatchThreadID) {
         float3 through;
         const float3 sky = skySeen(d);
         // Through glass alone the sky comes tinted; past it, what was met does.
-        sum += through0(skyRay(p, n, d, scale, hit, through), hit, d, scale, through, sky) - sky;
+        sum += through0(skyRay(p, n, d, scale, hit, through), hit, d, scale, through, sky, n, back) - sky;
     }
     skyDelta[tid.xy] = float4(sum / float(kSkyRays), 1.0);
     skyAt[tid.xy] = at;
@@ -332,7 +340,7 @@ void skyMirror(uint3 tid: SV_DispatchThreadID) {
         skyMirrored[tid.xy] = float4(0.0, 0.0, 0.0, 0.5);
         return;
     }
-    skyMirrored[tid.xy] = float4(through0(met, hit, d, scale, through, skyGloss.Load(texel).rgb), 1.0);
+    skyMirrored[tid.xy] = float4(through0(met, hit, d, scale, through, skyGloss.Load(texel).rgb, n, colour[uint(texel.y) * camera.width + uint(texel.x)].rgb), 1.0);
 }
 
 [shader("compute")]

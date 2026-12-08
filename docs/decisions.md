@@ -28445,19 +28445,34 @@ nothing.
 - No accumulation over frames: the rays are filtered in space only.
 - A device without hardware ray tracing draws as without the setting.
 
-**A test of the hidden face's albedo** (`test_sky_occlusion.cpp`, the fourth
-case). A wall across the view and before it, on the view's axis, a box a
-unit deep: its back and its sides the eye does not see, and all of them
-lie behind the front face the frame holds. The wall beside the box reads
-0.1800 in the open, and beside a box white 0.1800, of half albedo 0.1661,
-black 0.1522: all the box covers given back by a white one, and linear in
-the albedo, where the grey alone would give the three the same wall.
+**A hidden side lit by what it faces** (`skyMet`). A hit behind what the
+frame holds took that pixel's albedo under the open sky of its side. The
+side faces back along the ray, and the surface the ray left lies before
+it: taken as a plane, that surface covers (1 + cos) / 2 of what the side
+sees by the cosine, cos being the ray's own at the surface it left, and
+gives the side what the frame shaded there; the sky has the rest.
 
-With the box's side on the view's axis instead -- a face seen exactly edge
-on -- the white box gave back 0.78 of what it covers (0.1731, 0.1608,
-0.1485): that face is in no pixel, the pixels its hits fall in hold the
-wall behind it, and a hit before what the frame holds is a surface unseen,
-the grey. Not done: an albedo for such a face.
+The test's stage (`test_sky_occlusion.cpp`, the fourth case: a wall across
+the view and before it, on the view's axis, a box a unit deep whose back
+and sides lie behind the front face the frame holds), the wall beside the
+box over the open wall:
+
+| box | path traced (2048 paths, 6 bounces) | under the open sky | by what it faces |
+|---|---|---|---|
+| white | 0.907 | 1.000 | 0.889 |
+| half albedo | 0.877 | 0.923 | 0.867 |
+| black | 0.847 | 0.846 | 0.844 |
+
+The Reflex scene against its path trace (960 x 540, blurred sigma 4; mean
+and relative MSE, before and after): the wall beside the knight 1.043 to
+1.017 and 0.0060 to 0.0041; the wall beside the rook 1.006 to 0.964 and
+0.0025 to 0.0025; the wall 0.994 to 0.977; the frame 0.991 to 0.982 and
+0.0086 to 0.0087. The frame's time is the same (47.3 ms, 1920 x 1080,
+median of three runs; 46.8 ms before). Not done: the wall beside the rook,
+now 3.6% under where it was level -- the level it had came from a hidden
+side too bright; a face seen exactly edge on, which is in no pixel and
+takes the grey (with the box's side on the view's axis the wall read
+0.1731, 0.1608 and 0.1485 under the earlier rule).
 
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 

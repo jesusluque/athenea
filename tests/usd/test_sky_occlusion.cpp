@@ -221,11 +221,13 @@ TEST_CASE("a roof of glass takes from a floor what its face reflects, on the ras
     CHECK(glazed / open == Catch::Approx(1.0 / 145.0 + 144.0 / 145.0 * 0.96).epsilon(0.02));
 }
 
-// A RAY THAT ENDS BEHIND WHAT THE FRAME HOLDS takes that pixel's albedo under
-// the sky, not the grey of a surface unseen: the wall beside a box sees the
-// box's back face, which the eye does not. Under an even dome a white box
-// gives the wall back all it covers, a black one none of it, and one of
-// half albedo half; the grey alone would give the three the same wall.
+// A RAY THAT ENDS BEHIND WHAT THE FRAME HOLDS takes that pixel's albedo, lit
+// by the sky its side sees past the surface the ray left and by that surface
+// for the rest, not the grey of a surface unseen: the wall beside a box sees
+// the box's back face, which the eye does not. The path tracer gives the
+// wall 0.907 of the open wall beside a white box, 0.877 beside one of half
+// albedo and 0.847 beside a black one (2048 paths, 6 bounces); the grey
+// alone would give the three the same wall.
 TEST_CASE("a face the eye does not see gives the sky back by its albedo, on the raster route",
           "[usd][gpu][mesh][raster][dome][sky]") {
     ATHENEA_REQUIRE_GPU(gpu);
@@ -240,11 +242,9 @@ TEST_CASE("a face the eye does not see gives the sky back by its albedo, on the 
     std::printf("  the wall in the open %.4f; beside a box white %.4f, of half albedo %.4f, black %.4f\n", open, white,
                 half, black);
     REQUIRE(open > 0.05);
-    // Every face the eye does not see lies behind the front face in the
-    // frame (the box is on the view's axis), so the white box gives back all
-    // it covers; the grey of a surface unseen would give 0.35 whatever the
-    // box's colour, and the three walls would be one.
-    CHECK(white == Catch::Approx(open).epsilon(0.01));
-    CHECK(black < 0.9 * open);
-    CHECK(half == Catch::Approx(0.5 * (white + black)).epsilon(0.02));
+    CHECK(white / open == Catch::Approx(0.907).epsilon(0.03));
+    CHECK(half / open == Catch::Approx(0.877).epsilon(0.03));
+    CHECK(black / open == Catch::Approx(0.847).epsilon(0.03));
+    CHECK(white > half);
+    CHECK(half > black);
 }
