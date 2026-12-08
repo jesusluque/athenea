@@ -110,9 +110,9 @@ double floorLevel(test::Gpu* gpu, const fs::path& path, bool occluded) {
     return stats->mean[1];
 }
 
-/// A wall across the view, four units from the eye, and before it a box a
-/// unit deep whose back face the eye does not see: that face stands half a
-/// unit from the wall, behind the front face the frame holds.
+/// A wall across the view, four units from the eye, and before it, on the
+/// view's axis, a box a unit deep: its back and its sides the eye does not
+/// see, and all of them lie behind the front face the frame holds.
 fs::path wallStage(const std::string& name, bool box, float albedo) {
     const fs::path dir = fs::temp_directory_path() / "athenea-tests" / "sky_occlusion";
     fs::create_directories(dir);
@@ -126,7 +126,7 @@ fs::path wallStage(const std::string& name, bool box, float albedo) {
            "    uniform token subdivisionScheme = \"none\"\n    uniform bool doubleSided = 1\n}\n";
     if (box) {
         out << "def Cube \"Box\"\n{\n    double size = 1\n"
-               "    double3 xformOp:translate = (-0.3, 0, -3)\n    float3 xformOp:scale = (0.6, 0.8, 1)\n"
+               "    double3 xformOp:translate = (0, 0, -3)\n    float3 xformOp:scale = (0.6, 0.8, 1)\n"
                "    uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:scale\"]\n"
                "    rel material:binding = </Paint>\n}\n"
                "def Material \"Paint\"\n{\n"
@@ -144,8 +144,8 @@ fs::path wallStage(const std::string& name, bool box, float albedo) {
     return path;
 }
 
-/// The wall beside the box: the frame's right of the box, the middle third of
-/// its height.
+/// The wall beside the box: the frame's right edge, the middle third of its
+/// height.
 double wallLevel(test::Gpu* gpu, const fs::path& path, bool occluded) {
     auto renderer = usd::StageRenderer::open(path);
     if (!renderer) FAIL(renderer.error().toString());
@@ -157,8 +157,8 @@ double wallLevel(test::Gpu* gpu, const fs::path& path, bool occluded) {
     desc.elementBytes = 16;
     auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
     REQUIRE(made);
-    auto stats = render::imageStats(*gpu->library, *made, kWidth, kHeight, 11 * kWidth / 20, kHeight / 3,
-                                    14 * kWidth / 20, 2 * kHeight / 3);
+    auto stats = render::imageStats(*gpu->library, *made, kWidth, kHeight, 16 * kWidth / 20, kHeight / 3,
+                                    19 * kWidth / 20, 2 * kHeight / 3);
     REQUIRE(stats);
     return stats->mean[1];
 }
@@ -240,11 +240,11 @@ TEST_CASE("a face the eye does not see gives the sky back by its albedo, on the 
     std::printf("  the wall in the open %.4f; beside a box white %.4f, of half albedo %.4f, black %.4f\n", open, white,
                 half, black);
     REQUIRE(open > 0.05);
-    // The white box gives back most of what it covers and not all (0.78 of
-    // it, measured): the grey of a surface unseen would give 0.35 whatever
-    // the box's colour, and the three walls would be one.
-    CHECK(white <= 1.01 * open);
+    // Every face the eye does not see lies behind the front face in the
+    // frame (the box is on the view's axis), so the white box gives back all
+    // it covers; the grey of a surface unseen would give 0.35 whatever the
+    // box's colour, and the three walls would be one.
+    CHECK(white == Catch::Approx(open).epsilon(0.01));
     CHECK(black < 0.9 * open);
-    CHECK(white - black > 0.6 * (open - black));
     CHECK(half == Catch::Approx(0.5 * (white + black)).epsilon(0.02));
 }

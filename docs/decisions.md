@@ -28446,14 +28446,18 @@ nothing.
 - A device without hardware ray tracing draws as without the setting.
 
 **A test of the hidden face's albedo** (`test_sky_occlusion.cpp`, the fourth
-case). A wall across the view and before it a box a unit deep, whose back
-face stands half a unit from the wall and behind the front face the frame
-holds. The wall beside the box reads 0.1800 in the open, and beside a box
-white 0.1731, of half albedo 0.1608, black 0.1485: linear in the albedo to
-the fourth figure, where the grey alone would give the three the same
-wall. Not done: the white box gives back 0.78 of the sky it covers and not
-all of it; which of the rays that meet it take less (the faces seen edge
-on, the pixels at its outline) was not looked into.
+case). A wall across the view and before it, on the view's axis, a box a
+unit deep: its back and its sides the eye does not see, and all of them
+lie behind the front face the frame holds. The wall beside the box reads
+0.1800 in the open, and beside a box white 0.1800, of half albedo 0.1661,
+black 0.1522: all the box covers given back by a white one, and linear in
+the albedo, where the grey alone would give the three the same wall.
+
+With the box's side on the view's axis instead -- a face seen exactly edge
+on -- the white box gave back 0.78 of what it covers (0.1731, 0.1608,
+0.1485): that face is in no pixel, the pixels its hits fall in hold the
+wall behind it, and a hit before what the frame holds is a surface unseen,
+the grey. Not done: an albedo for such a face.
 
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 
