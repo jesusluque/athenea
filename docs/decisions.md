@@ -28474,6 +28474,33 @@ side too bright; a face seen exactly edge on, which is in no pixel and
 takes the grey (with the box's side on the view's axis the wall read
 0.1731, 0.1608 and 0.1485 under the earlier rule).
 
+**A met surface taken to stand in the same corner: tried, not kept** (9
+Dec). What a ray meets is read from the frame as the open sky lit it, its
+own covered sky not counted, and the Reflex scene's worst region is one of
+those: the far floor between the pawn and the knight, 1.785 of the path
+trace without the setting and 1.132 with it. The rule tried takes a met
+surface to keep the part r of its light this point keeps, r open = escaped
++ r returned, for all that is met or for what is met within a reach
+(weight exp(-distance / (k x distance to the eye))). Mean over the path
+trace's, 960 x 540 (`regions.py`):
+
+| region | as it is | k = 0.03 | k = 0.1 | all that is met |
+|---|---|---|---|---|
+| far floor, pawn to knight | 1.132 | 1.113 | 1.075 | 1.008 |
+| wall low, pawn to knight | 1.023 | 1.012 | 0.992 | 0.953 |
+| wall beside the knight | 1.017 | 1.006 | 0.984 | 0.937 |
+| wall beside the rook | 0.964 | 0.953 | 0.932 | 0.877 |
+| far floor, left | 0.969 | 0.961 | 0.943 | 0.906 |
+| far floor, right of the knight | 0.993 | 0.985 | 0.967 | 0.932 |
+| open wall, middle | 0.950 | 0.949 | 0.948 | 0.941 |
+| frame | 0.982 | 0.979 | 0.973 | 0.955 |
+
+It lowers every corner by the same share, the ones already under the path
+trace with the one over it: the far floor on the left and the wall beside
+the rook lose what the floor between the pieces gains. The floor between
+the pawn and the knight is over for a reason the others do not share, not
+found; the open wall's middle reads 5% under with or without the rule.
+
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 
 A bake's "traced in" held the stage's opening and its first frame, so 64
