@@ -110,6 +110,59 @@ double floorLevel(test::Gpu* gpu, const fs::path& path, bool occluded) {
     return stats->mean[1];
 }
 
+/// A wall across the view, four units from the eye, and before it a box a
+/// unit deep whose back face the eye does not see: that face stands half a
+/// unit from the wall, behind the front face the frame holds.
+fs::path wallStage(const std::string& name, bool box, float albedo) {
+    const fs::path dir = fs::temp_directory_path() / "athenea-tests" / "sky_occlusion";
+    fs::create_directories(dir);
+    const fs::path path = dir / name;
+    std::ofstream out(path);
+    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+           "def DomeLight \"Sky\"\n{\n    float inputs:intensity = 1\n}\n"
+           "def Mesh \"Wall\"\n{\n"
+           "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+           "    point3f[] points = [(-20, -20, -4), (20, -20, -4), (20, 20, -4), (-20, 20, -4)]\n"
+           "    uniform token subdivisionScheme = \"none\"\n    uniform bool doubleSided = 1\n}\n";
+    if (box) {
+        out << "def Cube \"Box\"\n{\n    double size = 1\n"
+               "    double3 xformOp:translate = (-0.3, 0, -3)\n    float3 xformOp:scale = (0.6, 0.8, 1)\n"
+               "    uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:scale\"]\n"
+               "    rel material:binding = </Paint>\n}\n"
+               "def Material \"Paint\"\n{\n"
+               "    token outputs:surface.connect = </Paint/Surface.outputs:surface>\n"
+               "    def Shader \"Surface\"\n    {\n"
+               "        uniform token info:id = \"UsdPreviewSurface\"\n"
+               "        color3f inputs:diffuseColor = (" << albedo << ", " << albedo << ", " << albedo << ")\n"
+               "        float inputs:roughness = 1\n"
+               "        token outputs:surface\n    }\n}\n";
+    }
+    out << "def Camera \"Camera\"\n{\n"
+           "    float focalLength = 50\n"
+           "    float horizontalAperture = 24.576\n    float verticalAperture = 18.432\n"
+           "    float2 clippingRange = (0.05, 1000)\n}\n";
+    return path;
+}
+
+/// The wall beside the box: the frame's right of the box, the middle third of
+/// its height.
+double wallLevel(test::Gpu* gpu, const fs::path& path, bool occluded) {
+    auto renderer = usd::StageRenderer::open(path);
+    if (!renderer) FAIL(renderer.error().toString());
+    (*renderer)->setSkyOcclusion(occluded);
+    auto image = (*renderer)->render("/Camera", 0.0, kWidth, kHeight, "raster");
+    if (!image) FAIL(image.error().toString());
+    gpu::BufferDesc desc;
+    desc.bytes = image->rgba.size() * sizeof(float);
+    desc.elementBytes = 16;
+    auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
+    REQUIRE(made);
+    auto stats = render::imageStats(*gpu->library, *made, kWidth, kHeight, 11 * kWidth / 20, kHeight / 3,
+                                    14 * kWidth / 20, 2 * kHeight / 3);
+    REQUIRE(stats);
+    return stats->mean[1];
+}
+
 }   // namespace
 
 TEST_CASE("a roof takes from a floor the sky it covers, on the raster route", "[usd][gpu][mesh][raster][dome][sky]") {
@@ -166,4 +219,32 @@ TEST_CASE("a roof of glass takes from a floor what its face reflects, on the ras
                 glazed / open);
     REQUIRE(open > 0.05);
     CHECK(glazed / open == Catch::Approx(1.0 / 145.0 + 144.0 / 145.0 * 0.96).epsilon(0.02));
+}
+
+// A RAY THAT ENDS BEHIND WHAT THE FRAME HOLDS takes that pixel's albedo under
+// the sky, not the grey of a surface unseen: the wall beside a box sees the
+// box's back face, which the eye does not. Under an even dome a white box
+// gives the wall back all it covers, a black one none of it, and one of
+// half albedo half; the grey alone would give the three the same wall.
+TEST_CASE("a face the eye does not see gives the sky back by its albedo, on the raster route",
+          "[usd][gpu][mesh][raster][dome][sky]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const gpu::Caps& caps = gpu->device->caps();
+    if (!caps.rasterization || !caps.rayQuery || !caps.accelerationStructure) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const double open = wallLevel(gpu, wallStage("wall_open.usda", false, 1.0F), true);
+    const double white = wallLevel(gpu, wallStage("wall_white.usda", true, 1.0F), true);
+    const double half = wallLevel(gpu, wallStage("wall_half.usda", true, 0.5F), true);
+    const double black = wallLevel(gpu, wallStage("wall_black.usda", true, 0.0F), true);
+    std::printf("  the wall in the open %.4f; beside a box white %.4f, of half albedo %.4f, black %.4f\n", open, white,
+                half, black);
+    REQUIRE(open > 0.05);
+    // The white box gives back most of what it covers and not all (0.78 of
+    // it, measured): the grey of a surface unseen would give 0.35 whatever
+    // the box's colour, and the three walls would be one.
+    CHECK(white <= 1.01 * open);
+    CHECK(black < 0.9 * open);
+    CHECK(white - black > 0.6 * (open - black));
+    CHECK(half == Catch::Approx(0.5 * (white + black)).epsilon(0.02));
 }

@@ -28445,6 +28445,16 @@ nothing.
 - No accumulation over frames: the rays are filtered in space only.
 - A device without hardware ray tracing draws as without the setting.
 
+**A test of the hidden face's albedo** (`test_sky_occlusion.cpp`, the fourth
+case). A wall across the view and before it a box a unit deep, whose back
+face stands half a unit from the wall and behind the front face the frame
+holds. The wall beside the box reads 0.1800 in the open, and beside a box
+white 0.1731, of half albedo 0.1608, black 0.1485: linear in the albedo to
+the fourth figure, where the grey alone would give the three the same
+wall. Not done: the white box gives back 0.78 of the sky it covers and not
+all of it; which of the rays that meet it take less (the faces seen edge
+on, the pixels at its outline) was not looked into.
+
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 
 A bake's "traced in" held the stage's opening and its first frame, so 64
