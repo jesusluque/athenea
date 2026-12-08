@@ -28322,6 +28322,22 @@ along the normal (2R / (1 + R) for a thin wall), read from the row as
 `glassPasses` reads it. The kernel takes the instances' records and the
 materials' rows for that, and evaluates no material.
 
+What a covered ray of the diffuse light takes away is the dome's own image
+along it (`skySeen`: each prepared dome's texture at the mip a lobe of GGX
+alpha 0.12 reads, by the light's emission), not the harmonics' radiance
+there. The harmonics give the irradiance of the open sky, and over the
+cosine the image's mean is that irradiance, so nothing changes where no ray
+is covered; but they hold none of a window's or a lamp's place in the sky,
+and a piece standing between a wall and a lamp took from it the sky's mean
+only. On the Reflex scene (the autoshop image, 960 x 540, against the path
+trace, images blurred sigma 4): the wall beside the rook from 1.176 of the
+path trace's luminance to 1.148 and its relative MSE from 0.031 to 0.022;
+beside the knight 1.104 to 1.082 and 0.016 to 0.011; the frame 1.030 to
+1.014 and 0.0112 to 0.0102. The frame's time does not change: 46.5 ms
+either way, 35.1 ms without the setting (medians of three runs alternated,
+1920 x 1080). An even dome without an image reads its emission, and the
+three tests keep their levels (0.353, 0.350, 0.959).
+
 The mirror rays are gathered over neighbours for two reasons. One ray a
 pixel on a curved mirror reads one texel of a fine pattern, and the gold
 band of the rook showed the floor's checker as grain. And the mean is of
@@ -28388,9 +28404,10 @@ nothing.
   normal and by its instance's row: no bend, no light gathered under a
   ball (the path trace's caustic), and a GeomSubset of glass on an opaque
   mesh stops it.
-- The sky a ray would have met is the harmonics': a bright part of the
-  dome casts no shadow of its own (the wall beside the rook and the knight
-  reads over the path trace).
+- The sky a covered ray of the diffuse light would have met is the dome's
+  image at the mip a lobe of alpha 0.12 reads, four rays a texel: a lamp's
+  shadow is as soft as that, and the wall beside the rook still reads 15%
+  over the path trace (18% with the harmonics).
 - One direction of a glossy lobe a pixel, twenty-five gathered; between
   alpha 0.35 and 0.7 the lobe mixes them with the diffuse lobe's
   correction.

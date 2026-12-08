@@ -22,6 +22,7 @@
 // one takes the correction gathered for the diffuse light, its lobe being
 // near as wide; between the two, a mix by the roughness.
 module dome_occlusion;
+import athenea.light.lights_image;
 import athenea.light.environment;
 import athenea.technique.camera;
 import athenea.common.octahedral;
@@ -45,6 +46,8 @@ struct SkyMaterial {
     uint pad0;   // a transmitting row's tint, three bytes, and its index over 1 to 4 in the fourth
 };
 StructuredBuffer<InstanceRecord> instances;
+StructuredBuffer<LightRecord>    lights;
+uniform uint                     lightCount;
 StructuredBuffer<SkyMaterial>    materials;
 Texture2D<float4>            domeDiffuse;   // (diffuse albedo, coverage)
 Texture2D<float4>            domeGlossy;    // (glossy albedo, GGX alpha)
@@ -71,6 +74,7 @@ static const float kSkyRough = 0.7;      // and from which it is the diffuse lig
 static const uint  kSkyGlassShadow = 16u;  // kMaterialGlassShadow: a ray passes it, tinted
 static const uint  kSkyThinGlass = 32u;    // kMaterialThinGlass: one face is the whole glass
 static const uint  kSkyGlassFaces = 6;     // faces of glass a ray passes before the next stops it
+static const float kSkySeen = 0.12;      // GGX alpha as wide as the sky a covered ray is read over
 static const float kSkyPi = 3.14159265358979;
 
 float3 skyApply(float3 x, float w) {
@@ -95,6 +99,42 @@ float3 skyRadiance(float3 d) {
         }
     }
     return max(sum, float3(0.0));
+}
+
+/// The sky a ray along d would have brought: every prepared dome's own
+/// image there, at the mip a lobe kSkySeen wide reads. The harmonics the
+/// diffuse light was taken from hold none of a window's or a lamp's place in
+/// the sky, and what a surface loses when one is covered is that place's
+/// radiance: over the cosine the image's mean is the harmonics' irradiance,
+/// so the two agree where nothing is covered.
+float3 skySeen(float3 d) {
+    float3 sum = float3(0.0);
+    for (uint k = 0; k < lightCount; ++k) {
+        const LightRecord l = lights[k];
+        if (l.kind != kLightDome) {
+            continue;
+        }
+        bool prepared = false;
+        for (uint r = 0; r < kSkyRows && !prepared; ++r) {
+            prepared = uint(domeLighting.Load(int3(11, int(r), 0)).x + 0.5) == k + 1u;
+        }
+        if (!prepared) {
+            continue;
+        }
+        float3 image = float3(1.0);
+        if (l.texture != 0xFFFFFFFFu) {
+            const TextureRecord record = gTextures.records[l.texture];
+            if ((record.flags & 1u) != 0u) {
+                const float side = sqrt(max(record.width * record.height, 1.0));
+                const float top = ceil(log2(max(max(record.width, record.height), 1.0)));
+                image = gTextures.textures[record.slot]
+                            .SampleLevel(gTextures.samplers[l.sampler], domeUv(l, d), clamp(log2(kSkySeen * side), 0.0, top))
+                            .rgb;
+            }
+        }
+        sum += lightEmission(l) * image;
+    }
+    return sum;
 }
 
 float3 skyIrradiance(float3 n) {
@@ -225,7 +265,7 @@ void skyTrace(uint3 tid: SV_DispatchThreadID) {
         const float3 d = normalize(tx * (radius * cos(phi)) + ty * (radius * sin(phi)) + n * sqrt(max(1.0 - u, 0.0)));
         float3 hit;
         float3 through;
-        const float3 sky = skyRadiance(d);
+        const float3 sky = skySeen(d);
         // Through glass alone the sky comes tinted; past it, what was met does.
         sum += through0(skyRay(p, n, d, scale, hit, through), hit, d, scale, through, sky) - sky;
     }

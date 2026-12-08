@@ -3279,7 +3279,14 @@ Result<void> MaterialShading::shade(gpu::CommandBatch& batch, const VisibilityTa
                 cursor["materials"].setBinding(frame.records->rhi());
                 cursor["domeLighting"].setBinding(frame.domeLighting);
             };
-            skyTrace_->dispatch(batch, {skyWidth, skyHeight, 1}, traced);
+            // The rays a surface's diffuse light is covered along read the
+            // domes' own images.
+            const auto seen = [&](rhi::ShaderCursor cursor) {
+                traced(cursor);
+                frame.lights->bind(cursor);
+                frame.textures->bind(cursor["gTextures"]);
+            };
+            skyTrace_->dispatch(batch, {skyWidth, skyHeight, 1}, seen);
             skyMirror_->dispatch(batch, {targets.width, targets.height, 1}, traced);
             skyApply_->dispatch(batch, {targets.width, targets.height, 1}, common);
         }
