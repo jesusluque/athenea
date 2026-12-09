@@ -585,6 +585,9 @@ public:
     /// Whether a dome is drawn behind the frame (true) or its pixels are left
     /// transparent (false); either way the dome lights what the frame holds.
     void setScreenSpaceReflections(bool on);
+    /// athenea:skyOcclusion: the domes read prefiltered take a few rays to
+    /// what stands over a surface (raster).
+    void setSkyOcclusion(bool on);
     /// Screen-space refraction (`athenea:screenSpaceRefraction`): on the
     /// raster route, a transmitting mesh shows the frame drawn without it,
     /// bent at its two faces, in place of the domes alone.
@@ -818,6 +821,7 @@ private:
     std::optional<scene::CloudLoader>         loader_;
     std::optional<render::TileRasterizer>     rasterizer_;
     std::optional<render::TileRasterizer>     glassSplats_;   ///< the splats drawn alone, for the glass to bend
+    std::optional<render::TileRasterizer>     glassSplatsWide_;   ///< and over the guard band's meshes
     std::optional<render::PointRasterizer>    pointRasterizer_;
     std::optional<render::GaussianRayTracer>  rayTracer_;   ///< made on first use
     std::optional<lod::CutSelector>           cutter_;      ///< made on first use
@@ -1004,6 +1008,7 @@ private:
     std::atomic<float>                        rayMargin_{1.0e-3F};
     std::atomic<bool>                         domeVisible_{true};
     std::atomic<bool>                         screenSpaceReflections_{false};
+    std::atomic<bool>                         skyOcclusion_{false};
     std::atomic<bool>                         screenSpaceRefraction_{false};
     std::atomic<uint32_t>                     meshAntialias_{0};
     std::atomic<bool>                         transferIndirect_{true};
@@ -1170,6 +1175,8 @@ private:
     std::map<std::string, float>               emissionLevels_;   ///< setEmissionLevels', under guard_
     bool                                       meshLightSetsSaid_ = false;
     std::vector<bool>                          materialRowEmits_;   ///< by row: kMaterialEmits
+    std::vector<bool>                          materialRowTransmits_;   ///< by row: kMaterialTransmits
+    uint32_t                                   glassUses_ = 0;   ///< the frame's meshes and subsets drawn with such a row
     EmissiveKey                                emissiveKey_;
     std::optional<gpu::ComputeKernel>          domeGroups_;     ///< the domes' background in their groups' planes
     std::optional<gpu::ComputeKernel>          groupsScaled_;   ///< the path tracer's group means, copied out
@@ -1209,6 +1216,9 @@ private:
     /// transmits, and a solid glass's back faces alone; and the first, shaded.
     technique::VisibilityTargets              glassBehindVisibility_;
     technique::VisibilityTargets              glassExitVisibility_;
+    technique::VisibilityTargets              glassWideEntry_;      ///< the guard band's nearest glass
+    technique::VisibilityTargets              glassPastEntry_;      ///< the farthest glass's near faces
+    technique::VisibilityTargets              glassPastExit_;       ///< and its far side
     technique::VisibilityTargets              glassBehindMasked_;   ///< the behind ids under the glass alone (maskGlass)
     technique::VisibilityTargets              glassWideVisibility_; ///< the guard band: behind, wider and smaller
     FrameCounters                             counters_;
@@ -1256,6 +1266,7 @@ private:
     render::RenderTargets                     glassBehindLayer_;
     render::RenderTargets                     glassWideLayer_;
     render::RenderTargets                     glassSplatLayer_;
+    render::RenderTargets                     glassSplatWideLayer_;
     render::RenderTargets                     opaqueLayer_;
 };
 

@@ -769,6 +769,7 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--no-antialias` | flag | antialias on | |
 | `--no-cloud-shadows` | flag | cloud shadows on | |
 | `--no-dome-prefilter` | flag | prefiltered | raster: a dome lights a mesh by one sample a pixel and a shadow ray |
+| `--sky-occlusion` | flag | off | raster: `athenea:skyOcclusion` |
 | `--screen-space-reflections` | flag | off | raster: `athenea:screenSpaceReflections` |
 | `--screen-space-refraction` | flag | off | raster: `athenea:screenSpaceRefraction` |
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, samples a pixel the meshes' edges are resolved from; 0 is one sample a pixel |
@@ -2413,6 +2414,7 @@ found and does not.
 | `athenea:splatShadows` | bool | `false` | rt: a relit cloud shadows itself |
 | `athenea:cloudShadows` | bool | `true` | a cloud's transmittance map at each light |
 | `athenea:domePrefiltered` | bool | `true` | raster: a dome lights a mesh prefiltered, no sample and no ray |
+| `athenea:skyOcclusion` | bool | `false` | raster: a prefiltered dome's diffuse light is occluded by four rays a half-resolution texel, and a ray that hits brings the light of what it met; a glossy lobe of GGX alpha under 0.7 sends one ray a pixel in a direction drawn from the lobe; a ray passes clear glass, tinted; needs hardware ray tracing and `athenea:domePrefiltered` |
 | `athenea:cloudShadowResolution` | int | `1024` | texels a side, per light |
 | `athenea:cloudShadowTerms` | int | `0` | 1 is the total; 3, 5, 7 add Fourier pairs; 0 lets what receives decide |
 | `athenea:cloudShadowDensity` | float | `1.0` | multiplier on the cloud's optical depth |

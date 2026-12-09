@@ -48,10 +48,12 @@ public:
     /// Every instance of `scene` into `targets` (sized to width x height).
     /// With `cutouts`, a generated pass draws instead: every fragment asks its
     /// material whether it is there, and the one behind a hole is drawn as
-    /// the depth test always drew it.
+    /// the depth test always drew it. `farthest` (cutouts only) keeps the
+    /// surface farthest from the eye instead of the nearest.
     [[nodiscard]] Result<void> render(gpu::CommandBatch& batch, const world::GpuScene& scene,
                                       const render::Projection& projection, uint32_t width, uint32_t height,
-                                      VisibilityTargets& targets, const MaterialFrame* cutouts = nullptr);
+                                      VisibilityTargets& targets, const MaterialFrame* cutouts = nullptr,
+                                      bool farthest = false);
 
 private:
     [[nodiscard]] Result<void> ensureCutout(const MaterialPrograms& programs);
@@ -60,6 +62,8 @@ private:
     gpu::Device*      device_ = nullptr;
     gpu::RasterKernel pass_;
     gpu::RasterKernel cutout_;
+    gpu::RasterKernel cutoutFarthest_;   ///< the same with the depth test turned round
+    std::string       cutoutFarthestModule_;
     std::string       cutoutModule_;
 };
 

@@ -32,7 +32,7 @@ import athenea.common.octahedral;
 
 struct DomeShadeParams {
     uint  clouds;      ///< 1: the cloud shadow map is bound
-    uint  pad0;
+    uint  keepGloss;   ///< 1: the sky the glossy lobes took is left in domeSkyGloss
     uint  pad1;
     uint  pad2;
 };
@@ -60,6 +60,10 @@ Texture2D<float4>                   domeLighting;
 Texture2DArray<float>               cloudShadow;
 Texture2DArray<float>               cloudShadowChain;
 RWStructuredBuffer<float4>          colour;
+/// The sky every prepared dome gave a pixel's glossy lobes, before their
+/// albedo: what athenea:skyOcclusion takes back where a mesh stands in the
+/// mirror's way (dome_occlusion.slang). Written where params.keepGloss.
+RWTexture2D<float4>                 domeSkyGloss;
 RWStructuredBuffer<float4>          groupColour;   // groupCount planes, a pixel each
 uniform uint                        groupCount;
 
@@ -222,6 +226,7 @@ void domeShade(uint3 tid: SV_DispatchThreadID) {
     const uint pixels = camera.width * camera.height;
     const uint index = tid.y * camera.width + tid.x;
     float3 sum = float3(0.0);
+    float3 gloss = float3(0.0);
     for (uint k = 0; k < lightCount; ++k) {
         const LightRecord light = lights[k];
         if (light.kind != kLightDome) {
@@ -261,7 +266,9 @@ void domeShade(uint3 tid: SV_DispatchThreadID) {
             const float alpha = glossy.w;
             const float through =
                 casts ? domeCloudThrough(p, dx, dy, domeSlotNearest(mirror), max(alpha, 0.05)) : 1.0;
-            arrived += glossy.rgb * domeSkyBlurred(light, mirror, alpha) * through;
+            const float3 sky = domeSkyBlurred(light, mirror, alpha) * through;
+            arrived += glossy.rgb * sky;
+            gloss += sky;
         }
         arrived *= coverage;
         sum += arrived;
@@ -270,4 +277,7 @@ void domeShade(uint3 tid: SV_DispatchThreadID) {
         }
     }
     colour[index] += float4(sum, 0.0);
+    if (params.keepGloss != 0) {
+        domeSkyGloss[tid.xy] = float4(gloss, 1.0);
+    }
 }

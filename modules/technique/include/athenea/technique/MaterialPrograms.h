@@ -124,7 +124,8 @@ struct MaterialFrame {
     /// Which glass a visibility pass keeps (kGlassLayer* in
     /// material_lookup.slang): 0 all of it; 1 none that transmits, the
     /// layer seen behind the glass; 2 only a solid glass's back faces, its
-    /// far side. A pass other than 0 runs the cutout programs.
+    /// far side; 3 only what transmits, its near faces. A pass other than 0
+    /// runs the cutout programs.
     uint32_t                      glassLayer = 0;
     /// SCREEN-SPACE REFRACTION (`athenea:screenSpaceRefraction`): the frame
     /// drawn without what transmits (shaded, colour and view z) and the
@@ -140,10 +141,22 @@ struct MaterialFrame {
     /// bent ray that leaves the screen. Null: such a ray reads the domes.
     const render::RenderTargets*  glassWide = nullptr;
     render::Projection            glassWideProjection{};
+    /// Whether MaterialShading::tintBand wrote what the band's glass lets
+    /// straight through this frame; not, the band's glass is not there.
+    bool                          glassWideTinted = false;
     /// The refraction is left to `MaterialShading::refract`, called once the
     /// frame's splats are drawn alone; the shading still drops the glass's
     /// own samples through itself.
     bool                          refractLater = false;
+    /// More than one glass is drawn: the refraction runs twice, and the
+    /// second time a bent ray stops at another glass and reads the first's.
+    bool                          glassSeesGlass = false;
+    /// THE GLASS FARTHEST FROM THE EYE at each pixel, its near faces and its
+    /// far side (visibility ids, drawn with the depth test turned round):
+    /// where it is not the glass the eye sees there, it is a glass behind
+    /// another, which a bent ray may meet. Null: none is looked for.
+    const VisibilityTargets*      glassPastEntry = nullptr;
+    const VisibilityTargets*      glassPastExit = nullptr;
     /// Whether any material of the frame cuts samples away: a shadow ray then
     /// asks each surface it meets whether it is there.
     bool                          cutouts = false;
@@ -170,6 +183,10 @@ struct MaterialFrame {
     /// the scene slots of the constant primvars an unlit surface says it
     /// reflects with: `athenea:reflectance` (F0) and `athenea:roughness`.
     bool                          reflections = false;
+    /// What stands between a surface and the sky (dome_occlusion.slang):
+    /// the domes read prefiltered, corrected by a few rays a texel of a
+    /// half-size image. Needs `shadows`.
+    bool                          skyOcclusion = false;
     uint32_t                      reflectanceSlot = ~0u;
     uint32_t                      roughnessSlot = ~0u;
     /// The frame's lights. None: the headlight, as meshes were lit before

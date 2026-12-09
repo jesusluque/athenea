@@ -27877,9 +27877,9 @@ picture does not move (against the version before: largest difference
 What is left is the two visibility passes and the march; a glass that
 fills the screen still pays the whole shading.
 
-**Not done:** more than two faces (glass in glass); splats behind the glass
-in the guard band, or where the frame also has points (the glass then bends
-the meshes alone); a rough glass's blur off screen (the
+**Not done:** more than two faces: a glass inside another (a glass beside
+it or behind it is met, below); splats behind the glass
+where the frame also has points (the glass then bends the meshes alone); a rough glass's blur off screen (the
 domes are read sharp); a cloud's glass
 (the exit layer is a mesh's back faces); a bent ray that turns back
 towards the eye, or past the guard band, still reads the domes (a live cube
@@ -27979,6 +27979,254 @@ gaussians, grey 0.6 and linear, at z -4.5 behind a clear slab 0.1 deep of
 index 1.5; the middle of the frame passes 0.9201 of the bare wall (the two
 faces' Fresnel, 0.9216). Without the late refraction it passes nothing.
 
+**Splats in the guard band.** The band held the meshes alone, so a bent ray
+that left the screen went through a cloud standing there. The splats are
+now drawn a second time at the band's projection and size, over its shaded
+meshes and by depth (`glassSplatsWide_` into `glassSplatWideLayer_`, the
+rasteriser's own `under` layer), and the refraction reads that layer as its
+band; no kernel changed. A band pixel's depth is the splats' once they
+cover it by 0.3 (the rasteriser's threshold depth, the kernel's
+`kSplatStops`), else the mesh's under them. Unlike the screen's, the band's
+splats nearer the eye than what the ray meets are laid over it: the band
+keeps one layer.
+
+Tested ("... meets splats past the screen's edge as it meets meshes
+there"): the ball of the guard band's test in front of the same two corners
+made of 15,744 gaussians, white and linear. The two lit quarters read 0.796
+and 0.782 against 0.804 and 0.787 in front of the lamp (margin 0.08), and
+0.462 and 0.448 before. Cost, that stage, one session through the queue,
+alternating builds three times, 1920 x 1080, `--frames 30 --no-readback`,
+medians: 28.40 to 28.64 ms before, 30.98 to 31.26 ms with, 2.7 ms for the
+band's splats.
+
+**Glass that sees glass.** The frame behind the glass has no glass in it,
+so a glass seen through another was not there: a ball showed the lamp bare
+where a red slab stood over it. With more than one mesh or subset of glass
+in the frame (`MaterialFrame::glassSeesGlass`, counted as the instances
+take their rows), the refraction runs twice. The first dispatch writes
+every glass pixel, bent through the frame without glass, into a buffer of
+its own (`glassSeen`) and leaves the frame alone; the second marches again
+and stops as well at the near face of another glass where the eye sees one
+-- the frame's own depth at a pixel under glass whose instance is not the
+one the ray left -- and reads that pixel of the first: the other glass as
+the eye sees it, not as the ray would, which is the nearest thing the
+screen holds. A glass's own pixels are skipped, so a slab does not stop at
+its own near face; a concave glass does not see itself.
+
+Tested ("... shows a glass through another as the path tracer does"): the
+guard band's ball, a lamp filling the view at z -9.5 and a slab of red glass
+0.1 deep over its right from x 1.6, 512 x 384, 20 mm. The ball's band 44
+to 52 pixels left of its centre reads (0.672, 0.009, 0.009) against the
+path tracer's (0.669, 0.008, 0.008), and (0.899, 0.899, 0.899) before.
+
+On the Reflex scene it moves 1,486 pixels and no metric: the cube 0.0836
+to 0.0800, the clear ball 0.4380 to 0.4396, the amber ball 0.1479 to
+0.1475, the head 0.1035 to 0.1031 (relMSE, means matched, sigma 2) -- its
+glasses stand apart. Cost, one session through the queue, alternating
+builds three times, 1920 x 1080, `--frames 30 --no-readback`, medians: the
+Reflex scene 30.5, 32.6 and 32.1 ms before, 33.2, 36.5 and 37.2 ms with;
+the pawn alone, one glass and one dispatch, 22.2, 23.6 and 22.9 ms before,
+22.0, 22.7 and 23.1 ms with.
+
+**A glass behind another.** On the eye's own line the second glass is in
+no layer: the frame's ids hold the first, and the frame behind it has no
+glass. With more than one glass in the frame two more visibility passes
+draw the glass farthest from the eye at each pixel -- its near faces
+(`kGlassLayerEntry`, only what transmits) and its far side (the exit
+layer's rule) -- with the depth test turned round (`VisibilityRaster::render`'s
+`farthest`, a second pipeline made when first asked for). Between the two
+dispatches a third (`glassPass` 3) shades that glass where it is not the
+frame's own surface, stands under a glass and in front of what is behind
+it: the same kernel with that glass's ids where it reads the frame's, bent
+through the frame without glass, plus what its near face reflects of the
+domes (the frame never shaded it). It writes the second half of
+`glassSeen`, colour and view z. The last dispatch stops there too, where
+the eye sees the ray's own glass and the one behind is another.
+
+Tested ("... shows a glass behind another as the path tracer does"): the
+ball before the red slab drawn across the whole lamp, 512 x 384. The 24
+pixels square at the ball's centre reads (0.689, 0.009, 0.009) against the
+path tracer's (0.692, 0.009, 0.009), and (0.920, 0.920, 0.920) before.
+
+The Reflex scene, whose glasses do not overlap, does not change (no pixel
+by 0.01). Cost, as above, medians: the Reflex scene 31.55, 31.52 and
+31.81 ms before, 34.31, 33.39 and 33.47 ms with; the pawn alone 21.60,
+20.85 and 20.54 ms before, 20.30, 20.31 and 20.26 ms with.
+
+Not done: of three glasses on one line the middle one (the farthest is
+kept); a glass behind another the eye sees beside the ray's own; a glass
+hidden from the eye by something opaque, which a bent ray could still
+reach; the inside reflections of the glass behind that would leave by its
+near face (the frame holds no view z for it); one mesh of glass instanced
+twice counts as one and takes the single dispatch.
+
+**Glass in the guard band.** The band is the frame without glass, so a
+bent ray that left the screen met none: the ball's rim showed the lamp
+bare where the slab still covered it past the screen's edge. With more
+than one glass in the frame the band's nearest glass is drawn too
+(`kGlassLayerEntry`, at the band's size) and `tintBand` writes, at each of
+the band's pixels where it stands in front of what the band shows, what it
+lets straight through -- a sheet 1 - 2R / (1 + R) of its tint, a solid
+(1 - R)^2 of its tint twice -- and whose it is. The refraction weighs what
+it reads of the band by that, unless the glass is the ray's own: the
+band's glass as a pane, unbent, which is all a slab is. It is written past
+the two halves of `glassSeen`: a buffer of its own was the kernel's 32nd,
+and Metal gives 31.
+
+Tested ("... meets glass past the screen's edge"): the same stage, the
+ball's band 56 to 60 pixels left of its centre: (0.606, 0.008, 0.008)
+against the path tracer's (0.632, 0.008, 0.008), and (0.653, 0.180, 0.180)
+before. The Reflex scene does not change (no pixel). Cost, as above,
+medians: the Reflex scene 32.67, 33.64 and 33.19 ms before, 33.82, 33.72
+and 33.35 ms with; the pawn alone 20.26, 21.11 and 20.58 ms before, 21.16,
+20.76 and 20.68 ms with.
+
+Not done: the band's glass does not bend (a ball there is a tinted pane);
+where the band shows nothing behind the glass the domes are read
+untinted.
+
+**The near face's own mirror.** The frame's shading gives a glass the domes
+along its reflection, whatever stands there. Towards the rim, where a
+glass reflects most, that direction runs on past the glass into what is
+behind it -- the floor, the wall, the slab -- and the ball's rim read dark
+before a lit wall and sky-bright before a dark one. Where the face reflects
+more than `kMirrorFloor` (0.06; square on it is 0.04) the refraction marches
+that direction as it marches a bent ray (`metAlong`, the march without its
+fall to the domes), and what it meets replaces the domes there: R times
+what it met less R times the domes along it, the sum kept from going under
+zero. The glass behind another, which the frame never shaded, takes one or
+the other.
+
+On the Reflex scene, against 1024 paths (relMSE, means matched, sigma 2;
+the mean over the path tracer's in brackets): the head 0.1031 to 0.0605
+(1.183 to 1.091), the amber ball 0.1475 to 0.1087 (1.218 to 1.177), the
+cube 0.0801 to 0.0707 (1.163 to 1.146), the clear ball 0.4394 to 0.4494
+(1.288 to 1.264) -- worse there by this metric, its mean nearer. 13,176
+pixels move, all at rims and on the cube's faces seen aslant. The ball
+before the red slab, rings of 3 pixels from its centre (its radius 70):
+67 to 70 reads 0.310 for 0.089 before and the path tracer's 0.330; 64 to 67
+reads 0.115 for 0.036 and 0.455. Cost, as above, medians: the Reflex scene
+32.61, 33.74 and 34.01 ms before, 34.97, 35.51 and 34.94 ms with; the pawn
+alone 21.04, 21.90 and 21.38 ms before, 21.07, 21.48 and 21.28 ms with.
+
+Not done: the subtraction takes the shading's dome term for R times the
+domes along the mirror direction, which a rough glass's is not.
+
+**The bent ray's way out, until it settles.** The far side was looked for
+twice: from where the eye's own ray leaves, the bent ray's landing on the
+exit layer, and again from there. Towards a ball's rim the eye's chord is
+short and the bent ray's long, each turn only nears it, and two left the
+ray inside the glass with a normal from near the rim: the rings 58 to 67
+of the ball's 70 read dark (0.27 at 61 to 64 where the path tracer has
+0.59). It now turns until two landings agree to 0.2%, `kExitTurns` (12) at
+most; a pixel away from the rim settles in one or two as before.
+
+The ball before the red slab, rings of 3 pixels: 58 reads 0.627 (0.591
+before, the path tracer 0.621), 61 reads 0.604 (0.274, 0.588), 64 reads
+0.476 (0.115, 0.455), 67 reads 0.395 (0.310, 0.330). The guard band's
+ball, whose quarters read 0.807 and 0.790, reads 0.871 and 0.849 against
+0.873 and 0.852, and its test's margin went from 0.12 to 0.04. On the
+Reflex scene (relMSE, means matched, sigma 2, then sigma 4): the clear
+ball 0.4494 to 0.1951 and 0.1266 to 0.0861, the amber ball 0.1087 to
+0.0407 and 0.0364 to 0.0191, the head 0.0605 to 0.0621 and 0.0237 to
+0.0252, the cube 0.0707 to 0.1341 and 0.0396 to 0.0603. The cube is worse
+by both: what changes on it is the phase of the floor's checker seen
+through its faces, smaller than a pixel there, which the path tracer
+averages and the raster draws in teeth either way. Cost, as above,
+medians: the Reflex scene 34.44, 34.29 and 34.73 ms before, 32.74, 34.35
+and 35.10 ms with; the pawn alone 20.84, 20.95 and 20.99 ms before, 20.89,
+21.18 and 20.61 ms with.
+
+**What a glass gathers into a pixel.** A ball shows a wide field small,
+and a pixel of it read one pixel of what stands behind. The pixel beside
+on the same glass is bent the same way -- in by its own normal, out by the
+far side's where it lands after the same length -- and the angle between
+the two rays that leave is what a pixel covers: the reads are spread over
+0.354 of it (a diagonal step, half a pixel's share), `kGatherMost` (0.08
+rad) at most, as a rough glass's are, on the screen and now in the guard
+band too (`wideAround`); each pixel turns the spiral of taps its own way.
+On the Reflex scene the disk is 0.4 to 2 pixels over most of a ball and 5
+to 8 at its rim. Against the path tracer (sigma 2): the clear ball 0.1951
+to 0.1884, the amber ball 0.0407 to 0.0342, the head 0.0621 to 0.0598, the
+cube 0.1341 to 0.1340. Cost, as above, medians: the Reflex scene 33.99,
+33.73 and 34.71 ms before, 34.80, 34.66 and 34.56 ms with; the pawn alone
+20.60, 20.69 and 20.75 ms before, 20.72, 20.78 and 20.73 ms with.
+
+**The reference blurred what glass shows: a bounce's textures at level 0.**
+Through a ball's upper half the raster showed the floor's checker in
+squares, and the path tracer a flat grey: taken for the raster's aliasing,
+and it was the reference. `shadeSurface` gave every hit the camera pixel's
+footprint for its texture level (`materialInputsAt`, "right for the
+camera's hit and an approximation for a bounce's"): past a glass that
+pixel's own rays, carried on to the floor's plane, land far apart, and the
+floor was read from a small mip. A hit that is not the camera's now takes
+no footprint (`shadeFound`'s `eyes`): level 0, which enough paths average
+as the scene does. The Reflex scene at 1024 paths shows the checker
+through both balls and the cube as the raster does
+(`athenea-renders/refraction/ptfoot_crops.png`), in 2 min 27 s as before;
+outside the glass its mean moves by 0.0002. The glasses' metrics against
+it (sigma 2): the head 0.0621, the clear ball 0.1959, the amber ball
+0.0394, the cube 0.1476 -- a checker of high contrast punishes any shift
+of phase, and this metric no longer says much about these glasses.
+
+The whole ctest with it, 11,717 s through the queue: 10 fail. Eight are
+main's eight, by name. The other two are slow cases main's run left out:
+`matx_sampled`, which fails the same without this change (run alone,
+1,082 s), and `tx_gate_corvette`, not run without it.
+
+Not done: a bounce's own footprint (a ray cone over the path's length and
+the surfaces' curvature), which would read a mip without the bias; with
+few paths a texture seen in a mirror or through glass is noisier than it
+was.
+
+**What the corrected reference still shows, and what it is not.** Through
+the balls' upper halves the raster's checker is thin dark dashes where the
+path tracer has squares. It is not where the rays go. A ball on a floor of
+bands, a grey a band, drawn twice -- bands along x, then along z
+(`athenea-renders/refraction/stripes`) -- reads through its upper half the
+same grey as 256 paths to 0.02, a band being 0.022 or 0.025: the rays land
+where the path tracer's do, across and down. And the turns that find the
+way out, run on a sphere with its answer known, land within 0.0007 of a
+radius. It is how much there is to read: the floor behind the ball stands
+at a low angle to the eye and its squares are 6 pixels by 2 in the frame
+behind the glass, which the ball then shows twice as tall -- two pixels of
+picture, with their edges, drawn over four. The path tracer reads the
+texture itself.
+
+The spread a pixel gathers is an ellipse now, its two radii from the pixel
+beside and the pixel below, a disk before (the pixel a diagonal away): a
+ball over a floor shows it small across and large down. On the Reflex
+scene against the corrected reference (sigma 2), measured with the
+crossing below still in both builds: the clear ball 0.1936 to 0.1937, the
+amber ball 0.0370 to 0.0356, the head and the cube unchanged; 35.7 ms and
+36.3 ms a frame before and with, within the rounds' spread. The build
+that is kept (the ellipse, without the crossing) passes the eight
+refraction tests and was not measured on the scene again.
+
+Tried and left out: stopping a bent ray where it went from in front of a
+surface to behind it between two steps, whatever the thickness (a floor at
+a low angle lies deep behind a ray a step past it). 1,871 pixels moved,
+the head 0.0621 to 0.0725, the balls 0.1959 to 0.1936 and 0.0394 to
+0.0370: nothing it was written for.
+
+Not done: the surface a bent ray meets shaded where it meets it -- its
+texture read at the hit, not at the pixel the hit falls in -- which is what
+would show a magnified floor as the path tracer does.
+
+Tried and left out: where the turns never settle (a ray leaving by another
+face than the one behind its landing, at a cube's edge), marching the
+inside as the reflections do. The cube read 0.1333 for 0.1341.
+
+Tried and left out: reading the surface's material again where the first
+bent ray lands inside its pixel, and scaling what the frame shaded there by
+that colour over the one at the pixel's centre -- for a glass that enlarges
+the layer behind it. It evaluates two materials more a ray: the Reflex
+scene at 1080p went from 35.1 ms to 40.3 (medians of three rounds of 29
+frames, M5 Pro), the pawn alone stayed at 20.9, and as written seven of the
+eight refraction tests read black through the glass. Not looked into
+further at that cost; the change is kept as
+`athenea-renders/refraction/detail_at_hit.patch`.
+
 **More glass (the Reflex scene).** `athenea-renders/refraction/scene/make_reflex.py`:
 the pawn with a rook and a knight, a clear and an amber glass ball and a
 glass cube (OpenPBR, index 1.5) on the checker floor, 960 x 540, against
@@ -28023,6 +28271,324 @@ the pawn (one run of 318 ms, stopped by the thermal guard, left out):
 | bounces inside | 16.27 / 16.60 / 16.73 ms | 22.99 / 23.73 / 23.57 ms |
 
 No cost the frame shows: only the rim's pixels carry enough to march again.
+
+**A ray that goes behind a piece is not stopped by it (9 Dec).** The march
+of what leaves a glass (`metAlong`) took a ray for stopped wherever a step
+ended behind the behind layer by less than 8% of its view z: 4 cm at half a
+metre, deeper than the pawn's stem, so a ray passing behind a piece read the
+piece. The Reflex scene's cube showed the pawn's dark base where the path
+trace shows the wall, and the pawn's glass head read 0.78 of the path trace.
+A depth of 3% and of 1.5% alone let rays through the floor seen along
+itself, whose view z a step leaves by more than that (bands without checker
+in the balls; at 1.5% with no more, the clear ball's relMSE 2.83). Now a
+step that ends behind a surface, from one that ended before its own, is
+narrowed as before whatever the distance, and the surface is met only if
+the narrowed point lies within 1.5% behind it (`kRefractThin`); where it
+lies further the ray went behind an edge, and goes on. A step already
+behind stops only within that 1.5%.
+
+Against a new reference of the Reflex scene, 8192 paths and 12 bounces
+(`reflex_pt_12b_8k.exr`; the 1024 paths' cube was grain), mean luminance
+over the reference's and relMSE after matching means at sigma 2
+(`glasses.py`), 960 x 540, the sky's occlusion on:
+
+| glass | before | now |
+|---|---|---|
+| the pawn's head | 0.782, 0.0600 | 0.900, 0.0435 |
+| clear ball | 0.927, 0.2451 | 0.941, 0.2515 |
+| amber ball | 0.931, 0.0338 | 0.942, 0.0384 |
+| cube | 0.935, 0.1738 | 0.940, 0.1363 |
+| cube, its low part | 0.733, 0.1253 | 0.799, 0.1114 |
+
+The frame, 1920 x 1080, `--frames 30 --no-readback`, medians of three runs
+each: 35.09 / 35.02 / 35.17 ms before, 35.60 / 35.77 / 36.25 ms now. The
+refraction's cases of `athenea_usd_tests` pass as they did (the ball's
+quarters 0.871 and 0.844 against 0.873 and 0.852 path traced). Not done:
+the cube's low part still shows dark marble where the path trace shows the
+wall turned back by the floor's face, and its top face the wall's checker
+one sample a pixel where the path trace shows its mean; the chrome ball
+(relMSE 0.43) and the gold one (0.10), which this march does not draw.
+
+## The sky a mesh does not see, on the raster route (7 Dec)
+
+A prefiltered dome lights a mesh's diffuse lobe with the irradiance of the
+whole hemisphere (spherical harmonics, `dome_shade.slang`), with no ray:
+nothing stands between the point and the sky, so a floor under a piece is
+as bright as open floor. `athenea:skyOcclusion` (`athenea stage
+--sky-occlusion`, off by default) takes the missing shadow from rays.
+
+`dome_occlusion.slang` holds three kernels, run after the domes' shading:
+
+- `skyTrace`, at half the frame's size: four cosine-distributed rays a
+  texel from the G-buffer's point and normal (`domePoint`), inline against
+  the shadows' acceleration structure, with no limit of length. A ray that
+  escapes changes nothing. A ray that hits is projected to the screen: if
+  the frame holds that point, the ray brings the shaded colour there, one
+  bounce read from the frame; if not, a grey of 0.35 under the irradiance
+  at the hit's side. What is kept is the mean of (what the ray met - the
+  harmonics' radiance in its direction): the correction to the light
+  already added, not the light.
+- `skyMirror`, at full size: one ray a pixel for a glossy lobe of GGX alpha
+  under 0.7, along the eye's reflection about a facet drawn from the GGX
+  distribution (the mirror's direction itself at alpha 0). It keeps what
+  the ray met, read as `skyTrace` reads it, or that it escaped; a
+  direction under the surface asks nothing.
+- `skyApplyDelta`, at full size. For the diffuse lobe, a joint bilateral
+  filter over 7 x 7 half texels, weighted by the normals' agreement and
+  the distance to the pixel's plane, adds albedo x coverage x the mean
+  correction. For the glossy lobe, the mirror rays of the 5 x 5 pixels
+  around that face the same way are taken together: the mean of what they
+  met takes the place of the sky the lobe took (`domeSkyGloss`, which
+  `domeShade` leaves when the setting is on), by the share of them that
+  met something. Up to alpha 0.35 the glossy lobe takes those rays
+  alone, from 0.7 the diffuse lobe's correction alone, and a mix between.
+
+The frame holds a ray's hit where the pixel's own surface passes through
+it: by the plane the pixel kept in `domePoint`, or by depth where it kept
+none. A hit that projects past the frame's edge is asked of the nearest
+pixel of the edge, by its plane alone: a wall that goes on above the frame
+is the wall the top row holds, and the ray brings that row's colour
+instead of the grey.
+
+A ray passes a glass. A hit whose instance wears a row with
+`kMaterialGlassShadow` (a transmission that is a delta, the rows the path
+tracer's shadow rays pass) does not stop it: the ray goes on from there,
+up to six faces, and what it brings in the end -- the sky, or what it met
+-- is multiplied by each face's tint and by one less the Fresnel of a ray
+along the normal (2R / (1 + R) for a thin wall), read from the row as
+`glassPasses` reads it. The kernel takes the instances' records and the
+materials' rows for that, and evaluates no material.
+
+What a covered ray of the diffuse light takes away is the dome's own image
+along it (`skySeen`: each prepared dome's texture at the mip a lobe of GGX
+alpha 0.12 reads, by the light's emission), not the harmonics' radiance
+there. The harmonics give the irradiance of the open sky, and over the
+cosine the image's mean is that irradiance, so nothing changes where no ray
+is covered; but they hold none of a window's or a lamp's place in the sky,
+and a piece standing between a wall and a lamp took from it the sky's mean
+only. On the Reflex scene (the autoshop image, 960 x 540, against the path
+trace, images blurred sigma 4): the wall beside the rook from 1.176 of the
+path trace's luminance to 1.148 and its relative MSE from 0.031 to 0.022;
+beside the knight 1.104 to 1.082 and 0.016 to 0.011; the frame 1.030 to
+1.014 and 0.0112 to 0.0102. The frame's time does not change: 46.5 ms
+either way, 35.1 ms without the setting (medians of three runs alternated,
+1920 x 1080). An even dome without an image reads its emission, and the
+three tests keep their levels (0.353, 0.350, 0.959).
+
+The mirror rays are gathered over neighbours for two reasons. One ray a
+pixel on a curved mirror reads one texel of a fine pattern, and the gold
+band of the rook showed the floor's checker as grain. And the mean is of
+what the rays met, not of their difference with the sky: a neighbour's
+difference added to a pixel whose own sky is darker went below zero along
+the chrome ball's rim.
+
+The gathering is as wide as the lobe is: a Gaussian of sigma one pixel from
+a GGX alpha of 0.03, and of a quarter of a pixel up to an alpha of 0.005,
+where every ray of a pixel goes one way and what its neighbours met is
+another part of the reflection. With the full width at every alpha the
+chrome ball (roughness 0.05) showed the floor's checker as a grey; narrow
+at every alpha under 0.1, the rook's gold band showed its grain again. On
+the Reflex scene at 960 x 540 the relative MSE against the path trace
+(unblurred, over the crop of the balls) goes from 0.248 to 0.224 and the
+mean gradient of its luminance from 0.127 to 0.144 (the path trace's is
+0.172); the rook's crop keeps 0.169 / 0.170, the frame 0.196 / 0.194. The
+frame's time is the same within the runs' spread: 46.5 ms against 47.1 ms,
+and 35.1 ms without the setting (medians of three runs alternated,
+1920 x 1080).
+
+Reflex scene, 960 x 540, against the path trace (mean luminance ratio;
+relative MSE of the images blurred sigma 4); times are medians of three
+runs alternated in one session, 1920 x 1080, `--frames 30` (the diffuse
+lobe alone was timed in an earlier session, against 35.0 ms without the
+setting):
+
+| | whole frame | lower third | relMSE whole | relMSE lower third | frame |
+|---|---|---|---|---|---|
+| prefiltered | 1.209 | 1.226 | 0.190 | 0.098 | 35.2 ms |
+| sky occlusion, the diffuse lobe alone | 1.043 | 0.999 | 0.054 | 0.023 | 39.0 ms |
+| diffuse, and the mirror's ray up to alpha 0.5 | 0.990 | 0.941 | 0.019 | 0.029 | 44.9 ms |
+| diffuse, and a ray of the lobe up to alpha 0.7 | 0.979 | 0.922 | 0.019 | 0.030 | 45.8 ms |
+| the same, a hit past the edge read at the edge | 1.004 | 0.955 | 0.018 | 0.028 | 45.8 ms |
+| the same, and a ray passes glass | 1.030 | 1.012 | 0.015 | 0.018 | 47.1 ms |
+| one sample and a shadow ray (`--no-dome-prefilter`) | 0.775 | 0.801 | 0.154 | 0.147 | 64.5 ms |
+
+The read at the edge adds no ray; its own run was timed with the machine
+busier (36.5 to 38.8 ms without the setting, 49.9 ms with it).
+
+The chrome and gold balls now mirror the floor and the pieces, and over
+the half of the frame the glossy correction changes the relative MSE goes
+from 0.088 to 0.022. The floor's glossy lobe (alpha 0.36) meets the wall
+above the frame along most of its rays; with the grey for those the open
+floor read 4 to 8% under the path trace, and with the edge's read it
+stands between 0.95 and 1.02 of it (`sky_ratio.py`). Around the glasses
+it was still under by more than 30%, the rays taking a glass for a wall;
+with the rays passing glass the lower half reads 0.99 to 1.02 in every
+eighth of its width (0.88 to 1.02 before).
+
+A hit the frame does not hold, behind the surface the frame holds at its
+pixel, is most often the far side of the piece seen there: the rook's back
+for a ray from the wall behind it. The grey of 0.35 gave that ray a third
+of the open sky where a dark marble in its own shade gives almost none,
+and the wall beside a piece kept part of the light the piece covers. Such
+a hit now takes the albedo the pixel in front of it holds (diffuse and
+glossy, `domeDiffuse` and `domeGlossy`) in the grey's place; a hit past
+the frame's edge or in front of what the frame holds keeps the grey. On
+the Reflex scene (960 x 540, against the path trace, images blurred sigma
+4):
+
+| | mean / path trace, before | after | relMSE before | after |
+|---|---|---|---|---|
+| frame | 1.014 | 0.991 | 0.0102 | 0.0086 |
+| wall (rows 0-300) | 1.033 | 0.994 | 0.0063 | 0.0039 |
+| wall beside the rook | 1.148 | 1.006 | 0.0218 | 0.0025 |
+| wall beside the knight | 1.082 | 1.043 | 0.0112 | 0.0060 |
+| lower third | 0.990 | 0.986 | 0.0158 | 0.0160 |
+
+The frame's time does not change: 46.8 ms with the setting, 35.2 ms
+without it (medians of three runs alternated, 1920 x 1080; 46.5 ms and
+35.1 ms before). The three tests keep their levels; none draws a hit
+behind a held surface, and this read has no test of its own.
+
+`test_sky_occlusion.cpp` draws a floor under an even dome with a roof 24
+across one unit above it, out of view: the roof covers 144/145 of the
+cosine-weighted sky, every ray that meets it brings 0.35 of the dome, and
+the floor reads 0.353 of the open floor's level (0.354 expected). The same
+floor a mirror reads 0.350 of the open mirror (0.35 expected), and under a
+roof of clear glass, one face of index 1.5, the floor reads 0.959 (0.960
+expected). Without the
+setting the roof changes nothing, and in the open the setting changes
+nothing.
+
+### Not done
+
+- A ray passes a glass straight on, with the Fresnel of a ray along the
+  normal and by its instance's row: no bend, no light gathered under a
+  ball (the path trace's caustic), and a GeomSubset of glass on an opaque
+  mesh stops it.
+- The sky a covered ray of the diffuse light would have met is the dome's
+  image at the mip a lobe of alpha 0.12 reads, four rays a texel: a lamp's
+  shadow is as soft as that.
+- A hit behind what the frame holds takes the albedo of the pixel in front
+  under the open sky of its side: the piece in front may be another, and
+  the hidden side's own shade is not counted. The wall beside the knight
+  still reads 4% over the path trace.
+- One direction of a glossy lobe a pixel, twenty-five gathered; between
+  alpha 0.35 and 0.7 the lobe mixes them with the diffuse lobe's
+  correction.
+- A sharp mirror reads the frame along one ray a pixel: the floor's
+  checker in the chrome ball is kept, and aliased where the path trace
+  averages a pixel's paths.
+- What a ray meets off the screen is a grey, not that surface shaded.
+- No accumulation over frames: the rays are filtered in space only.
+- A device without hardware ray tracing draws as without the setting.
+
+**A hidden side lit by what it faces** (`skyMet`). A hit behind what the
+frame holds took that pixel's albedo under the open sky of its side. The
+side faces back along the ray, and the surface the ray left lies before
+it: taken as a plane, that surface covers (1 + cos) / 2 of what the side
+sees by the cosine, cos being the ray's own at the surface it left, and
+gives the side what the frame shaded there; the sky has the rest.
+
+The test's stage (`test_sky_occlusion.cpp`, the fourth case: a wall across
+the view and before it, on the view's axis, a box a unit deep whose back
+and sides lie behind the front face the frame holds), the wall beside the
+box over the open wall:
+
+| box | path traced (2048 paths, 6 bounces) | under the open sky | by what it faces |
+|---|---|---|---|
+| white | 0.907 | 1.000 | 0.889 |
+| half albedo | 0.877 | 0.923 | 0.867 |
+| black | 0.847 | 0.846 | 0.844 |
+
+The Reflex scene against its path trace (960 x 540, blurred sigma 4; mean
+and relative MSE, before and after): the wall beside the knight 1.043 to
+1.017 and 0.0060 to 0.0041; the wall beside the rook 1.006 to 0.964 and
+0.0025 to 0.0025; the wall 0.994 to 0.977; the frame 0.991 to 0.982 and
+0.0086 to 0.0087. The frame's time is the same (47.3 ms, 1920 x 1080,
+median of three runs; 46.8 ms before). Not done: the wall beside the rook,
+now 3.6% under where it was level -- the level it had came from a hidden
+side too bright; a face seen exactly edge on, which is in no pixel and
+takes the grey (with the box's side on the view's axis the wall read
+0.1731, 0.1608 and 0.1485 under the earlier rule).
+
+**A met surface taken to stand in the same corner: tried, not kept** (9
+Dec). What a ray meets is read from the frame as the open sky lit it, its
+own covered sky not counted, and the Reflex scene's worst region is one of
+those: the far floor between the pawn and the knight, 1.785 of the path
+trace without the setting and 1.132 with it. The rule tried takes a met
+surface to keep the part r of its light this point keeps, r open = escaped
++ r returned, for all that is met or for what is met within a reach
+(weight exp(-distance / (k x distance to the eye))). Mean over the path
+trace's, 960 x 540 (`regions.py`):
+
+| region | as it is | k = 0.03 | k = 0.1 | all that is met |
+|---|---|---|---|---|
+| far floor, pawn to knight | 1.132 | 1.113 | 1.075 | 1.008 |
+| wall low, pawn to knight | 1.023 | 1.012 | 0.992 | 0.953 |
+| wall beside the knight | 1.017 | 1.006 | 0.984 | 0.937 |
+| wall beside the rook | 0.964 | 0.953 | 0.932 | 0.877 |
+| far floor, left | 0.969 | 0.961 | 0.943 | 0.906 |
+| far floor, right of the knight | 0.993 | 0.985 | 0.967 | 0.932 |
+| open wall, middle | 0.950 | 0.949 | 0.948 | 0.941 |
+| frame | 0.982 | 0.979 | 0.973 | 0.955 |
+
+It lowers every corner by the same share, the ones already under the path
+trace with the one over it: the far floor on the left and the wall beside
+the rook lose what the floor between the pieces gains. The floor between
+the pawn and the knight is over for a reason the others do not share, not
+found; the open wall's middle reads 5% under with or without the rule.
+
+**The covered sky read sharper: measured, not kept** (9 Dec). The picture
+of the raster over the path trace (`ratio.py`) shows where the floor
+between the pawn and the knight is over: the cores of the pieces' shadows
+are too light and a wide halo around them too dark, the open wall's middle
+in it. A covered ray loses the dome's image at the mip a lobe `kSkySeen` =
+0.12 wide reads, texels of 22 degrees on this 4k image, so a lamp a piece
+covers whole is taken away in part and over a wider floor. Read sharper,
+960 x 540, mean over the path trace's:
+
+| region | 0.12 (as it is) | 0.03 | 0.01 |
+|---|---|---|---|
+| far floor, pawn to knight | 1.132 | 1.068 | 1.048 |
+| wall low, pawn to knight | 1.023 | 1.061 | 1.064 |
+| wall beside the knight | 1.017 | 1.047 | 1.045 |
+| wall beside the rook | 0.964 | 0.953 | 0.955 |
+| far floor, left | 0.969 | 0.934 | 0.947 |
+| far floor, right of the knight | 0.993 | 0.948 | 0.956 |
+| open wall, middle | 0.950 | 0.961 | 0.959 |
+| frame | 0.982 | 0.971 | 0.971 |
+
+The shadow's core comes down as the reading says, but four rays by the
+cosine do not find a sharp lamp often enough: the frame grains in blotches
+of the gather's size, the open floors fall 4% and the walls rise 4%.
+Gathering over 3 x 3 texels in place of 7 x 7 (`kSkyReach` = 1) changes no
+region's mean by more than 0.003. Not done: rays drawn by the dome's image
+beside the cosine's (lights_image.slang's descent, whose density its own
+note says the samples do not follow), which a sharp reading needs; and the
+open floors under the path trace once the sky is read sharp, which is light
+of a second bounce the frame does not hold.
+
+**Half the rays drawn by the dome's image: tried, not kept** (9 Dec). Two
+of the four rays by `domeImageSample`, each ray weighed by both densities
+together (the image's density written in the kernel: `domeHasImage` finds
+this sky too even to sample, and `domeImagePdf` is zero with it). With the
+sky read as it is (0.12) no region moves by more than 0.008; read sharper,
+the blotches stay and the means do not come nearer:
+
+| region | as it is | drawn, 0.12 | drawn, 0.03 | drawn, 0.01 |
+|---|---|---|---|---|
+| far floor, pawn to knight | 1.132 | 1.128 | 1.050 | 1.096 |
+| wall low, pawn to knight | 1.023 | 1.021 | 1.059 | 1.072 |
+| wall beside the rook | 0.964 | 0.968 | 0.953 | 0.940 |
+| far floor, right of the knight | 0.993 | 0.985 | 0.913 | 0.922 |
+| far floor, left | 0.969 | 0.965 | 0.939 | 0.965 |
+| frame | 0.982 | 0.983 | 0.972 | 0.971 |
+
+The image's density is its finest level's and the sky is read at a coarser
+one, so a ray beside a lamp is weighed for a dark texel and loses a bright
+one. A density of the level the sky is read at needs a descent that stops
+there, which lights_image.slang does not have. The change is kept as
+`athenea-renders/refraction/sky_drawn_by_image.patch`.
 
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 

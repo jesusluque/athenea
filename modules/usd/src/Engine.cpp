@@ -834,6 +834,7 @@ void Engine::setHeadlight(bool headlight) { headlight_.store(headlight); }
 void Engine::setRayMargin(float margin) { rayMargin_.store(std::clamp(margin, 1.0e-6F, 1.0e-1F)); }
 void Engine::setDomeVisible(bool visible) { domeVisible_.store(visible); }
 void Engine::setScreenSpaceReflections(bool on) { screenSpaceReflections_.store(on); }
+void Engine::setSkyOcclusion(bool on) { skyOcclusion_.store(on); }
 void Engine::setScreenSpaceRefraction(bool on) { screenSpaceRefraction_.store(on); }
 
 void Engine::setMeshAntialias(uint32_t samples) {
@@ -2171,6 +2172,7 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
     materialTransmits_ = false;
     materialRowUniform_.assign(1, false);
     materialRowEmits_.assign(1, false);
+    materialRowTransmits_.assign(1, false);
     std::vector<uint32_t> unlitRows{~0u, ~0u};
     for (const auto& [id, entry] : materials_) {
         if (!entry.compiled) {
@@ -2245,6 +2247,7 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
         rows.push_back({function, static_cast<uint32_t>(blob.size()), flags, passes});
         materialRowUniform_.push_back((flags & technique::kMaterialUniform) != 0);
         materialRowEmits_.push_back(entry.emits);
+        materialRowTransmits_.push_back(entry.transmission.has_value());
         // What the row shows where a mesh draws it unlit: its first texture.
         {
             uint32_t texture = ~0u;
@@ -2814,9 +2817,11 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
     bool varyingRows = false;
     bool anyUnlit = false;
     bool anyLit = false;   // with none, shadeUnlit draws the frame alone (MaterialFrame::lit)
+    glassUses_ = 0;
     const auto rowOf = [&](const pxr::SdfPath& material) -> uint32_t {
         const auto found = materialRows_.find(material);
         const uint32_t row = found != materialRows_.end() ? found->second : 0u;
+        glassUses_ += row < materialRowTransmits_.size() && materialRowTransmits_[row] ? 1u : 0u;
         varyingRows = varyingRows || row >= materialRowUniform_.size() || !materialRowUniform_[row];
         return row;
     };
@@ -3699,7 +3704,8 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         // Mesh lights cast shadows too: sampled, a ray a sample; in closed
         // form, the ratio's few rays.
         const bool meshLightsCast = meshLightInputs.on && meshLights_->clusters() > 0;
-        if (((lightTable_->anyShadow() || meshLightsCast) && inlineRays) ||
+        const bool skyOcclusion = skyOcclusion_.load() && !pathTracing;
+        if (((lightTable_->anyShadow() || meshLightsCast || skyOcclusion) && inlineRays) ||
             (pathTracing && (inlineRays || pipelineRays))) {
             if (!rayTracingScene_.has_value()) {
                 auto accel = world::RayTracingScene::create(*library_);
@@ -3757,6 +3763,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         frame.stSlot = scene_->slotOf("st");
         frame.lit = anyLit;
         frame.reflections = screenSpaceReflections_.load() && !pathTracing;
+        frame.skyOcclusion = skyOcclusion_.load() && !pathTracing;
         frame.reflectanceSlot = scene_->slotOf("athenea:reflectance");
         frame.roughnessSlot = scene_->slotOf("athenea:roughness");
         frame.scene = &*scene_;
@@ -4127,10 +4134,39 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
                     ATHENEA_TRY(materialShading_->shade(batch, glassWideVisibility_, wide, behind, glassWideLayer_));
                     frame.glassWide = &glassWideLayer_;
                     frame.glassWideProjection = wide;
+                    // The band's glass, as panes: with one glass in the
+                    // frame there is no other for its ray to meet there.
+                    if (glassUses_ > 1) {
+                        behind.glassLayer = 3;
+                        ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, wide, wideW, wideH, glassWideEntry_,
+                                                              &behind));
+                        ATHENEA_TRY(batch.submit());
+                        behind.glassLayer = 0;
+                        ATHENEA_TRY(materialShading_->tintBand(batch, glassWideEntry_, wide, behind, glassWideLayer_,
+                                                               settings.width, settings.height));
+                        frame.glassWideTinted = true;
+                    }
                 }
                 frame.glassMask = &glassBehindMasked_;
                 frame.glassExit = &glassExitVisibility_;
                 frame.glassBehind = &glassBehindLayer_;
+                // Two meshes or subsets of glass may see each other; one
+                // (the same mesh instanced aside) pays for one dispatch.
+                frame.glassSeesGlass = glassUses_ > 1;
+                // A glass behind another on the eye's line: the farthest
+                // glass at each pixel, its near faces and its far side.
+                if (frame.glassSeesGlass) {
+                    technique::MaterialFrame past = frame;
+                    past.glassLayer = 3;
+                    ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, projection, settings.width,
+                                                          settings.height, glassPastEntry_, &past, true));
+                    past.glassLayer = 2;
+                    ATHENEA_TRY(visibilityRaster_->render(batch, *scene_, projection, settings.width,
+                                                          settings.height, glassPastExit_, &past, true));
+                    ATHENEA_TRY(batch.submit());
+                    frame.glassPastEntry = &glassPastEntry_;
+                    frame.glassPastExit = &glassPastExit_;
+                }
                 // Splats behind the glass are met once they are drawn, which
                 // is after this; points take the frame's other road, where
                 // the glass bends the meshes alone.
@@ -4489,9 +4525,30 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         alone.background = {0.0F, 0.0F, 0.0F, 0.0F};
         auto drawnAlone = glassSplats_->render(projection, splats, alone, glassSplatLayer_, {}, nullptr, &splatLights);
         if (!drawnAlone) return std::move(drawnAlone).error();
+        // And in the guard band: the splats again over its meshes, by depth,
+        // so a ray that leaves the screen meets a cloud there as it meets a
+        // mesh. A pixel's depth is the splats' once they cover it by what
+        // stops a ray on the screen (the kernel's kSplatStops), else the
+        // mesh's under them.
+        technique::MaterialFrame later = *refractLater;
+        if (later.glassWide != nullptr && later.glassWide->colour.valid()) {
+            if (!glassSplatsWide_.has_value()) {
+                auto made = render::TileRasterizer::create(*library_);
+                if (!made) return std::move(made).error();
+                glassSplatsWide_.emplace(std::move(*made));
+            }
+            render::RenderSettings band = alone;
+            band.width = later.glassWide->width;
+            band.height = later.glassWide->height;
+            band.depth = render::RenderSettings::Depth::Threshold;
+            band.depthThreshold = 0.3F;
+            auto drawnBand = glassSplatsWide_->render(later.glassWideProjection, splats, band, glassSplatWideLayer_,
+                                                      {}, later.glassWide, &splatLights);
+            if (!drawnBand) return std::move(drawnBand).error();
+            later.glassWide = &glassSplatWideLayer_;
+        }
         gpu::CommandBatch batch(*device_);
-        ATHENEA_TRY(materialShading_->refract(batch, visibility_, projection, *refractLater, meshLayer_,
-                                              &glassSplatLayer_));
+        ATHENEA_TRY(materialShading_->refract(batch, visibility_, projection, later, meshLayer_, &glassSplatLayer_));
         ATHENEA_TRY(batch.submit());
     }
     const auto drawn = under != nullptr

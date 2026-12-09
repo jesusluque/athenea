@@ -452,20 +452,12 @@ TEST_CASE("the raster route's refraction shifts what a tilted slab shows where t
 // the refraction reads from its guard band (the same frame without the
 // glass, three times as wide). Each quarter of the ball's middle is
 // compared with the path tracer's: without the guard band the two lit ones
-// read 0.45 where the path tracer has 0.86.
+// read 0.45 where the path tracer has 0.86; with it and the bent ray's way
+// out followed until it settles, 0.87 and 0.85 for 0.87 and 0.85.
 namespace {
 
-fs::path ballStage() {
-    const fs::path path = scratch("raster_ball_lens.usda");
-    std::ofstream out(path);
-    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
-           "def Mesh \"Lamp\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
-           "    int[] faceVertexCounts = [4, 4]\n    int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7]\n"
-           "    point3f[] points = [(-4, -0.3, -6), (0, -0.3, -6), (0, 4, -6), (-4, 4, -6),\n"
-           "                        (0.3, -4, -6), (4, -4, -6), (4, -0.6, -6), (0.3, -0.6, -6)]\n"
-           "    uniform token subdivisionScheme = \"none\"\n"
-           "    uniform bool doubleSided = 1\n"
-           "    rel material:binding = </Materials/Glow>\n}\n";
+/// The ball: a sphere of radius 0.5 at z -3, bound to </Materials/Glass>.
+void ballMesh(std::ofstream& out) {
     constexpr int kU = 64;
     constexpr int kV = 32;
     out << "def Mesh \"Ball\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
@@ -489,8 +481,28 @@ fs::path ballStage() {
         }
     }
     out << "]\n    uniform token subdivisionScheme = \"none\"\n"
-           "    rel material:binding = </Materials/Glass>\n}\n"
-           "def Scope \"Materials\"\n{\n"
+           "    rel material:binding = </Materials/Glass>\n}\n";
+}
+
+/// `cloud`, when given, is a stage of gaussians standing where the lamp's
+/// two corners do, and the lamp is left out.
+fs::path ballStage(const fs::path& cloud = {}) {
+    const fs::path path = scratch(cloud.empty() ? "raster_ball_lens.usda" : "raster_ball_lens_splats.usda");
+    std::ofstream out(path);
+    if (!cloud.empty()) {
+        out << "#usda 1.0\n(\n    upAxis = \"Y\"\n    subLayers = [@./" << cloud.filename().string() << "@]\n)\n";
+    } else {
+        out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+               "def Mesh \"Lamp\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+               "    int[] faceVertexCounts = [4, 4]\n    int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7]\n"
+               "    point3f[] points = [(-4, -0.3, -6), (0, -0.3, -6), (0, 4, -6), (-4, 4, -6),\n"
+               "                        (0.3, -4, -6), (4, -4, -6), (4, -0.6, -6), (0.3, -0.6, -6)]\n"
+               "    uniform token subdivisionScheme = \"none\"\n"
+               "    uniform bool doubleSided = 1\n"
+               "    rel material:binding = </Materials/Glow>\n}\n";
+    }
+    ballMesh(out);
+    out << "def Scope \"Materials\"\n{\n"
            "    def Material \"Glow\"\n    {\n"
            "        token outputs:mtlx:surface.connect = </Materials/Glow/Surface.outputs:out>\n"
            "        def Shader \"Surface\"\n        {\n"
@@ -561,9 +573,154 @@ TEST_CASE("the raster route's refraction turns a glass ball's view over as the p
     for (uint32_t q = 0; q < 4; ++q) {
         std::printf("  the ball's quarter %u: path traced %.3f, raster refracted %.3f\n", q, traced[q], raster[q]);
         lit = std::max(lit, traced[q]);
-        CHECK(raster[q] == Catch::Approx(traced[q]).margin(0.12));
+        CHECK(raster[q] == Catch::Approx(traced[q]).margin(0.04));
     }
     CHECK(lit > 0.4);   // some quarter is lit: the test means something
+}
+
+// GLASS THAT SEES GLASS: the same ball in front of a lamp that fills the
+// view at z -9.5, with a slab of red glass 0.1 deep at z -9 over the right of
+// it, from x 1.6 out -- clear of the ball's own outline there (1.52), so the
+// eye sees the slab beside the ball and the ball's left shows it turned
+// over. The path tracer has the band of the ball 44 to 52 pixels left of its
+// centre red (the slab's edge shows at 38); the raster showed the lamp bare there, since the frame behind
+// the glass has no glass in it. The refraction's second dispatch stops at the
+// slab's near face and reads it as the first drew it.
+namespace {
+
+/// `behind` puts the slab across the whole lamp, the ball's own outline
+/// included: a glass behind another on the eye's line.
+fs::path ballSeesSlabStage(bool behind = false) {
+    const fs::path path = scratch(behind ? "raster_ball_before_slab.usda" : "raster_ball_sees_slab.usda");
+    const char* x0 = behind ? "-7" : "1.6";
+    std::ofstream out(path);
+    out << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n"
+           "def Mesh \"Lamp\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+           "    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+           "    point3f[] points = [(-8, -8, -9.5), (8, -8, -9.5), (8, 8, -9.5), (-8, 8, -9.5)]\n"
+           "    uniform token subdivisionScheme = \"none\"\n"
+           "    uniform bool doubleSided = 1\n"
+           "    rel material:binding = </Materials/Glow>\n}\n"
+           "def Mesh \"Slab\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n"
+           "    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]\n"
+           "    int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 4, 7, 3, 1, 2, 6, 5, 0, 1, 5, 4, 3, 7, 6, 2]\n"
+           "    point3f[] points = [(" << x0 << ", -6, -9.1), (7, -6, -9.1), (7, 6, -9.1), (" << x0 << ", 6, -9.1),\n"
+           "                        (" << x0 << ", -6, -9), (7, -6, -9), (7, 6, -9), (" << x0 << ", 6, -9)]\n"
+           "    uniform token subdivisionScheme = \"none\"\n"
+           "    uniform bool doubleSided = 1\n"
+           "    rel material:binding = </Materials/Red>\n}\n";
+    ballMesh(out);
+    out << "def Scope \"Materials\"\n{\n"
+           "    def Material \"Glow\"\n    {\n"
+           "        token outputs:mtlx:surface.connect = </Materials/Glow/Surface.outputs:out>\n"
+           "        def Shader \"Surface\"\n        {\n"
+           "            uniform token info:id = \"ND_surface_unlit\"\n"
+           "            float inputs:emission = 1\n"
+           "            color3f inputs:emission_color = (1, 1, 1)\n"
+           "            token outputs:out\n        }\n    }\n";
+    for (const char* name : {"Glass", "Red"}) {
+        out << "    def Material \"" << name << "\"\n    {\n"
+            << "        token outputs:mtlx:surface.connect = </Materials/" << name << "/Surface.outputs:out>\n"
+            << "        def Shader \"Surface\"\n        {\n"
+               "            uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n"
+               "            float inputs:transmission_weight = 1\n"
+            << (name[0] == 'R' ? "            color3f inputs:transmission_color = (0.9, 0.1, 0.1)\n" : "")
+            << "            float inputs:specular_roughness = 0\n"
+               "            float inputs:specular_ior = 1.5\n"
+               "            token outputs:out\n        }\n    }\n";
+    }
+    out << "}\ndef Camera \"Camera\"\n{\n"
+           "    float focalLength = 20\n"
+           "    float horizontalAperture = 24.576\n    float verticalAperture = 18.432\n"
+           "    float2 clippingRange = (0.1, 1000)\n}\n";
+    return path;
+}
+
+/// The mean of the ball's band 44 to 52 pixels left of its centre, 512 x 384,
+/// of the 24 pixels square at its centre (1), or of the band 56 to 60 pixels
+/// left of it (2), which reads past the screen's edge.
+render::ImageStats ballLeft(test::Gpu* gpu, const fs::path& path, const char* technique, int where = 0) {
+    auto renderer = usd::StageRenderer::open(path);
+    if (!renderer) FAIL(renderer.error().toString());
+    renderer.value()->setScreenSpaceRefraction(true);
+    (*renderer)->setPathSamples(64);
+    (*renderer)->setPathTotal(64);
+    (*renderer)->setPathBounces(8);
+    auto image = (*renderer)->render("/Camera", 0.0, 512, 384, technique);
+    if (!image) FAIL(image.error().toString());
+    gpu::BufferDesc desc;
+    desc.bytes = image->rgba.size() * sizeof(float);
+    desc.elementBytes = 16;
+    auto made = gpu::Buffer::create(*gpu->device, desc, image->rgba.data());
+    REQUIRE(made);
+    auto stats = where == 1 ? render::imageStats(*gpu->library, *made, 512, 384, 256 - 12, 192 - 12, 256 + 12, 192 + 12)
+                 : where == 2 ? render::imageStats(*gpu->library, *made, 512, 384, 256 - 60, 192 - 8, 256 - 56, 192 + 8)
+                        : render::imageStats(*gpu->library, *made, 512, 384, 256 - 52, 192 - 12, 256 - 44, 192 + 12);
+    REQUIRE(stats);
+    return *stats;
+}
+
+}   // namespace
+
+TEST_CASE("the raster route's refraction shows a glass through another as the path tracer does",
+          "[usd][gpu][mesh][raster][emissive][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!tracesRays(gpu)) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const fs::path path = ballSeesSlabStage();
+    const render::ImageStats traced = ballLeft(gpu, path, "rt");
+    const render::ImageStats raster = ballLeft(gpu, path, "raster");
+    report("path traced, the ball's left over the red slab", traced);
+    report("raster, refracted, the same", raster);
+    REQUIRE(traced.mean[0] > 0.2);
+    CHECK(traced.mean[1] / traced.mean[0] < 0.1);   // the slab is what the ball shows there
+    CHECK(raster.mean[1] / raster.mean[0] < 0.1);
+    CHECK(raster.mean[0] == Catch::Approx(traced.mean[0]).margin(0.05));
+}
+
+// A GLASS BEHIND ANOTHER: the slab across the whole lamp, so the ball stands
+// in front of it on the eye's line and the frame's own ids hold no slab
+// under the ball. The path tracer has the ball's middle red; the raster
+// showed the lamp bare there, white. The farthest glass at each pixel is
+// drawn and shaded apart, and the ball's bent ray stops at it.
+TEST_CASE("the raster route's refraction shows a glass behind another as the path tracer does",
+          "[usd][gpu][mesh][raster][emissive][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!tracesRays(gpu)) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const fs::path path = ballSeesSlabStage(true);
+    const render::ImageStats traced = ballLeft(gpu, path, "rt", 1);
+    const render::ImageStats raster = ballLeft(gpu, path, "raster", 1);
+    report("path traced, the ball's middle before the red slab", traced);
+    report("raster, refracted, the same", raster);
+    REQUIRE(traced.mean[0] > 0.2);
+    CHECK(traced.mean[1] / traced.mean[0] < 0.1);
+    CHECK(raster.mean[1] / raster.mean[0] < 0.1);
+    CHECK(raster.mean[0] == Catch::Approx(traced.mean[0]).margin(0.05));
+}
+
+// GLASS IN THE GUARD BAND: the same stage, the ball's band 56 to 60 pixels
+// left of its centre, whose bent rays land on the lamp past the screen's
+// right edge, where the slab still covers it. The band is the frame without
+// glass and showed the lamp bare, white; the band's glass is now weighed in
+// as a pane.
+TEST_CASE("the raster route's refraction meets glass past the screen's edge",
+          "[usd][gpu][mesh][raster][emissive][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!tracesRays(gpu)) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    const fs::path path = ballSeesSlabStage(true);
+    const render::ImageStats traced = ballLeft(gpu, path, "rt", 2);
+    const render::ImageStats raster = ballLeft(gpu, path, "raster", 2);
+    report("path traced, the ball's rim before the red slab", traced);
+    report("raster, refracted, the same", raster);
+    REQUIRE(traced.mean[0] > 0.2);
+    CHECK(traced.mean[1] / traced.mean[0] < 0.1);
+    CHECK(raster.mean[1] / raster.mean[0] < 0.1);
+    CHECK(raster.mean[0] == Catch::Approx(traced.mean[0]).margin(0.08));
 }
 
 // SPLATS BEHIND THE GLASS: a wall of gaussians at z -4.5, grey 0.6 and
@@ -645,4 +802,64 @@ TEST_CASE("the raster route's refraction bends splats behind the glass as it ben
     CHECK(through.mean[0] / bare.mean[0] == Catch::Approx(0.96 * 0.96).epsilon(0.03));
     CHECK(through.mean[2] / through.mean[0] == Catch::Approx(1.0).epsilon(0.02));
     CHECK(unbent.mean[0] < 0.1 * bare.mean[0]);
+}
+
+// AND IN THE GUARD BAND: the ball of the test above in front of the same two
+// corners made of gaussians, white and linear, at z -6. Most of what the
+// ball's outer quarters show lies past the screen's edge, where the bent
+// ray reads the guard band: the splats are drawn into it over its meshes
+// (Engine's glassSplatWideLayer_), so the quarters read what they do in
+// front of the lamp. Before, the band held meshes alone and the two lit
+// quarters read what the screen's own splats gave them.
+namespace {
+
+fs::path splatCornersStage(test::Gpu* gpu) {
+    const fs::path cloudPath = scratch("splat_corners.usda");
+    if (!fs::exists(cloudPath)) {
+        io::RawSplats raw;
+        raw.source = "glass tint synthetic";
+        raw.linear = true;
+        io::SplatEncoding& e = raw.encoding;
+        e.floatsPerRecord = 14;
+        e.x = 0; e.y = 1; e.z = 2; e.opacity = 3; e.scale0 = 4; e.scale1 = 5; e.scale2 = 6;
+        e.rotW = 7; e.rotX = 8; e.rotY = 9; e.rotZ = 10; e.dc0 = 11; e.dc1 = 12; e.dc2 = 13;
+        const float dc = (1.0F - 0.5F) / 0.28209479F;
+        const float step = 0.05F;
+        const auto fill = [&](float x0, float x1, float y0, float y1) {
+            for (float y = y0 + 0.5F * step; y < y1; y += step) {
+                for (float x = x0 + 0.5F * step; x < x1; x += step) {
+                    const float r[14] = {x, y, -6.0F, 5.0F, std::log(0.04F), std::log(0.04F), std::log(0.004F),
+                                         1.0F, 0.0F, 0.0F, 0.0F, dc, dc, dc};
+                    raw.records.insert(raw.records.end(), r, r + 14);
+                    raw.count += 1;
+                }
+            }
+        };
+        fill(-4.0F, 0.0F, -0.3F, 4.0F);
+        fill(0.3F, 4.0F, -4.0F, -0.6F);
+        usd::ExportOptions options;
+        options.addCamera = false;
+        options.metersPerUnit = 1.0;
+        REQUIRE(usd::writeParticleFieldStage(*gpu->library, raw, cloudPath, options));
+    }
+    return ballStage(cloudPath);
+}
+
+}   // namespace
+
+TEST_CASE("the raster route's refraction meets splats past the screen's edge as it meets meshes there",
+          "[usd][gpu][mesh][raster][splat][glass][refraction]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!gpu->device->caps().rasterization) {
+        SKIP("needs rasterisation");
+    }
+    const std::array<double, 4> lamp = ballQuarters(gpu, ballStage(), "raster");
+    const std::array<double, 4> cloud = ballQuarters(gpu, splatCornersStage(gpu), "raster");
+    double lit = 0.0;
+    for (uint32_t q = 0; q < 4; ++q) {
+        std::printf("  the ball's quarter %u: in front of the lamp %.3f, of the splats %.3f\n", q, lamp[q], cloud[q]);
+        lit = std::max(lit, lamp[q]);
+        CHECK(cloud[q] == Catch::Approx(lamp[q]).margin(0.08));
+    }
+    CHECK(lit > 0.4);
 }

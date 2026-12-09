@@ -15,7 +15,8 @@ namespace {
 /// The pipeline the visibility raster draws with, whichever fragment shader
 /// it ends in: one RGBA32Uint target of (instance + 1, triangle), reversed
 /// depth, and no culling of its own (the fragment applies Hydra's rule).
-gpu::RasterDesc visibilityDesc(const std::string& module, const char* vertexEntry, const char* fragmentEntry) {
+gpu::RasterDesc visibilityDesc(const std::string& module, const char* vertexEntry, const char* fragmentEntry,
+                               bool farthest = false) {
     gpu::RasterDesc desc;
     desc.module = module;
     desc.vertexEntry = vertexEntry;
@@ -24,7 +25,8 @@ gpu::RasterDesc visibilityDesc(const std::string& module, const char* vertexEntr
     ids.format = rhi::Format::RGBA32Uint;
     desc.targets = {ids};
     desc.depthFormat = rhi::Format::D32Float;
-    desc.depthFunc = rhi::ComparisonFunc::Greater;   // reversed: nearer is larger
+    // Reversed depth: nearer is larger.
+    desc.depthFunc = farthest ? rhi::ComparisonFunc::Less : rhi::ComparisonFunc::Greater;
     return desc;
 }
 
@@ -156,12 +158,23 @@ Result<void> VisibilityRaster::ensureCutout(const MaterialPrograms& programs) {
 
 Result<void> VisibilityRaster::render(gpu::CommandBatch& batch, const world::GpuScene& scene,
                                       const render::Projection& projection, uint32_t width, uint32_t height,
-                                      VisibilityTargets& targets, const MaterialFrame* cutouts) {
+                                      VisibilityTargets& targets, const MaterialFrame* cutouts, bool farthest) {
+    if (farthest && cutouts == nullptr) {
+        return Error(ErrorCode::InvalidArgument, "visibility raster: the farthest surface is the cutout pass's");
+    }
     if (cutouts != nullptr && !cutouts->valid()) {
         return Error(ErrorCode::InvalidArgument, "visibility raster: incomplete cutout materials");
     }
     if (cutouts != nullptr) {
         ATHENEA_TRY(ensureCutout(*cutouts->programs));
+    }
+    // The pipeline with the depth test turned round, made when first asked for.
+    if (farthest && cutoutFarthestModule_ != cutoutModule_) {
+        auto far = gpu::RasterKernel::create(
+            *library_, visibilityDesc(cutoutModule_ + "_raster", "cutoutVertex", "cutoutFragment", true));
+        if (!far) return std::move(far).error();
+        cutoutFarthest_ = std::move(*far);
+        cutoutFarthestModule_ = cutoutModule_;
     }
     // Rays leave no depth texture: the rasteriser remakes both.
     if (targets.width != width || targets.height != height || !targets.ids.valid() || !targets.depth.valid()) {
@@ -194,7 +207,7 @@ Result<void> VisibilityRaster::render(gpu::CommandBatch& batch, const world::Gpu
     pass.colours = {(*idsView).get()};
     pass.clearColours = {{0.0F, 0.0F, 0.0F, 0.0F}};
     pass.depth = (*depthView).get();
-    pass.depthClear = 0.0F;
+    pass.depthClear = farthest ? 1.0F : 0.0F;
     pass.bind = [&](rhi::ShaderCursor cursor) {
         bindScene(cursor, scene);
         if (cutouts != nullptr) {
@@ -213,7 +226,7 @@ Result<void> VisibilityRaster::render(gpu::CommandBatch& batch, const world::Gpu
         draw.firstInstance = range.firstInstance;
         draws.push_back(draw);
     }
-    (cutouts != nullptr ? cutout_ : pass_).run(batch, pass, draws);
+    (cutouts == nullptr ? pass_ : farthest ? cutoutFarthest_ : cutout_).run(batch, pass, draws);
     return ok();
 }
 

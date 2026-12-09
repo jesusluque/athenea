@@ -58,6 +58,9 @@ public bool materialCuts(CameraParams camera, uint2 pixel, uint4 seen) {
     if (lookup.glassLayer == kGlassLayerBehind && (m.flags & kMaterialTransmits) != 0) {
         return true;
     }
+    if (lookup.glassLayer == kGlassLayerEntry && (m.flags & kMaterialTransmits) == 0) {
+        return true;
+    }
     if (lookup.glassLayer == kGlassLayerExit &&
         ((m.flags & kMaterialTransmits) == 0 || (m.flags & kMaterialThinGlass) != 0)) {
         return true;
