@@ -1054,7 +1054,8 @@ static float             gSpiralTurn;     // this pixel's turn of the spread's s
 static const uint  kRefractSteps = 64;
 static const uint  kRefractRefine = 6;
 static const float kRefractReach = 6.0;        // the march's length, in the glass's own view z
-static const float kRefractThickness = 0.08;   // how deep behind a surface still counts, as a share of its view z
+static const float kRefractThickness = 0.08;   // how far from the hit's view z a splat still stands at it, as a share
+static const float kRefractThin = 0.015;       // how deep a surface is taken to be where a step does not say
 static const uint  kRefractTaps = 16;
 /// A crossing's spread per unit of the lobe's GGX alpha, in radians: the
 /// two faces' (1 - 1/ior and ior - 1 of a normal's tilt at 1.5) together.
@@ -1296,6 +1297,7 @@ float3 wideAround(float2 p, float2 radius) {
 bool metAlong(float3 origin, float3 direction, float scale, float2 spread, out float3 seen) {
     seen = float3(0.0);
     float previous = 0.0;
+    bool ahead = true;   // the step before ended before the surface under it
     const float reach = kRefractReach * scale;
     for (uint i = 1; i <= kRefractSteps; ++i) {
         const float u = float(i) / float(kRefractSteps);
@@ -1308,7 +1310,13 @@ bool metAlong(float3 origin, float3 direction, float scale, float2 spread, out f
         if (surface < 0.0) {
             break;
         }
-        if (surface > 0.0 && q.z > surface && q.z - surface < kRefractThickness * surface) {
+        // A step that ends behind a surface from one that ended before its
+        // own crossed something, however far behind it ends: the crossing is
+        // narrowed, and it is a surface met where the ray ends on it. Where
+        // it ends far behind, the ray went behind a piece's edge, a piece no
+        // deeper than kRefractThin for all the frame knows, and it goes on.
+        const bool behind = surface > 0.0 && q.z > surface;
+        if (behind && (ahead || q.z - surface < kRefractThin * surface)) {
             float lo = previous;
             float hi = t;
             for (uint k = 0; k < kRefractRefine; ++k) {
@@ -1322,6 +1330,12 @@ bool metAlong(float3 origin, float3 direction, float scale, float2 spread, out f
                 }
             }
             const float3 hq = origin + direction * hi;
+            const float hs = behindDepthOf(hq, scale);
+            if (!(hs > 0.0 && hq.z - hs < kRefractThin * hs)) {
+                ahead = false;
+                previous = t;
+                continue;
+            }
             const float2 hp = refractPixel(hq);
             if (onScreen(hp)) {
                 // Another glass, if that is what stopped it: nearer than
@@ -1354,6 +1368,7 @@ bool metAlong(float3 origin, float3 direction, float scale, float2 spread, out f
             seen = there;
             return true;
         }
+        ahead = !behind;
         previous = t;
     }
     return false;

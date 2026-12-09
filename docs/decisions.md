@@ -28272,6 +28272,43 @@ the pawn (one run of 318 ms, stopped by the thermal guard, left out):
 
 No cost the frame shows: only the rim's pixels carry enough to march again.
 
+**A ray that goes behind a piece is not stopped by it (9 Dec).** The march
+of what leaves a glass (`metAlong`) took a ray for stopped wherever a step
+ended behind the behind layer by less than 8% of its view z: 4 cm at half a
+metre, deeper than the pawn's stem, so a ray passing behind a piece read the
+piece. The Reflex scene's cube showed the pawn's dark base where the path
+trace shows the wall, and the pawn's glass head read 0.78 of the path trace.
+A depth of 3% and of 1.5% alone let rays through the floor seen along
+itself, whose view z a step leaves by more than that (bands without checker
+in the balls; at 1.5% with no more, the clear ball's relMSE 2.83). Now a
+step that ends behind a surface, from one that ended before its own, is
+narrowed as before whatever the distance, and the surface is met only if
+the narrowed point lies within 1.5% behind it (`kRefractThin`); where it
+lies further the ray went behind an edge, and goes on. A step already
+behind stops only within that 1.5%.
+
+Against a new reference of the Reflex scene, 8192 paths and 12 bounces
+(`reflex_pt_12b_8k.exr`; the 1024 paths' cube was grain), mean luminance
+over the reference's and relMSE after matching means at sigma 2
+(`glasses.py`), 960 x 540, the sky's occlusion on:
+
+| glass | before | now |
+|---|---|---|
+| the pawn's head | 0.782, 0.0600 | 0.900, 0.0435 |
+| clear ball | 0.927, 0.2451 | 0.941, 0.2515 |
+| amber ball | 0.931, 0.0338 | 0.942, 0.0384 |
+| cube | 0.935, 0.1738 | 0.940, 0.1363 |
+| cube, its low part | 0.733, 0.1253 | 0.799, 0.1114 |
+
+The frame, 1920 x 1080, `--frames 30 --no-readback`, medians of three runs
+each: 35.09 / 35.02 / 35.17 ms before, 35.60 / 35.77 / 36.25 ms now. The
+refraction's cases of `athenea_usd_tests` pass as they did (the ball's
+quarters 0.871 and 0.844 against 0.873 and 0.852 path traced). Not done:
+the cube's low part still shows dark marble where the path trace shows the
+wall turned back by the floor's face, and its top face the wall's checker
+one sample a pixel where the path trace shows its mean; the chrome ball
+(relMSE 0.43) and the gold one (0.10), which this march does not draw.
+
 ## The sky a mesh does not see, on the raster route (7 Dec)
 
 A prefiltered dome lights a mesh's diffuse lobe with the irradiance of the
