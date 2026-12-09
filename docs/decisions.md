@@ -28531,6 +28531,28 @@ note says the samples do not follow), which a sharp reading needs; and the
 open floors under the path trace once the sky is read sharp, which is light
 of a second bounce the frame does not hold.
 
+**Half the rays drawn by the dome's image: tried, not kept** (9 Dec). Two
+of the four rays by `domeImageSample`, each ray weighed by both densities
+together (the image's density written in the kernel: `domeHasImage` finds
+this sky too even to sample, and `domeImagePdf` is zero with it). With the
+sky read as it is (0.12) no region moves by more than 0.008; read sharper,
+the blotches stay and the means do not come nearer:
+
+| region | as it is | drawn, 0.12 | drawn, 0.03 | drawn, 0.01 |
+|---|---|---|---|---|
+| far floor, pawn to knight | 1.132 | 1.128 | 1.050 | 1.096 |
+| wall low, pawn to knight | 1.023 | 1.021 | 1.059 | 1.072 |
+| wall beside the rook | 0.964 | 0.968 | 0.953 | 0.940 |
+| far floor, right of the knight | 0.993 | 0.985 | 0.913 | 0.922 |
+| far floor, left | 0.969 | 0.965 | 0.939 | 0.965 |
+| frame | 0.982 | 0.983 | 0.972 | 0.971 |
+
+The image's density is its finest level's and the sky is read at a coarser
+one, so a ray beside a lamp is weighed for a dark texel and loses a bright
+one. A density of the level the sky is read at needs a descent that stops
+there, which lights_image.slang does not have. The change is kept as
+`athenea-renders/refraction/sky_drawn_by_image.patch`.
+
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 
 A bake's "traced in" held the stage's opening and its first frame, so 64
