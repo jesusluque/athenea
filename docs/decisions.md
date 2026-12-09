@@ -28501,6 +28501,36 @@ the rook lose what the floor between the pieces gains. The floor between
 the pawn and the knight is over for a reason the others do not share, not
 found; the open wall's middle reads 5% under with or without the rule.
 
+**The covered sky read sharper: measured, not kept** (9 Dec). The picture
+of the raster over the path trace (`ratio.py`) shows where the floor
+between the pawn and the knight is over: the cores of the pieces' shadows
+are too light and a wide halo around them too dark, the open wall's middle
+in it. A covered ray loses the dome's image at the mip a lobe `kSkySeen` =
+0.12 wide reads, texels of 22 degrees on this 4k image, so a lamp a piece
+covers whole is taken away in part and over a wider floor. Read sharper,
+960 x 540, mean over the path trace's:
+
+| region | 0.12 (as it is) | 0.03 | 0.01 |
+|---|---|---|---|
+| far floor, pawn to knight | 1.132 | 1.068 | 1.048 |
+| wall low, pawn to knight | 1.023 | 1.061 | 1.064 |
+| wall beside the knight | 1.017 | 1.047 | 1.045 |
+| wall beside the rook | 0.964 | 0.953 | 0.955 |
+| far floor, left | 0.969 | 0.934 | 0.947 |
+| far floor, right of the knight | 0.993 | 0.948 | 0.956 |
+| open wall, middle | 0.950 | 0.961 | 0.959 |
+| frame | 0.982 | 0.971 | 0.971 |
+
+The shadow's core comes down as the reading says, but four rays by the
+cosine do not find a sharp lamp often enough: the frame grains in blotches
+of the gather's size, the open floors fall 4% and the walls rise 4%.
+Gathering over 3 x 3 texels in place of 7 x 7 (`kSkyReach` = 1) changes no
+region's mean by more than 0.003. Not done: rays drawn by the dome's image
+beside the cosine's (lights_image.slang's descent, whose density its own
+note says the samples do not follow), which a sharp reading needs; and the
+open floors under the path trace once the sky is read sharp, which is light
+of a second bounce the frame does not hold.
+
 ## mesh2splat: where the time goes, and the materials' documents made side by side
 
 A bake's "traced in" held the stage's opening and its first frame, so 64
