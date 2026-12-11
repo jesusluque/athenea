@@ -613,8 +613,10 @@ the polish-field gate:
 *References:* Karis, B., "Real Shading in Unreal Engine 4", SIGGRAPH 2013 Course; `relitByDome` in `shaders/athenea/splat/splat_relight.slang`.
 :::
 
-- **The polish's openness and gate.** $\chi = 1$ and $O = O(\mathbf{m}, \alpha)$ only where the material's own
-  roughness is at least `kPolishFieldRoughness` = 0.3; elsewhere $\chi = 0$ and $O = O_{\text{L}}$. On the Corvette's
+- **The polish's openness and gate.** $\chi = 1$ and $O = O(\mathbf{m}, \alpha)$ where the material's own
+  roughness is at least `kPolishFieldRoughness` = 0.3, or where the Gaussian turns less than `kPolishFieldTurn` = 0.25 rad
+  across its footprint (twice the bake's spread, §4.9.1: it has one mirror direction, as a chrome ball's do and a thin
+  tube's do not); elsewhere $\chi = 0$ and $O = O_{\text{L}}$. On the Corvette's
   chrome (0) and rough metal (0.22) the cells' openness read 1.64 and 0.221 relMSE against the path trace where the
   harmonics' read 1.05 and 0.128 for the same mean, and the field read the metals a third bright (chrome 0.261 where the
   path trace reads 0.197). A lobe at 0.3 or wider is wider than the field's degree resolves, so what closes it (a ball's
