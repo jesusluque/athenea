@@ -34,7 +34,11 @@ escribe `!--no-x`, el comportamiento está activo y el flag lo apaga.
 
 La sección *Building* del README tiene los requisitos con sus versiones y
 prefijos, los tres scripts de dependencias, los submódulos y los
-presets de CMake. Aquí no se repite. Lo que importa después es el entorno en
+presets de CMake. Aquí no se repite. Dos presets más, `macos-arm64-webgpu` y
+`linux-x86_64-webgpu`, son la build release con el backend WebGPU junto al de
+la plataforma (`ATHENEA_WEBGPU=ON`, §1.4); necesitan Dawn en
+`~/tools/dawn-138.0.7204.168` (`scripts/build-dawn.sh`, o `ATHENEA_DAWN_ROOT`)
+y dejan `libdawn` junto a los binarios en `bin/`. Lo que importa después es el entorno en
 el que corre el binario.
 
 Una release en GitHub trae un instalador y un archivo para cada sistema. Cada
@@ -166,7 +170,8 @@ arrancado antes de cualquiera de los dos ve el cambio al reiniciarlo.
 | `ATHENEA_SPLAT_QUADS` | con cualquier valor: un frame de gaussianas sin más se dibuja con el rasterizador del dispositivo, un quad por splat visible y el más cercano primero, en lugar de los pares, la ordenación por tile y el blend (`RenderSettings::quads`). Solo donde el frame es eso: sin mallas ni puntos bajo los splats, sin Cryptomatte, con profundidad media y sin ninguna nube relit, catcher, medio o con transfer; lo demás lo dibujan los tiles como antes. No en CUDA, que no tiene rasterizador. La imagen es la de los tiles salvo el redondeo del blend (un píxel se detiene al 0,996 de cobertura, no al 0,9999). |
 | `ATHENEA_STREAM_TRACE` | con cualquier valor: cada pool en vivo registra, en cada actualización, la época mostrada, las páginas colocadas, las épocas que esperan y las que se construyen (páginas que faltan), las cargas en cola y en curso, el staging libre y los contadores de su fuente. |
 | `ATHENEA_LOD_TIMES` | con cualquier valor: una línea cada 30 cortes con los milisegundos que un corte gasta en elegir, en comparar con el corte anterior y en reunir (gather; esperando a que acabe, cosa que un frame no hace). |
-| `ATHENEA_BACKEND` | qué dispositivo abrir, como un orden separado por comas: `metal,cuda,vulkan,d3d12`. Las palabras desconocidas avisan y se saltan. |
+| `ATHENEA_BACKEND` | qué dispositivo abrir, como un orden separado por comas: `metal,cuda,vulkan,d3d12,webgpu`. Las palabras desconocidas avisan y se saltan. `webgpu` solo se abre si se nombra, y solo en una build con `ATHENEA_WEBGPU` (si no, se informa como `not built in`). |
+| `ATHENEA_WEBGPU_WEB_LIMITS` | sujeta un dispositivo WebGPU a los límites de un navegador en vez de a los de su adaptador. Sin definir o `0`: los del adaptador. `1` o `default`: los valores por defecto de la especificación de WebGPU, que todo navegador concede -- 8 storage buffers por etapa de shader, 16384 bytes de memoria de workgroup, 128 MiB por binding de storage, 256 MiB por buffer. `10` o `typical`: lo que informa el 98-99 % de los adaptadores -- 10 buffers, 32768 bytes, 256 MiB por binding, 256 MiB por buffer (este último no está medido, así que se queda en el valor por defecto). `S,W,B,F`: storage buffers, bytes de workgroup, MiB por binding, MiB por buffer. Un límite solo se baja, nunca se sube por encima del del adaptador. Un kernel que pase un límite falla al crear su pipeline, nombrando el límite. El dispositivo imprime los límites a los que quedó sujeto. Solo lo lee el backend WebGPU. |
 | `ATHENEA_GPU_VALIDATION` | cualquier valor: las capas de validación y depuración de la API gráfica (la de D3D12 necesita las Graphics Tools de Windows), para un fallo del que el driver no da motivo, como un pipeline que no puede crear. Lento. |
 | `ATHENEA_METAL_LOCALS` | `zero` o `pattern`, solo Metal: todos los kernels se compilan con sus locales inicializadas (`-ftrivial-auto-var-init`), para distinguir un kernel que lee una local indefinida de uno con otra causa (`docs/development.md` §2). No es una forma de ejecutar: varios puntos por ciento más lento por frame, y una primera compilación de minutos. La caché de shaders no sabe de ella: úsese con un `ATHENEA_SHADER_CACHE` vacío. Cualquier otro valor se avisa y se ignora. |
 | `ATHENEA_MTLX_DUMP` | la ruta de un directorio, acabada en su separador: el documento MaterialX hecho de la red de cada material se escribe ahí, un `.mtlx` por material con el nombre de su prim y `/` como `_`. Para un material que llega gris |
@@ -195,6 +200,7 @@ lo que ve.
 | OpenVDB | los campos de volumen `.vdb` se rechazan al leerlos. El path tracer sigue necesitando `nanovdb/PNanoVDB.h` de NanoVDB, solo cabecera: un prefijo de USD que no la tiene nombra un directorio que la contiene con `-DATHENEA_NANOVDB_INCLUDE=<dir>`, o el configure avisa de que los kernels del path tracer no compilarán. |
 | Cabeceras de OptiX (CUDA) | el ray tracing por pipeline en CUDA: la visibilidad de las mallas por rayos (`--visibility rays`) y la ruta por hardware del trazador de splats. El path tracer y los horneados trazan allí por el BVH por compute, estén o no. |
 | zstd | Nada por defecto: se descarga y se compila como libwebp (1.5.7). Con `ATHENEA_FETCH_CODECS=OFF`, las nubes `.spz` se rechazan, con `this build reads no .spz`. |
+| Dawn (`ATHENEA_WEBGPU` apagado, por defecto) | el backend WebGPU: `ATHENEA_BACKEND=webgpu` informa `WebGPU (not built in)`. Nada más. |
 
 ### 1.4 Metal y CUDA
 
@@ -230,6 +236,13 @@ Lo que cambia entre ellos, en la práctica:
   motor. En Vulkan corre a través de CUDA con memoria importada.
 - **Media precisión.** `athenea info` dice si la hay; donde no la hay el motor se
   queda con buffers float y no cambia nada más.
+- **WebGPU** (una build `*-webgpu`, `ATHENEA_BACKEND=webgpu`) es Dawn, el
+  WebGPU de Chrome, sobre Metal o Vulkan por debajo. Está para ejecutar en
+  nativo el backend del navegador: sin ray queries, sin estructuras de
+  aceleración, sin denoiser, sin operaciones de wave, y con los shaders
+  compilados a WGSL. Hoy los kernels del raster de splats compilan a WGSL; con
+  `ATHENEA_WEBGPU_WEB_LIMITS` la proyección y la decodificación aún no caben en
+  el límite de storage buffers de un navegador (docs/decisions.md, «WebGPU»).
 
 ### 1.5 Códigos de salida, y dónde se imprime un error
 
@@ -266,7 +279,7 @@ versión publicada (`CHANGELOG.md`).
 
 | Opción | Valor | Por defecto | Notas |
 |---|---|---|---|
-| `--backend` | `metal` \| `cuda` \| `vulkan` \| `d3d12` | la preferencia de la plataforma | un backend, no una lista |
+| `--backend` | `metal` \| `cuda` \| `vulkan` \| `d3d12` \| `webgpu` | la preferencia de la plataforma | un backend, no una lista; `webgpu` solo en una build con `ATHENEA_WEBGPU` |
 
 Imprime el backend y la tarjeta, si rasteriza, si traza rayos por pipeline y
 por ray query, si tiene timestamps, medias y memoria unificada, la versión de
@@ -2620,6 +2633,161 @@ menos páginas que el máximo quita las demás. `--reference` mide el camino
 entero -- el ajuste a grado 3, la cuantización de SPZ, el stream e Hydra --
 contra la nube con esqueleto mientras se mueve.
 
+### 3.8 El visor web
+
+El visor propio de athenea sobre el WebGPU de una página web, por módulos
+(docs/decisions.md, "The web viewer"): su raster de splats, sus niveles de
+detalle, los armónicos y, después, las features reiluminadas, como un
+directorio que un sitio sirve tal cual. Se construye en la CPU, sin GPU:
+
+```sh
+scripts/web-kernels.py --out build/web/athenea          # necesita slangc; Naga y Dawn para sus comprobaciones
+node build/web/athenea/check.mjs build/web/athenea [x.spz]   # el motor contra sus kernels, en la CPU
+```
+
+La construcción falla si un kernel no compila, si Naga o Tint lo rechazan, o si
+pide más que los valores por defecto de la especificación: 8 storage buffers
+por etapa, 16384 bytes de memoria de workgroup.
+
+| Ruta | Qué es |
+|---|---|
+| `index.html`, `viewer.js`, `viewer.css` | la página del visor |
+| `build.json` | el commit desde el que se construyó el directorio (`commit`, `short`, `branch`, `dirty`), que la página muestra en su cabecera |
+| `athenea-webgpu.js` | el mismo motor como renderer del sitio athenea-web: `createRenderer`, `RENDERER_INFO` |
+| `lib/engine.js` | W-host: `Engine`, la API de la página de abajo |
+| `lib/gpu.js`, `lib/probe.js`, `lib/orbit.js`, `lib/math.js` | el ejecutor de kernels, la sonda de tier, la órbita, las matrices de la cámara |
+| `lib/loaders/` | `ply.js`, `spz.js`, y `cloud.js`, que comparten |
+| `lib/modules/` | `core-raster.js`, `sh.js`, `lod.js`: un manifiesto y los ganchos de cada uno |
+| `manifest.json` | por kernel: su fichero WGSL, el tamaño de workgroup, cada parámetro por nombre con su `@binding` y su tipo, los desplazamientos de los campos de un uniform, sus constantes override por `@id`, y lo que usa de los límites. `format` `athenea-webgpu-kernels`, `version` 1 |
+| `kernels/<entry>.wgsl` | un módulo WGSL por kernel, compilado desde `shaders/`; nunca se edita |
+| `check.mjs` | la comprobación en CPU de arriba |
+
+Todas las rutas son relativas y todos los imports se resuelven desde
+`import.meta.url`, sin ningún import por nombre suelto: el directorio se sirve
+tal cual, en cualquier sitio, y se carga con `import(url)`. Sin hilos, así que
+sin cabeceras COOP/COEP.
+
+**El visor** (`index.html`): el directorio se sirve tal cual, en cualquier ruta
+(el `/viewer/` del sitio). Un fichero se suelta en la página, se abre con el
+botón, o se da en la dirección:
+
+| Parámetro | Recibe | Por defecto |
+|---|---|---|
+| `s` | una escena del catálogo del sitio: `<assets>/<s>/scene.json` da el fichero, su transformación (la del fichero, o la de la escena), la primera cámara y el fondo | ninguno |
+| `f` | con `s`: el formato que abrir, `spz` o `ply` | el primero de `spz`, `ply` que tenga la escena |
+| `assets` | dónde están las escenas | `https://athenea-assets.lucab.co.uk/scenes/` |
+| `url` | un `.ply` o `.spz`, relativo a la página o absoluto (con CORS) | ninguno: la página espera un fichero |
+| `tier` | `T1`, `T2`, `T3` | el de la sonda (abajo) |
+| `transform` | JSON, como lo da un scene.json, sobre el de la escena: `{"position": [x,y,z], "rotation": [x,y,z] (grados, XYZ), "scale": s}` | ninguno |
+| `eye`, `target`, `fov` | `x,y,z`, `x,y,z`, grados verticales | la nube encuadrada, 50 |
+| `modules` | ids, separados por comas | `core-raster,sh,lod` |
+| `features` | JSON, las opciones de abajo: `{"linear": true, "lodThreshold": 2}` | el valor por defecto de cada opción |
+| `shot` | un nombre: se descarga `<nombre>.webp` 4 s después de dibujarse la nube, y las estadísticas se escriben en la consola | ninguno |
+
+La órbita: arrastre izquierdo gira alrededor del objetivo, arrastre derecho o
+con mayúsculas desplaza, la rueda acerca. El panel lista las opciones de cada
+módulo; la que el tier no puede tener sale en gris con el porqué. La línea de
+estadísticas: tier, píxeles, fps, ms por cuadro; splats, dibujados, visibles,
+pares; el umbral del LOD, los niveles y los slots.
+
+**Tiers**, de la sonda del adaptador, o `tier=`:
+
+| Tier | Cuándo | Dibujados como mucho | Suelo de celda | Resolución | Objetivo de cuadro |
+|---|---|---|---|---|---|
+| T1 | WebGPU con los límites por defecto, o cualquier móvil, tableta o visor | 1,25 M | 1,5 px | 1,5 × CSS | 33,3 ms |
+| T2 | 32 KiB de memoria de workgroup y 644 MB por vinculación | 2,5 M | 1 px | 2 × | 16,7 ms |
+| T3 | T2, 1,25 GB por vinculación y texturas BC | 4,5 M | 1 px | la de la pantalla | 16,7 ms |
+
+Sin WebGPU (T0), la página lo dice.
+
+**Los módulos y sus opciones** (`engine.setFeatures({id: valor})`):
+
+| Módulo | `id` de la opción | Recibe | Por defecto |
+|---|---|---|---|
+| core-raster | `antialias` | la compensación de energía del filtro de Mip-Splatting | true |
+| | `linear` | mezclar en luz lineal y codificar al final, como `athenea render`; false mezcla en el sRGB de pantalla, como los visores 3DGS estándar | false |
+| | `exposure` | un multiplicador, 0,25-4 | 1 |
+| sh | `shDegree` | 0-3; un pipeline por grado, sin mover datos | 3 |
+| lod | `lod` | niveles de detalle sí o no | true |
+| | `lodAuto` | el controlador sostiene el tiempo de cuadro y el presupuesto de dibujados del tier | true |
+| | `lodThreshold` | píxeles que puede abarcar una celda fusionada, 0,5-8; fijarlo apaga `lodAuto` | el inicial del tier (2 px en T1, 1 px en T2-T3) |
+
+**Niveles de detalle.** Se construyen en la GPU cuando la nube ha cargado (con
+4096 splats o más): el método del `LodBuilder` nativo -- orden Morton, niveles
+de un octree, una gaussiana fusionada por celda, hasta celdas de dos splats.
+En cada cuadro el corte dibuja fusionada una celda que abarca como mucho el
+umbral, en una lista que la proyección recorre sobre un número fijo de slots
+-- el presupuesto de dibujados del tier --, así que lo que el corte deja fuera
+no cuesta nada después del corte. El controlador sube el umbral ×1,25 cuando
+el corte quiere más que los slots, o cuando la décima parte de los cuadros del
+último medio segundo pasa de 1,5 × el objetivo; lo baja tras tres segundos por
+debajo de 0,7 ×, y no en los diez segundos siguientes a subirlo; del suelo del
+tier a 8 px. Un pool con los splats y todos los niveles ocupa unas 1,6 veces la
+memoria de la nube.
+
+**El motor** (`lib/engine.js`), lo que una página maneja directamente:
+
+| Llamada | Recibe, devuelve |
+|---|---|
+| `Engine.create({canvas, base, tier, modules, device})` | `base`: el directorio de `manifest.json` (por defecto, el que está encima de `lib/`). `device`: uno que ya tenga la página, o se pide uno con `maxStorageBufferBindingSize` y `maxBufferSize` del adaptador y el resto de límites por defecto. Configura el canvas `rgba8unorm` con `STORAGE_BINDING` |
+| `load({url o blob, format, onProgress, transform})` | `format` `ply` o `spz`, por el nombre si no se da. Se resuelve en `{count, restPerColour, bounds}` cuando la nube está en el dispositivo y los módulos han construido lo que guardan |
+| `setCamera({position, target, up, fov})`, `getCamera()` | espacio del mundo, Y arriba; `fov` vertical, en grados; `up` por defecto `[0, 1, 0]` |
+| `setSky({color, hdriUrl, exposure})` | `color` sRGB `#rrggbb` o `[r, g, b]`, por defecto `#0b0b0f`; aún no se muestra cielo: devuelve `{hdri: false}` |
+| `setLightState({[grupo]: {on, intensity}})` | se guarda para el módulo de grupos de luces; devuelve `{applied: false}` |
+| `setFeatures({id: valor})` | las opciones de arriba; devuelve, por id, si un módulo la aceptó |
+| `options()` | las opciones de todos los módulos: `{id, label, kind, range, step, effect, default, module, value, available, why}` |
+| `frame()` | dibuja en el canvas a su tamaño en píxeles; se resuelve en `{total, drawn, visible, pairs, pairsDropped, ms, counters, modules}` |
+| `bounds()`, `dispose()` | la caja en el mundo; libera todos los buffers, y el dispositivo si lo creó |
+
+**El renderer del sitio** (`athenea-webgpu.js`) sigue `renderers/index.js` de
+athenea-web: `createRenderer({canvas, scene, file, url, onProgress})`
+(`file.format`; `file.transform` o `scene.transform`; el tier de la sonda);
+`bounds()`; `setCamera`/`getCamera`; `setBackground({color, hdriUrl, showHdri,
+exposure, blur})` a `setSky` (`blur` se ignora); `setDetail(scale)`: el umbral
+del LOD es el inicial del tier entre `scale`, y `scale` 1 devuelve el mando al
+controlador; `hasLod` true; `hasRoi`, `roi` false; `setLightState`,
+`setFeatures`; `stats()` `{total, rendered (dibujados), fps, extra, debug}`,
+donde `extra` es una línea (`<tier> · <visibles> visible · <pares> pairs · <ms>
+ms`, o `error: <mensaje>`) y `debug` los números del cuadro; `snapshot()` un
+webp tras el siguiente cuadro; `dispose()`. `RENDERER_INFO` es `{label:
+"athenea · WebGPU", formats: ["ply", "spz"], needsWebGPU: true}`.
+
+**A qué apunta `url`.**
+- Un PLY de 3DGS: `binary_little_endian`, un elemento `vertex` sin nada antes,
+  todas las propiedades `float`, con `x y z opacity scale_0-2 rot_0-3
+  f_dc_0-2` y `f_rest_*` para 0, 9, 24 o 45 armónicos. Se recibe en streaming y
+  se decodifica por trozos de como mucho 64 MiB según llega; `content-length`
+  hace del progreso una fracción.
+- Un SPZ, v2 o v3 (gzip): se lee entero, lo descomprime el navegador y sus
+  streams se decodifican en la GPU. v1 (posiciones float16) y v4 (zstd) se
+  rechazan. Sus coordenadas son right-up-back y se giran como las gira el
+  lector nativo.
+
+**Límites.** Cada stream es una vinculación. El mayor de un splat es su
+registro proyectado, 48 bytes, así que una nube tiene como mucho
+`maxStorageBufferBindingSize / 48` splats (2,8 M con los 128 MiB por defecto);
+los armónicos se quitan de grado en grado hasta que 1,6 veces la nube cabe en
+una vinculación. Los pares son como mucho `min(vinculación / 4, 65535 × 256)`;
+a partir de ahí el cuadro descarta el resto y dice cuántos en `pairsDropped`.
+
+**Color.** Por defecto la mezcla es en el sRGB de pantalla, como mezclan los
+visores 3DGS estándar (Spark, three.js), y el resultado se escribe tal cual;
+`linear` mezcla en luz lineal y codifica al final, como el raster nativo. El
+color de fondo es sRGB en ambos casos.
+
+**Errores**, que lanzan `Engine.create`, `load` y `createRenderer`: `this
+browser has no WebGPU`; `WebGPU: no adapter`; `<url>: HTTP <status>`; `format
+'<f>': this page reads ply, spz`; `not a PLY file`; `PLY format '<f>'; splat
+clouds are binary_little_endian`; `PLY: a property that is not float32 (this
+module reads float32 records only)`; `PLY: no '<name>' -- this does not look
+like a trained splat cloud`; `PLY: <n> harmonic coefficients is not a whole
+degree`; `not an SPZ file (no NGSP header)`; `SPZ v1: float16 positions (a
+format never released)`; `SPZ v<n>: this page reads v2 and v3`; `<name>: not a
+gzipped SPZ (v4's zstd is not read here)`; `<n> splats: past this device's <b>
+bytes a binding`; `<label>: <n> bytes is past the device's binding size <b>`;
+`<name>: <k> of <n> records arrived`. Un cuadro que falla para el bucle del
+visor y muestra su mensaje.
+
 ## 4. Autorizar para este motor en USD
 
 ### 4.1 Apuntar una aplicación al plugin
@@ -4446,6 +4614,10 @@ assets que enseña el README.
 | `build-usd.sh [versión\|dev]` | compila OpenUSD con MaterialX y OpenVDB en su prefijo, sin Python |
 | `build-oidn.sh [versión]` | compila Open Image Denoise, solo dispositivos GPU |
 | `build-ocio.sh [versión]` | compila OpenColorIO con sus dependencias enlazadas estáticamente |
+| `build-dawn.sh` | deja Dawn 138.0.7204.168, precompilado, en `~/tools/dawn-<versión>` (`ATHENEA_DAWN_ROOT` lo cambia), comprobado contra su SHA-256 |
+| `wgsl-report.py [--markdown] [--only E,...] [--out DIR]` | compila a WGSL con `slangc` los kernels del raster de splats y el efecto Measure, e imprime por kernel sus storage buffers, sus bytes de workgroup y lo que falla; con Naga (`cargo install naga-cli`) y Dawn presentes, también sus veredictos. Solo CPU. El WGSL va a `--out` (por defecto `$TMPDIR/wgsl`) |
+| `wgsl-tint.cpp` | Tint, por el backend nulo de Dawn, sobre un fichero WGSL: el módulo, y después su pipeline con los límites por defecto de la web. Lo compila `wgsl-report.py` |
+| `web-kernels.py --out DIR [--no-tint]` | el visor web (3.6): los kernels de sus módulos como WGSL, `manifest.json`, y `web/` al lado; falla con un kernel que no compila, que Naga o Tint rechazan, o que pasa de 8 storage buffers o de 16384 bytes de workgroup. Solo CPU |
 | `fetch-fox.sh [dir]` | el zorro de Khronos, por Blender, para una conversión con esqueleto |
 | `sketchfab-to-usd.sh <zip> [nombre]` | un archivo de Sketchfab a un asset USD |
 | `readme-images.sh [salida]` | las imágenes del README, desde el asset del gorrión |

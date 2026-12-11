@@ -392,6 +392,14 @@ comprobación.
   su variable de entorno, su opción); su cuenta en `lobesPushed`; y un caso
   de test sobre `compareRoutes` (`tests/material/test_material_compiler.cpp`)
   cuyos juegos alcancen cada lóbulo y cada combinador del grafo.
+- **Un kernel del raster de splats sigue siendo WGSL.** Un atómico es un
+  `Atomic<T>` (`.add`, `.max`, `.load`, `.store`), también en memoria de
+  grupo, nunca `InterlockedAdd` sobre un valor normal: WGSL solo tiene
+  atómicos como tipo, y la misma fuente da a Metal y a CUDA los suyos. Una
+  barrera solo va bajo un control de flujo que es el mismo para todo el grupo
+  -- límites desde `SV_GroupID` y no desde el píxel, una decisión sobre
+  memoria de grupo leída con `workgroupUniformLoad` -- o Tint rechaza el
+  kernel. `scripts/wgsl-report.py` los comprueba todos.
 
 ## 2. Las reglas, y qué evita cada una
 
@@ -630,6 +638,34 @@ Para comprobar que un shader compila sin compilar nada más:
 ~/tools/slang/bin/slangc shaders/athenea/<dir>/<fichero>.slang -I shaders \
     -target metal -entry <entry> -stage compute -o /dev/null
 ```
+
+Para WGSL, lo que compila un navegador, `-target wgsl` hace lo mismo con un
+kernel, y `scripts/wgsl-report.py --markdown` con todos los kernels del raster
+de splats y del efecto Measure a la vez: si compila cada uno, sus storage
+buffers y sus bytes de workgroup frente a los límites de la web, y los
+veredictos de Naga y de Tint (Tint por el backend nulo de Dawn,
+`scripts/wgsl-tint.cpp`). Todo en la CPU. Naga solo no basta como
+comprobación: aceptó una barrera bajo una rama sobre memoria de grupo que Tint
+rechaza.
+
+**El visor web** (`docs/operations.es.md` 3.6) es `web/` -- la página, el
+motor y sus módulos en JavaScript -- y los kernels que despacha:
+`shaders/athenea/web/` para los que en nativo pasan de los límites de la web
+(decodificación, los registros SPZ, proyección, blend, presentación, el
+reordenado y la lista del LOD), y los del propio motor para el resto (prefijo,
+compactación, el radix por trozos, gather, emisión, rangos, caja, la
+construcción y el corte del LOD), compilados por `scripts/web-kernels.py`. Un
+módulo es `web/lib/modules/<id>.js`: su manifiesto (los campos de la 081:
+tier, requires, arenas, ganchos, flags, ui) y sus ganchos (`load`, `prepare`,
+`set`, `after`, `stats`, `dispose`); uno nuevo se añade a `MODULES` en
+`lib/engine.js` y sus kernels a la lista del script. `lib/engine.js` repite el
+orden de `TileRasterizer::render`, `RadixSort::sort` (la ruta por trozos),
+`PrefixSum::apply` y `LodBuilder::build` hasta que W-host sea el C++ del motor
+en wasm: un cambio en un dispatch de allí, o en un kernel que usa la web (los
+nombres de sus vinculaciones, su uniform), es también un cambio aquí, y `node
+check.mjs` sobre un directorio reconstruido dice si siguen de acuerdo. Corre en
+la CPU sobre un sustituto de WebGPU que valida lo que valida un navegador y no
+calcula nada.
 
 Los shaders generados — los materiales, los kernels de sombreado y de path
 tracing — los escribe `ATHENEA_SHADER_DUMP=<dir>`, y compilan con `slangc -I
@@ -2095,7 +2131,17 @@ Open Image Denoise (el denoising), libwebp (`.sog`), OpenVDB (`.vdb`), zstd
 buscan solo en su propio prefijo, y cada uno imprime una línea de estado al
 configurar diciendo si se encontró. Esa línea es el diagnóstico.
 
-**Los cinco parches a slang-rhi** están en `cmake/patches/`, aplicados al
+**Dawn, solo si se pide.** `ATHENEA_WEBGPU=ON` (los presets `*-webgpu`) enciende
+el backend WebGPU de slang-rhi sobre Dawn tal como lo deja
+`scripts/build-dawn.sh` en `ATHENEA_DAWN_ROOT`: los binarios contra los que está
+escrito slang-rhi, en la versión que nombra su propio CMake, y el
+`FetchPackage(dawn)` de slang-rhi apunta ahí, así que el configurado no
+descarga nada. Si falta Dawn es un error fatal que nombra el script. `libdawn`
+se copia a `bin/`, donde slang-rhi lo abre por nombre en ejecución.
+`gpu::Backend::WebGPU` nunca es la preferencia de una plataforma; solo se abre
+si se nombra.
+
+**Los seis parches a slang-rhi** están en `cmake/patches/`, aplicados al
 traerlo por un script que se salta los ya aplicados, porque FetchContent
 vuelve a correr el comando sobre un árbol que puede llevarlos ya:
 
@@ -2106,6 +2152,7 @@ vuelve a correr el comando sobre un árbol que puede llevarlos ya:
 | símbolos del driver de CUDA | un símbolo del driver tapado por el del runtime |
 | estructuras de aceleración en Metal | su manejo en Metal |
 | errores de command buffer en Metal | un command buffer que fallaba en el dispositivo (sin memoria) disparaba un assert y abortaba el proceso; ahora el siguiente `submit` o `waitOnHost` devuelve `SLANG_E_OUT_OF_MEMORY`, que `gpu::CommandBatch::submit` convierte en `OutOfMemory` |
+| límites del dispositivo WebGPU | un dispositivo WebGPU pedía todos los límites de su adaptador, y nada podía bajarlos; un `WGPUDeviceExtendedDesc` en la cadena del dispositivo baja ahora cuatro, que es como `ATHENEA_WEBGPU_WEB_LIMITS` sujeta una ejecución nativa a los de un navegador |
 
 **hdAthenea para Blender** (rama `blender`). El objetivo es la compilación
 de desarrollo de Blender (la diaria de la 5.3 alfa), cuyas bibliotecas se

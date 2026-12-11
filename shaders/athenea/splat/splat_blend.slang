@@ -46,7 +46,8 @@ StructuredBuffer<uint>      underCrypto;
 // Or, mode 3, A MASK LIFTED TO THE GAUSSIANS (splat_lift.slang): two words a
 // slot, the weight times this pixel's `liftMask` and the weight, in 1/1024 of
 // a pixel -- every gaussian of the walk, not the few a trace names.
-RWStructuredBuffer<uint>    contribution;
+// Atomic<uint>, as every atomic of the raster is: WGSL has them only as a type.
+RWStructuredBuffer<Atomic<uint>> contribution;
 StructuredBuffer<float>     liftMask;
 StructuredBuffer<float4>    finalColour;
 RWStructuredBuffer<float4>  crypto;
@@ -231,16 +232,25 @@ groupshared uint       sSplats[kBatch];
 // The colour's slope across the footprint, where the record is marked so
 // (frame.slang's kSlopeMark): x then y, rgb each, as halves.
 groupshared uint4      sSlopes[kBatch];
-groupshared uint       sDone;
+// How many of the group's pixels have stopped walking: an Atomic<T>, since
+// WGSL has atomics only as a type. What the group then decides from it is
+// read through sDoneAll and workgroupUniformLoad, the one read WGSL's
+// uniformity analysis takes as the same for every thread -- a branch on group
+// memory read any other way may not hold a barrier (Tint refuses it).
+groupshared Atomic<uint> sDone;
+groupshared uint         sDoneAll;
 
-void blendPixel(uint3 tid, uint3 groupThread, bool composite, bool matte, bool traced, uint featureWords = 0u,
+void blendPixel(uint3 tid, uint3 groupThread, uint3 group, bool composite, bool matte, bool traced, uint featureWords = 0u,
                 bool lifted = false) {
     const uint px = tid.x;
     const uint py = tid.y;
     const uint lane = groupThread.y * kTile + groupThread.x;
     // Outside the image: no pixel, but a pair of hands for the loads.
     const bool inside = px < params.width && py < params.height;
-    const uint tile = (py / kTile) * params.tilesX + px / kTile;
+    // The group is the tile. Taken from the group's id, not the pixel's, so
+    // the walk's bounds are uniform across the group: the loop below holds
+    // barriers, and WGSL allows those only under uniform control flow.
+    const uint tile = group.y * params.tilesX + group.x;
     const uint start = ranges[tile * 2];
     const uint end = ranges[tile * 2 + 1];
     const float2 pixel = float2(float(px) + 0.5, float(py) + 0.5);
@@ -287,14 +297,20 @@ void blendPixel(uint3 tid, uint3 groupThread, bool composite, bool matte, bool t
     for (uint first = start; first < end; first += kBatch) {
         // Stop loading once every pixel of the tile has stopped walking.
         if (lane == 0) {
-            sDone = 0;
+            sDone.store(0u);
         }
         GroupMemoryBarrierWithGroupSync();
         if (done) {
-            InterlockedAdd(sDone, 1u);
+            sDone.add(1u);
         }
         GroupMemoryBarrierWithGroupSync();
-        if (sDone == kBatch) {
+        if (lane == 0) {
+            sDoneAll = sDone.load();
+        }
+        // workgroupUniformLoad is a barrier and a load on WGSL and a plain
+        // load elsewhere, so the barrier is written for the others.
+        GroupMemoryBarrierWithGroupSync();
+        if (workgroupUniformLoad(sDoneAll) == kBatch) {
             break;
         }
         const uint mine = first + lane;
@@ -366,7 +382,7 @@ void blendPixel(uint3 tid, uint3 groupThread, bool composite, bool matte, bool t
             }
             const float weight = transmittance * alpha;
             if (params.contributionMode == 1u) {
-                InterlockedAdd(contribution[sSplats[j]], uint(weight * 4096.0 + 0.5));
+                contribution[sSplats[j]].add(uint(weight * 4096.0 + 0.5));
             } else if (params.contributionMode == 2u) {
                 const float3 c = record.colour.xyz;
                 const float after = transmittance * (1.0 - alpha * share);
@@ -378,9 +394,9 @@ void blendPixel(uint3 tid, uint3 groupThread, bool composite, bool matte, bool t
                 // changes a lot in a thousand does not wrap round.
                 const uint add = uint(min(dot(change, change), 1.0) * 16777216.0 + 0.5);
                 uint before;
-                InterlockedAdd(contribution[sSplats[j] * 2], add, before);
+                before = contribution[sSplats[j] * 2].add(add);
                 if (before + add < before) {
-                    InterlockedAdd(contribution[sSplats[j] * 2 + 1], 1u);
+                    contribution[sSplats[j] * 2 + 1].add(1u);
                 }
             } else if (params.contributionMode == 4u) {
                 // What the frame's error asks of this gaussian's colour: the
@@ -394,19 +410,19 @@ void blendPixel(uint3 tid, uint3 groupThread, bool composite, bool matte, bool t
                 for (uint c = 0; c < 3; ++c) {
                     const int step = int(floor(g[c] + hash01((at * 3u + c) ^ (sSplats[j] * 2654435761u))));
                     if (step != 0) {
-                        InterlockedAdd(contribution[sSplats[j] * 4 + c], uint(step));
+                        contribution[sSplats[j] * 4 + c].add(uint(step));
                     }
                 }
                 // And the weight itself, a fourth word: what a term of the
                 // loss that is the gaussian's own (not a pixel's) is weighed by.
-                InterlockedAdd(contribution[sSplats[j] * 4 + 3], uint(weight * kColourGradScale + 0.5));
+                contribution[sSplats[j] * 4 + 3].add(uint(weight * kColourGradScale + 0.5));
             } else if (params.contributionMode == 3u) {
                 const uint seen = uint(weight * 1024.0 + 0.5);
                 if (seen != 0u) {
-                    InterlockedAdd(contribution[sSplats[j] * 2 + 1], seen);
+                    contribution[sSplats[j] * 2 + 1].add(seen);
                     const uint within = uint(weight * saturate(liftMask[at]) * 1024.0 + 0.5);
                     if (within != 0u) {
-                        InterlockedAdd(contribution[sSplats[j] * 2], within);
+                        contribution[sSplats[j] * 2].add(within);
                     }
                 }
             }
@@ -583,81 +599,81 @@ void blendPixel(uint3 tid, uint3 groupThread, bool composite, bool matte, bool t
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlend(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, false, false);
+void splatBlend(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, false, false);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendComposite(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, true, false, false);
+void splatBlendComposite(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, true, false, false);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, true, false);
+void splatBlendCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, true, false);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendCompositeCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, true, true, false);
+void splatBlendCompositeCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, true, true, false);
 }
 
 // The same four walks keeping a trace (splat_trace.slang).
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendTrace(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, false, true);
+void splatBlendTrace(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, false, true);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendTraceComposite(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, true, false, true);
+void splatBlendTraceComposite(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, true, false, true);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendTraceCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, true, true);
+void splatBlendTraceCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, true, true);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendTraceCompositeCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, true, true, true);
+void splatBlendTraceCompositeCrypto(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, true, true, true);
 }
 
 // The splat-only walk keeping feature sums, of 8, 16 and 32 channels.
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendFeatures8(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, false, false, 4u);
+void splatBlendFeatures8(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, false, false, 4u);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendFeatures16(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, false, false, 8u);
+void splatBlendFeatures16(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, false, false, 8u);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendFeatures32(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, false, false, 16u);
+void splatBlendFeatures32(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, false, false, 16u);
 }
 
 // The splat-only and the composite walk summing a matte.
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendMatte(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, false, false, false, 0u, true);
+void splatBlendMatte(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, false, false, false, 0u, true);
 }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void splatBlendMatteComposite(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID) {
-    blendPixel(tid, groupThread, true, false, false, 0u, true);
+void splatBlendMatteComposite(uint3 tid: SV_DispatchThreadID, uint3 groupThread: SV_GroupThreadID, uint3 group: SV_GroupID) {
+    blendPixel(tid, groupThread, group, true, false, false, 0u, true);
 }

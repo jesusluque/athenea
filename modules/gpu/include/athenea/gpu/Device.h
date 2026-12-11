@@ -34,7 +34,9 @@
 
 namespace athenea::gpu {
 
-enum class Backend { Metal, CUDA, Vulkan, D3D12 };
+/// WebGPU is Dawn, built in only with ATHENEA_WEBGPU (docs/decisions.md,
+/// "WebGPU"): never a platform's preference, only named.
+enum class Backend { Metal, CUDA, Vulkan, D3D12, WebGPU };
 
 [[nodiscard]] const char* toString(Backend) noexcept;
 
@@ -60,6 +62,8 @@ struct DeviceDesc {
     /// Empty means the platform's preference for `purpose`
     /// (`platformPreference`), unless ATHENEA_BACKEND names an order. There is
     /// no CPU entry and there never will be.
+    /// WebGPU only when named, here or in $ATHENEA_BACKEND; on it,
+    /// $ATHENEA_WEBGPU_WEB_LIMITS holds the device to a browser's limits.
     std::vector<Backend> backends;
     DevicePurpose        purpose = DevicePurpose::Render;
     /// slang-rhi's own validation layer. Slow; for tests and debugging.

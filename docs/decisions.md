@@ -31236,3 +31236,565 @@ is the user's decision, open.
 frame, a traced one, one that sums features or lifts a matte, or one with a neural cloud -- those are the
 tile walk's. The pair sum without offsets (`splat_touched_total`) sits inside main's "nothing to count"
 guard. The source words at 136 of a `.athc` are followed by the solid header at 168 (see the SSF section).
+## WebGPU: the raster in a browser's backend (proposals 071 and 072, E1 prepared)
+
+The web viewer the user asked for (proposal 071, option (b)) is this engine's
+own splat raster -- TX relighting, lobes, the reflected field, the slope, the
+catcher -- run by WebGPU in a browser, from the same Slang. M1 is that backend
+natively, where the engine's tools can find what WebGPU refuses before a
+browser is in the loop. This section is what was prepared on the CPU, what it
+found, and the plan for what is left; nothing in it has run on a GPU yet.
+
+### The backend
+
+- **slang-rhi already has one** (`src/wgpu/` at the pinned e17f6d7): device,
+  buffers, textures, compute and render pipelines, shader objects, indirect
+  dispatch, buffer clears and copies, a surface. It loads Dawn by name from
+  the directory of the binary that links it (`libdawn.dylib`, `libdawn.so`,
+  `dawn.dll`) and calls the `webgpu.h` of the prebuilt Dawn 138.0.7204.168
+  its CMake downloads. Its `Emscripten` branch builds the WGPU backend alone
+  against Emscripten's `emdawnwebgpu` port: the same code in a browser. What it
+  does not have: timestamp results (`QueryPoolImpl::getResult` is not
+  implemented), native handles (so gpe cannot adopt the device: no AOFX
+  effect and no OIDN on a WebGPU device), shader tables.
+- **`ATHENEA_WEBGPU=ON`** (presets `macos-arm64-webgpu`, `linux-x86_64-webgpu`:
+  release, the platform's backend beside it, so one build renders both sides
+  of a comparison) turns the backend on over Dawn from `scripts/build-dawn.sh`,
+  which puts slang-rhi's own prebuilt binaries, hash-checked, in
+  `~/tools/dawn-138.0.7204.168`. Building Dawn from source was not worth an
+  hour of the machine: slang-rhi is written against exactly this release.
+  slang-rhi's `FetchPackage(dawn)` is pointed there and `libdawn` is copied into
+  `bin/`.
+- **`gpu::Backend::WebGPU`**, opened only when named (`ATHENEA_BACKEND=webgpu`,
+  `athenea info --backend webgpu`), never a platform's preference.
+- **Web limits.** slang-rhi asked Dawn for every limit the adapter has, and a
+  desktop adapter's are far above a browser's. A patch
+  (`slang-rhi-wgpu-limits.patch`) adds `WGPUDeviceExtendedDesc` to the
+  device's chain, which lowers four limits; `ATHENEA_WEBGPU_WEB_LIMITS` fills
+  it: `1` the specification's defaults (8 storage buffers a stage, 16 KiB of
+  workgroup memory, 128 MiB a binding, 256 MiB a buffer), `10` what 98-99% of
+  adapters give (10, 32 KiB, 256 MiB, 256 MiB; the buffer size was not
+  surveyed and stays at the default), or `S,W,B,F`. Dawn enforces a device's
+  limits, not its adapter's, when a pipeline layout is made, so a kernel over
+  a limit fails there by name. That is the native stand-in for Chrome; Safari
+  (WebKit's own compiler, 98% of reports at 44 buffers or more) and Firefox
+  (Naga) are not covered by it.
+
+Built (M5 Pro, `macos-arm64-webgpu`, `-j 2`): the whole tree -- engine, apps,
+plugins, every test binary -- with the WGPU backend compiled in and no new
+warning.
+
+### The kernels as WGSL
+
+`scripts/wgsl-report.py` compiles every entry point the raster route
+dispatches, and the Measure effect, with `slangc -target wgsl`, and counts
+what each asks of the device from the WGSL itself: storage buffers, uniforms,
+workgroup memory by WGSL's layout rules. Then it asks two of the three
+browsers' compilers:
+
+- **Naga** (Firefox; `cargo install naga-cli`, 30.0.1);
+- **Tint** (Chrome), through Dawn's null backend (`scripts/wgsl-tint.cpp`): an
+  adapter with no GPU behind it that still runs Tint and still checks a
+  pipeline's layout against the device's limits, at the web's defaults.
+
+Nothing touches a GPU.
+
+After this branch's fixes (below):
+
+| Kernel | Group | Storage buffers (ro+rw) | Workgroup B | Fails / over the default limits | Naga | Tint (WGSL · 8/16K) |
+|---|---|---|---|---|---|---|
+| `splatValidate` | decode | 2 (1+1) | 0 | | ok | ok · ok |
+| `splatStreams` | decode | **29** (28+1) | 0 | storage | ok | ok · storage 29 |
+| `splatDecode` | decode | **14** (3+11) | 0 | storage | ok | ok · storage 14 |
+| `sogDecode` | decode | **9** (8+1) | 0 | storage | ok | ok · storage 9 |
+| `splatUnpack` | decode | 4 (3+1) | 0 | | ok | ok · ok |
+| `splatKept`, `splatKeptScatter` | decode | 3 (2+1) | 0 | | ok | ok · ok |
+| `boundsChunks`, `boundsReduce` | decode | 2 (1+1) | 0 | | ok | ok · ok |
+| `splatProject` | project | **29** (20+9) | 0 | storage | ok | ok · storage 29 |
+| `splatProjectFirst` | project | **26** (19+7) | 0 | storage | ok | ok · storage 26 |
+| `splatProjectPlain` | project | **26** (19+7) | 0 | storage | ok | ok · storage 26 |
+| `splatTransferViewless` | project | **9** (8+1) | 0 | storage | ok | ok · storage 9 |
+| `splatProjectCatcher` (play-ground 91a34d5) | project | **17** (11+6) | 0 | storage | ok | ok · storage 17 |
+| `splatCompact` | counts | 5 (3+2) | 0 | | ok | ok · ok |
+| `splatGatherCounts` | counts | 3 (2+1) | 0 | | ok | ok · ok |
+| `splatCountersClear` | counts | 1 (0+1) | 0 | | ok | ok · ok |
+| `splatCounters` | counts | 4 (3+1) | 44 | was `InterlockedAdd`/`Max` | ok | ok · ok |
+| `splatCountersCloud` | counts | 5 (4+1) | 0 | | ok | ok · ok |
+| `prefixChunkTotals`, `prefixChunkStarts`, `prefixLocal` | sort | 2-3 | 0 | | ok | ok · ok |
+| `radixHistogram`, `radixTotals`, `radixStarts` | sort | 2-3 | 0 | | ok | ok · ok |
+| `radixScatter` | sort | 7 (3+4) | 0 | | ok | ok · ok |
+| `radixBlockHistogram` | sort | 3 (2+1) | 1024 | was `InterlockedAdd` | ok | ok · ok |
+| `radixBlockScatter` | sort | 7 (4+3) | **27648** | workgroup; was `InterlockedAdd` | ok | ok · workgroup 27648 |
+| `splatTilesClear`, `splatRanges` | emit | 1-2 | 0 | | ok | ok · ok |
+| `splatEmit` | emit | 7 (5+2) | 0 | | ok | ok · ok |
+| `splatBlend` (and `Composite`, `Crypto`, `CompositeCrypto`) | blend | **11** (8+3) | **17416** | storage, workgroup; was `InterlockedAdd` and a non-uniform barrier | ok | ok · storage 11 |
+| `measureRows` | measure | 4 (2+2) | 0 | | ok | ok · ok |
+| `measureReduce` | measure | 3 (0+3) | 0 | | ok | ok · ok |
+| `measureFinish` | measure | 2 (0+2) | 0 | | ok | ok · ok |
+| `measureHeatmap` | measure | 3 (2+1) | 0 | | ok | ok · ok |
+
+Every kernel compiles, and Tint and Naga take every one as WGSL. What is left
+is limits: eight kernels over 8 storage buffers, two over 16 KiB of workgroup
+memory. Every one takes one uniform block (a `ConstantBuffer`), no storage
+texture, no sampler.
+
+What was found on the way:
+
+- **WGSL has atomics only as a type.** Slang refuses `InterlockedAdd` and
+  `InterlockedMax` for WGSL (E36107); `Atomic<T>` with `.add`, `.max`,
+  `.load`, `.store` is the portable form. It translates in group memory too
+  (`var<workgroup> x : array<atomic<u32>, 256>`), and the same source gives
+  Metal's `atomic_fetch_add_explicit` on `threadgroup atomic<uint>` and CUDA's
+  `atomicAdd`. Proposal 071 had that as unverified; it is not a risk.
+- **Naga is not enough.** The blend branched on group memory (`if (sDone ==
+  kBatch) break;`) inside a loop that holds barriers, and the walk's bounds came
+  from the pixel's id. Naga validated it; Tint refuses it ("workgroupBarrier
+  must only be called from uniform control flow"). Hence Tint in the report.
+- **f16 packing translates** to `unpack2x16float` with no `shader-f16`
+  feature.
+- `ProjRecord` blocks of 48 bytes and `uint3` in group memory have WGSL's
+  layout (a `vec3<u32>` takes 16 bytes in an array): the blend's group memory
+  is 17416 bytes in WGSL, not 16388 as counted in Slang's terms.
+- `iesRecords` is declared writable though nothing writes it
+  (`light/lights.slang`), so it is a read-write binding where a read-only one
+  would do; it counts the same against the limit.
+
+### The fixes made here (Interlocked → Atomic<T>)
+
+In files neither TX nor PLAY-G is editing in their own trees:
+
+- `algo/radix_block.slang`: the digit counts are `groupshared Atomic<uint>`.
+- `splat/splat_frame_counters.slang`: the group's tally and the counters
+  buffer are atomics (`RWStructuredBuffer<Atomic<uint>>`: the same 4 bytes a
+  word that `SplatCounters` reads).
+- `splat/splat_blend.slang` (PLAY-G has an uncommitted change there at the
+  catcher's lines, which these hunks do not touch): `sDone` is an atomic; the
+  group's decision to stop is read through `sDoneAll` with
+  `workgroupUniformLoad` (WGSL's uniform read; on other targets a plain load,
+  so a barrier is written before it); and the tile is the group's id, not the
+  pixel's divided by 16 -- the same number, since the blend is dispatched a
+  16 × 16 group a tile, but one Tint can see is uniform. It costs one barrier
+  a batch of 256 records.
+
+Checked: each compiles for WGSL, Metal and CUDA. **Not yet run on a GPU**: the
+first GPU job runs the gpu and render suites on Metal to hold these three to
+what they did.
+
+### What `splat_project.slang` must change (not done: TX is editing it)
+
+It compiles to WGSL as it is -- no `Interlocked`, no wave operation, no inline
+ray (on purpose, as its comment says), and Tint takes it. The one thing is its
+29 storage bindings (26 for `First` and `Plain`, 9 for `TransferViewless`, 17
+for the catcher), which group as:
+
+| Group | Buffers | Access |
+|---|---|---|
+| the cloud | `positions`, `shape`, `sh`, `normals`, `pbr`, `emission`, `lobes`, `curvature`, `motion`, `shadowBits`, `cloudCrypto`, `splatOverrides`, `transfer` | read, a splat's slot |
+| the lighting | `lights`, `iesRecords`, `iesValues`, `shadowFactors`, `envTexels`, `envSh`, `envOfLight`, `envSun` | read, shared by every splat |
+| the frame's results | `proj`, `visible`, `tilesTouched`, `depthKeys`, `tileRects`, `slopes`, `cryptoIds`, `txCache` | written, a splat's slot |
+
+### The M1 plan
+
+Proposal 072 makes 071 a plan by modules and stages: W-shell (the page),
+W-probe (the device's tier), W-host (this engine in wasm), W-io, W-raster,
+W-lod, and features F1-F10 switched on one at a time, each measured with
+`athenea compare` against native. Stage **E1** is this one: the native WebGPU
+backend, with arenas and the web's limits forced. The plan below follows it.
+
+**1. Arenas by feature: 29 storage bindings into 6, bound by name.** Grouped
+by the feature that needs them, not by type, so a feature that is off binds a
+16-byte placeholder and the kernel is organised by feature rather than by
+history. The same layout serves native.
+
+| Arena | Holds (today's names, all 29 of the WGSL) | Feature | Access |
+|---|---|---|---|
+| A0 base | `positions`, `shape`, `sh` | always | read |
+| A1 output | `proj`, `visible`, `tileRects`, `tilesTouched`, `depthKeys`, `slopes`, `cryptoIds` | always (`slopes` with F4) | write |
+| A2 sky and lights | `lights`, `iesRecords`, `iesValues`, `envTexels`, `envSh`, `envSun`, `envOfLight`, `shadowFactors` | F1, F3 | read |
+| A3 transfer | `transfer`, `txCache`, `shadowBits` | F1, F2 | read; `txCache` written |
+| A4 material | `pbr`, `normals`, `curvature`, `lobes`, `emission` | F3, F6 | read |
+| A5 edit | `splatOverrides`, `cloudCrypto`, `motion` | F9, F10, tools | read |
+
+Six storage bindings and the uniform: the specification's 8 with one to
+spare. A3 mixes a read stream and a written cache, so it is a
+`RWByteAddressBuffer` (or `txCache` moves to A1, which is written anyway --
+to be decided with TX, whose cache it is).
+
+- **Form.** Each arena a `ByteAddressBuffer` (or a few `StructuredBuffer`s
+  where a feature wants them), each stream's offset in words in `FrameParams`
+  (`shAt`, `pbrAt`, ...), read through typed accessors in one module
+  (`common/arena.slang`: `float4 basePosition(uint i)`, `ProjRecord` through
+  `Load<T>`/`Store<T>`), so the kernels read as now and only the accessors
+  know the layout. Binding stays by name: `cursor["arenaBase"]`,
+  `cursor["params"]["shAt"]`.
+- **An arena is the cloud's own allocation.** `GpuSplats` keeps a feature's
+  streams as ranges of one buffer: the decode writes into ranges
+  (`splatStreams` 29 and `splatDecode` 14 bindings today take the same arenas
+  and fit too), and every other user of a stream -- the ray tracer, the LOD,
+  the bake -- binds the same buffer with a range (slang-rhi's
+  `Binding(buffer, BufferRange)`, offsets aligned to 256 bytes), so nothing
+  else changes. The order of the arenas is the order of 072's `.athc`
+  sections (S0 base and the flattened SH3 of 070, S1-S2 transfer, S3
+  visibility bits, S4 material...), so a section streamed in is an arena
+  filled.
+- **A1** is sub-allocated from one buffer sized by today's scratch logic;
+  emit, sort and blend keep their names and bind ranges of it (7 or fewer
+  already). **A2** is built per light revision by GPU copies -- bookkeeping,
+  no arithmetic on the CPU.
+- **Size.** A binding is 128 MiB by default (T1), 644 MB on 93% of adapters
+  (T2), 1.25 GB on 78% (T3). A TX cloud is 256 B a gaussian on the device, of
+  which A3 is most; at 1 M gaussians A3 alone passes T1's binding. An arena is
+  therefore laid out by slices of splats, each slice its own buffer of at
+  most the binding limit, and `splatProject` dispatched a slice at a time.
+  The slice size comes from the tier.
+- **Features as specialization constants.** Slang's `[SpecializationConstant]`
+  becomes a WGSL `override` (checked: `@id(0) override kRelight_0 : bool`,
+  which Tint and Naga take) and a Metal function constant, so one WGSL module
+  a kernel and one pipeline per combination of features, with no recompile;
+  today's `plain`, `first` and TX variants become combinations. **But
+  slang-rhi at the pin has no way to set one** (no constants on its pipeline
+  descriptors, for WGPU or Metal): a patch passing `WGPUComputeState.constants`
+  and `MTLFunctionConstantValues`, or Slang's link-time constants (a compile
+  a combination, cached on disk as today). The patch is the one that matches
+  072; it is part of E1.
+- **Budget after it:** `splatProject` 6 + 1 uniform; the decode at most 6;
+  the blend (11 today: `ranges`, `pairSplats`, `proj`, `slopes`,
+  `underColour`, `underDepth`, `colour`, `depth`, the crypto pair) at 6 by
+  reading `proj` and `slopes` from A1 and the under layer as one arena; every
+  kernel of the raster at or under 8.
+- Done after TX settles, in one change across `frame.slang`,
+  `splat_project.slang`, `GpuSplats`/`CloudLoader` and `TileRasterizer`, and
+  measured on Metal against the build before it (`athenea compare`, ms a
+  frame) before it is measured on WebGPU.
+
+**2. Workgroup memory.** Request the adapter's `maxComputeWorkgroupStorageSize`
+(the patch's default already asks for the adapter's maximum), and keep a
+variant under 16 KiB for the 1% that give no more:
+
+| Kernel | Bytes (WGSL) | Fits 16 KiB? | Under 16 KiB |
+|---|---|---|---|
+| `radixBlockScatter` | 27648 (3 × 256 + 6 × 1024 words) | no | a tile of 512 keys (`kPerThread` 2): 15360 B, twice the blocks |
+| `radixBlockHistogram` | 1024 | yes | |
+| `splatBlend` (all four) | 17416 (256 × 48 B records, 256 ids, 256 slopes at 16 B, 2 words) | no | the slopes as three `uint` arrays (12 B, not 16): 16392, still over by 8; or a batch of 128 records: 8712 B, twice the loads |
+| `splatCounters` | 44 | yes | |
+| everything else | 0 | yes | |
+
+The variant is a compile-time constant chosen by the device's tier (072's
+W-probe: T1 has 16 KiB, T2 and up 32 KiB), so the desktop keeps the faster
+form. 072 has the blend at 16388 bytes and four to trim; in WGSL it is 17416
+(a `uint3` takes 16 bytes in an array), so T1 needs the smaller batch, not a
+trimmed word.
+
+**3. Dispatch size.** `ComputeKernel::dispatch` takes threads and divides by
+the group size in one dimension; WebGPU allows 65535 groups a dimension, so a
+256-thread kernel stops at 16.7 M threads and a 64-thread one at 4.2 M. The
+pairs (emit, ranges) pass 16.7 M in a large frame. The fix is a 2D fold in
+`dispatch` (`x ≤ 65535`, `y` the rest) and the linear index rebuilt from the
+group id in the kernels that can go past it; to do in M1, measured with a
+frame of more than 16.7 M pairs.
+
+**4. The first GPU run** (one job, queued as `webgpu_1`): `athenea info` on
+both backends; the gpu and render suites on Metal, which hold the three
+migrated kernels to what they did; `sh3.ply` and the pawn's TX stage on Dawn
+on Metal against Metal on the same build, with `athenea compare` on the pictures (relMSE at floating-point
+noise is the bar 071 proposes, and ms a frame at most 1.5 × Metal's). Until
+the arena exists it runs without `ATHENEA_WEBGPU_WEB_LIMITS` -- what Dawn's
+Metal adapter gives a stage is not known here (Metal itself has 31 buffer
+slots, and Dawn takes some for itself), so whether `splatProject`'s 29 and a
+uniform fit is what the run says -- and once with it, to see each over-limit
+kernel refused by name.
+
+**5. The wasm host (072's W-host, stage E2).** The C++ core compiled to wasm with Emscripten and
+slang-rhi's WGPU backend on `emdawnwebgpu`, not a TypeScript orchestration: one
+`RadixSort.cpp`, one `FrameParams`, one dispatch order.
+
+- Modules: `core` (no Platform calls a browser lacks: its Emscripten branch
+  is the Windows port's kind of work), `io` without USD, TBB and OpenVDB
+  (`.athc`, SPZ through zlib and zstd), `gpu` without `RayTracingKernel`,
+  `scene`, `render`'s raster (`TileRasterizer` and what it uses), `lod`'s
+  `CutSelector` and `StreamingPool`, `colour` for the display transform. Not
+  `usd`, `mcp`, `ui`, `aofx`, `technique`'s path tracer, `view`.
+- **Shaders.** slang-rhi builds its shader-object layouts from Slang's
+  reflection at run time, so WGSL compiled at build time is not enough by
+  itself: either Slang goes to wasm (slang-wasm exists for Slang's
+  playground; its size is not measured), with the modules shipped
+  precompiled (`.slang-module`) so a page parses nothing, or the reflection is
+  serialised at build time and slang-rhi taught to take it. The first keeps
+  slang-rhi as it is and is tried first; its size decides.
+- **Waits.** `mapAsync` and `wgpuInstanceWaitAny` are asynchronous in a
+  browser; the engine's waits (`CommandBatch::submit(true)`,
+  `AsyncReadback`'s reads) need JSPI (or ASYNCIFY) -- or the frame loop
+  restructured so it never waits, which `AsyncReadback` already is.
+- **Threads** in wasm need cross-origin isolation (COOP/COEP headers, which
+  Cloudflare can set; the site's README notes it); the raster needs none of
+  its own.
+- **The page.** The viewer at athenea.lucab.co.uk (repo `athenea-web`) has a
+  slot for this renderer: a module in `site/src/renderers/` exporting
+  `createRenderer({canvas, scene, file, url, onProgress})` with the interface
+  `renderers/index.js` documents (`bounds`, `setCamera`, `getCamera`,
+  `setBackground`, `setDetail`, `stats`, `snapshot`, `dispose`), registered in
+  `RENDERERS` and `RENDERER_INFO` as `athenea-webgpu`, and asked for by a
+  scene with `"renderer": "athenea-webgpu"`. W-host's API (`load`,
+  `setCamera`, `setSky`, `setLightState`, `setFeatures`, `frame`) maps onto
+  it; `setBackground`'s `hdriUrl` is `setSky`. That module comes after E1, and
+  is written with the session that owns the site.
+
+### E1, the first module a page can load: preset T1
+
+What the site's `athenea-webgpu` slot can load now (`docs/operations.md`
+3.6): the web route's kernels as WGSL, a manifest that names every binding,
+and a page module -- for a captured cloud with its harmonics, nothing relit,
+under the specification's **default** limits, so on every WebGPU device. Built
+by `scripts/web-kernels.py`, which fails the build on a kernel over 8 storage
+buffers or 16384 bytes of workgroup memory, or one Naga or Tint refuses.
+
+| Kernel | Storage (ro+rw) | Uniform | Workgroup B | Where from |
+|---|---|---|---|---|
+| `webDecode` | 4 (1+3) | 1 | 0 | new, `web/web_decode.slang` (`splatDecode`: 14) |
+| `boundsChunks`, `boundsReduce` | 2 | 1 | 0 | the engine's |
+| `webProject` | 5 (3+2) | 2 | 0 | new, `web/web_project.slang` (`splatProjectPlain`: 26) |
+| `prefixChunkTotals`, `prefixChunkStarts`, `prefixLocal` | 2-3 | 1 | 0 | the engine's |
+| `splatCompact` | 5 (3+2) | 1 | 0 | the engine's |
+| `radixHistogram`, `radixTotals`, `radixStarts`, `radixScatter` | 2-7 | 1 | 0 | the engine's (the chunked route) |
+| `splatGatherCounts`, `splatEmit` | 3, 7 | 1 | 0 | the engine's |
+| `splatTilesClear`, `splatRanges` | 1, 2 | 1 | 0 | the engine's |
+| `webBlend` | 4 (3+1) | 1 | 12296 | new, `web/web_blend.slang` (`splatBlend`: 11, 17416 B) |
+| `webPresent` | 1, a storage texture | 1 | 0 | new, `web/web_present.slang` |
+
+Every one: Naga ok, Tint ok on the WGSL and on the pipeline at the default
+limits; the four new ones also compile for Metal.
+
+- **Arenas, for this preset.** 072's B0 (`positions`, `shape`, `sh`) stays
+  three bindings: they are read by name by kernels this change does not
+  touch, and three fit. W0 is `proj`. W1 is one buffer, `frameWords`, with
+  `visible`, `tilesTouched`, `depthKeys` and `tileRects` at word offsets in a
+  second uniform (`WebArena`), each on 256 bytes; the kernels after the
+  projection read those streams under their own names, bound as ranges of
+  W1. That takes `webProject` from 8 (the plain kernel's own count, once the
+  off features are not declared) to 5. The full feature arenas (B1-B4, W2)
+  are for the kernel that relights.
+- **A feature as an override.** `kShDegree` is a `[SpecializationConstant]`:
+  `@id(0) override` in the WGSL, a function constant on Metal; the page sets it
+  as `constants: {"0": n}` when it makes the pipeline, one pipeline a value. The
+  page cannot do that through slang-rhi (no constants at the pin), which is
+  why the page makes its pipelines itself.
+- **Why new kernels, not `splat_project.slang`'s.** A binding a kernel names
+  counts whether a flag reads it or not, and the plain kernel's runtime
+  branches name 26. Compiling them out is a change to `splat_project.slang`
+  and `splat_blend.slang`, both in flux on other branches (TX's, PLAY-G's).
+  The web kernels repeat the plain geometry and the walk, said so in their
+  headers; when the arena change reaches the native kernels, the two become
+  one kernel with the features as specialisation constants.
+- **The sort is the chunked one.** The tiled route's `radixBlockScatter` wants
+  27648 bytes of group memory; the chunked passes want none and are what the
+  native sort uses under 65536 keys or with `ATHENEA_PORTABLE_SORT`.
+- **The blend fits 16 KiB** by holding no slope (12 bytes of 16 a record in
+  WGSL), no id, no under layer, no depth: 256 records of 48 bytes and two
+  words.
+- **Colour, as standard 3DGS by default.** The site compares T1 with Spark
+  and three.js, which blend a capture's SH colours as display sRGB; blending
+  in linear light (athenea's way) and encoding afterwards gives different
+  edges and mixes. So T1 projects with `linearCloud` 1 (the colour as it is),
+  blends in that space and `webPresent` writes it without an encode;
+  `setFeatures({linear: true})` is athenea's linear blend, the mode compared
+  against `athenea render`. A pipeline value, not a kernel: one uniform word in
+  the projection and one in the present.
+- **The picture.** `webPresent` writes the canvas's texture as a write-only
+  `rgba8unorm` storage texture: exposure, sRGB, the bottom row first turned
+  top first. One more pass than writing it from the blend, and the blend's
+  linear buffer is kept for a snapshot or a comparison.
+- **The host is JavaScript for now.** No Emscripten here, and Slang's
+  reflection would have to go to wasm with it (above). `host.js` does what
+  the C++ does -- buffer sizes, uniforms by the manifest's offsets, dispatch
+  order -- and no arithmetic on data: decode, bounds, sort, everything is a
+  kernel; the CPU reads the PLY header and two totals a frame (the visible
+  splats and the pairs, one `mapAsync`, as `TileRasterizer` reads them). The
+  page's API is W-host's, so a wasm host replaces this file without the page
+  changing. `check.mjs` runs it in node over a WebGPU stand-in that validates
+  bind groups, ranges, alignments, read/write conflicts and group counts, and
+  computes nothing: it found the totals bound at 16-byte offsets, which a
+  browser would refuse. It loads and draws clouds of the site's test sizes
+  (200 k with SH3, 730 k and 1.88 M with SH0), and `ply.js` reads the three
+  test files' headers (fetched by range) to their exact byte sizes.
+- **Sizes.** The largest stream a splat has is its record (48 bytes), so a
+  default 128 MiB binding holds 2.8 M splats; degree-3 harmonics (92 bytes)
+  hold 1.46 M, and the host drops a degree at a time to fit. Pairs are capped
+  at 65535 x 256 (no 2D fold yet) and counted when dropped.
+
+### The web viewer: athenea's own, by modules (design)
+
+The user's direction (2026-10-04): athenea's own WebGPU renderer and its own
+modular viewer, not only a slot in the site's Spark/three.js page; those stay
+as the standard-compatibility check of what `athenea flatten` writes. 072's
+stages and arenas, 074's per-device LOD, and the research's 081 (the module
+contract) and 082 (sort and raster) are the plan; this is the shape of the
+code.
+
+**Layout** (source under `web/`, built by `scripts/web-kernels.py` into one
+directory served as it is: every path relative, every import by
+`import.meta.url`, no bare import):
+
+| Path | What |
+|---|---|
+| `manifest.json`, `kernels/*.wgsl` | the kernels every module uses, compiled from `shaders/` |
+| `lib/gpu.js` | the kernel runner: pipelines by name and override, bind groups by the manifest's names, the uniform ring, buffers held to the device's limits, the prefix sum and the sort |
+| `lib/probe.js` | W-probe: adapter limits, features and platform into a tier, T0-T3, and its policy (074 section 2.2) |
+| `lib/engine.js` | W-host: the cloud, the camera, the modules, the frame; the page's API (`load`, `setCamera`, `setSky`, `setLightState`, `setFeatures`, `frame`) |
+| `lib/loaders/*.js` | file headers into records the GPU decodes: PLY, SPZ v2-v3 (gzip, by the browser's `DecompressionStream`); SOG and the sectioned `.athc` later |
+| `lib/modules/*.js` | the modules |
+| `index.html`, `viewer.js` | the page, at the directory's root: canvas, orbit, a panel made from the modules' options, stats, the tier; `?s=` opens a scene of the site's catalogue |
+| `athenea-webgpu.js` | the same engine as a renderer of the site's viewer |
+
+**The frame's stages are fixed** (081 section 2); a module hooks into them and
+adds none: E0 streaming, E1 decode, E2 the LOD cut, E3 per-splat modifiers
+(edit, skin, transform), E4 project, cull, compact and keys, E5 sort, E6
+tile emit and ranges, E7 blend, E8 output, E9 stats. 081's rule is that no
+count crosses to the CPU from E2 to E8 -- every stage sizes the next by an
+indirect dispatch -- and E9 reads a frame late.
+
+**A module** (081 section 3) is a manifest and its Slang kernels. The manifest,
+as `lib/modules/<id>.js` exports it: `id`, `version`, `minTier`, `requires`,
+`conflicts`, `sections` (the `.athc` sections it needs), `arenas` (`B0`-`B4`
+read, `W0`-`W2` written, with bytes a splat or a slot), `hooks` (the stage,
+and the Slang interface it implements there: `ISplatColour` at E4,
+`IBlendTerm` at E7), `flags` (`FrameParams` switches), `ui` (id, label, kind
+-- toggle, slider, select, file -- range or options, and `effect`: `flag`, on
+the fly, or `preset`, a pipeline rebuilt and no data), `workgroupBytes`. The
+JavaScript beside it is bookkeeping: `load` (what it builds once), `prepare`
+(its dispatches before E4), `set`, `stats`, `dispose`.
+
+**Presets by tier** (081 section 4): a preset is a set of modules resolved at
+build time -- dependencies ordered, conflicts refused, arenas against 8
+storage buffers, workgroup bytes against the tier -- into one WGSL a kernel.
+Inside a preset a feature is a uniform flag. 081 asks for no `override`
+because slang-rhi cannot set one; the page makes its own pipelines through
+WebGPU, which can, so the web uses an override where a constant is a
+preset's (the harmonic degree, whether the projection walks a list): a
+pipeline rebuilt, no data.
+
+**Sort and raster** (082): the chunked 8-bit radix of the native sort (no
+look-back, no subgroups: Safari and Firefox have none, Apple guarantees no
+forward progress) everywhere first, a 4-bit variant for T1 and 16-bit keys
+quantised by camera-relative intervals next; tile raster in compute, since
+the blend's terms (RGB transmittance, the catcher, AOVs, depth) are not the
+hardware's; compaction before anything is drawn; dispatches past 65535 groups
+folded into 2D.
+
+**The first modules** (081's T1 preset):
+- **core-raster** (E1, E4-E8): E1's route -- decode, project, counts, sorts,
+  emit, ranges, blend, present; ui: antialias, the blend's space, exposure.
+- **sh** (E4, `ISplatColour`): the harmonic degree, 0-3, a preset constant.
+- **lod** (E2): the native `LodBuilder` and `CutSelector` kernels on the
+  page's device -- Morton order, groups by a boundary pass and a prefix sum,
+  moments from the finest level up, a Gaussian a group -- built once after a
+  load, and the cut every frame. The cloud's splats and every merged level
+  are one pool; the cut marks what to draw, a prefix sum places it and a
+  list of pool indices is what E4 walks: **compaction before the draw**, with
+  no count read to make it. E4 is dispatched over a fixed number of slots,
+  the tier's budget; the drawn count comes back with the frame's stats, and
+  074's controller moves the cut's threshold on it and on the frame time.
+- **then TX** (081's T2 preset): `relight.dome`, `catcher`, `sun.bits`, from
+  `.athc` sections S1-S5.
+
+**Tiers** (074 section 2.2, probed from the adapter, `?tier=` to force): T0
+no WebGPU (the page says so); T1 WebGPU at the default limits, or any phone or
+tablet: 1.25 M drawn, a 1.5 px floor, at most 1.5 x resolution; T2 32 KiB of
+workgroup memory and 644 MB a binding: 2.5 M, 1 px, 2 x; T3 1.25 GB a binding
+and BC textures: 4.5 M, 1 px, the display's own.
+
+**Built (the shell and the first modules).** `web/index.html` (the page, the
+panel from the modules' ui, the stats, drop or `?url=`), `web/lib/` (engine,
+kernel runner, probe, orbit, PLY and SPZ loaders, core-raster, sh, lod) and
+the site's slot over the same engine. 30 kernels, every one under the default
+limits with Naga and Tint agreeing; the web-only ones:
+
+| Kernel | Storage | Uniform | What |
+|---|---|---|---|
+| `webSpzRecords` | 2 | 1 | an SPZ's byte streams into float records, as io::readSpz writes them |
+| `webDecode` | 4 | 1 | records into B0 |
+| `webProject` | 6 | 2 | E4; `kListed` (walk the LOD's list) and `kShDegree` overrides |
+| `webLodReorder` | 7 | 1 | lodReorder without normals and emission (11 there) |
+| `webLodList` | 3 | 1 | the cut, placed by its prefix sum, as the draw list |
+| `webBlend`, `webPresent` | 4, 1 + a storage texture | 1 | E7, E8 |
+
+The LOD's own kernels pass as they are (lodMorton 3, lodBoundaries 2,
+lodGroups 6, lodLeafMoments 7, lodMergeMoments 4, lodFinalize 6, lodCutGroups
+2, lodCutFinest 5, lodCutSplats 3); lodGather (12) is not needed, since the
+list replaces the copy. `check.mjs` loads clouds of the site's test sizes at
+each tier, and soar.spz (200 k, SH3, v3) read from disk, builds their levels
+and draws them with every option turned: 2415 dispatches, every bind group as
+a browser would accept it. Not run on a GPU.
+
+**Where this first set stops short of 081** (in order, the next steps): the
+frame still reads two counts back between E4 and E5 (the visible splats and
+the tile pairs), as `TileRasterizer` does natively, because the sort and the
+emit take their counts from a uniform; making them indirect -- the counts in a
+buffer, the dispatch arguments written by a kernel -- is the sort facade of
+082 and the next change. No timestamps per stage yet (`timestamp-query`); no
+Slang interfaces yet (sh is an override of the projection, not an
+`ISplatColour`); presets are not yet resolved by the build from the
+manifests.
+
+**Where it stands (2026-10-04, paused by the user).**
+- **Loadable:** the viewer directory (`scripts/web-kernels.py --out DIR`, served
+  as it is at the site's `/viewer/`, `build.json` naming the commit), opening a
+  file, `?url=` or a catalogue scene by `?s=<id>[&f=]`; core-raster, sh and
+  lod; the site's slot on the same engine. `check.mjs` passes at T1-T3. Not run
+  on a GPU: the coordinator holds `web_e2_gpu.sh` (Chrome on pawn-hq, pawn-r10
+  and soar, PLY and SPZ, against `athenea render`). That run also checks the
+  SPZ axes: the site's pawn-hq must come out between about (-0.021, 0, -0.021)
+  and (0.021, 0.081, 0.021) m from both its PLY and its SPZ (the viewer logs
+  `bounds` with its stats); a box is a GPU reduction, so it is not checked on
+  the CPU.
+- **Started, compiled, not yet wired into the frame:** 082's sort facade.
+  `web_sort.slang` (the chunked radix and prefix sum with their count read
+  from a buffer and the digit width a WGSL override, 8 or 4 bits),
+  `web_tiles.slang` (`webArgs` writes the clamped counts and the indirect
+  arguments; gather, emit and ranges read their count from it, folded into 2D
+  past 32768 groups), the 16-bit log depth keys in `webProject`
+  (`WebArena.keyBits`, 0 keeps the 24-bit keys the frame still uses), and
+  `Gpu.sortCounted`, `prefixCounted` and `dispatchIndirect` in `lib/gpu.js`.
+  All of it compiles and passes Naga and Tint at the default limits (`webEmit`
+  at exactly 8 storage buffers).
+
+**Next, in order:**
+1. The frame on the facade: one submit, no `mapAsync` inside it -- project,
+   the two prefix sums, `webArgs`, compact, `sortCounted` (16-bit keys; 4-bit
+   digits at T1, 8 above), indirect gather, `prefixCounted`, indirect emit,
+   `sortCounted` of the pairs, indirect ranges, blend, present -- the pair
+   capacity grown from stats a frame late; stats (counts, the LOD's drawn)
+   copied into a ring of readback buffers mapped without waiting, with
+   `timestamp-query` around the stages where the adapter has it; at most two
+   frames in flight. check.mjs then holds `frame()` to returning while its
+   readback is still unmapped.
+2. Presets resolved at build time from the manifests (081 section 4), with
+   `ISplatColour` (E4) and `IBlendTerm` (E7) as the Slang interfaces the
+   modules implement.
+3. The T2 preset with TX: `relight.dome`, `catcher`, `sun.bits` from `.athc`
+   sections.
+
+Not done:
+- no GPU has run any of this: not the backend, not the three migrated kernels
+  on Metal, not the web module in a browser (the first run: `test.html` with
+  a PLY in Chrome and Safari, against `athenea render` of the same file);
+- the arena in the native kernels, the workgroup variants and the 2D fold
+  (above); the web module's levels of detail, sky, SPZ/SOG and `.athc`
+  readers (072's E2-E4);
+- WebKit's WGSL compiler is not checked; neither is Naga's uniformity
+  analysis, which is weaker than Tint's;
+- `ATHENEA_WEBGPU_WEB_LIMITS=10` uses 256 MiB for `maxBufferSize`, which no
+  survey here measured;
+- the Measure effect's kernels compile to WGSL, but an AOFX effect runs on gpe,
+  and gpe cannot adopt a WebGPU device: `athenea compare` runs on the
+  platform's own backend, which is all M1 needs.
+
+**`webgpu` merged into main (11 Dec).** The blend kernel had grown on main since the branch left it: the
+walk's traces, feature sums, lifted mattes, and the `contribution` counters, which were `InterlockedAdd` on
+plain words. They are `Atomic<uint>` now, as the branch's rule for the raster asks, and every entry point of
+`splat_blend.slang` takes its tile from `SV_GroupID`. With slangc and Naga on the CPU
+(`scripts/wgsl-report.py --no-tint`) the 39 kernels of the report compile to WGSL and Naga takes them; the
+merged `splatBlend` asks for 21 storage buffers (11 on the branch) and 21512 bytes of workgroup memory
+(17416), so it is further over a browser's limits than the table above says. Tint was not run: there is no
+Dawn on the machine the merge was made on, and the `*-webgpu` presets were not built for the same reason.
+`radixBlockHistogram` keeps main's early return for an empty tile, before its barriers; Naga accepts it and
+Tint's uniformity analysis has not seen it.

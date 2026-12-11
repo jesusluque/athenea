@@ -378,6 +378,14 @@ with inline rays too, which is how the two are checked against each other.
   `lobesPushed`; and a test case over `compareRoutes`
   (`tests/material/test_material_compiler.cpp`) whose sets reach every lobe
   and combinator of the graph.
+- **A kernel of the splat raster stays WGSL.** An atomic is an `Atomic<T>`
+  (`.add`, `.max`, `.load`, `.store`), in group memory too, never
+  `InterlockedAdd` on a plain value: WGSL has atomics only as a type, and the
+  same source gives Metal and CUDA their own. A barrier sits only under
+  control flow that is the same for the whole group -- bounds from
+  `SV_GroupID` rather than the pixel, a decision from group memory read
+  through `workgroupUniformLoad` -- or Tint refuses the kernel.
+  `scripts/wgsl-report.py` checks all of them.
 
 ## 2. The rules, and what each is there to prevent
 
@@ -603,6 +611,32 @@ To check that a shader compiles without building anything:
 ~/tools/slang/bin/slangc shaders/athenea/<dir>/<file>.slang -I shaders \
     -target metal -entry <entry> -stage compute -o /dev/null
 ```
+
+For WGSL, what a browser compiles, `-target wgsl` does the same for one
+kernel, and `scripts/wgsl-report.py --markdown` for every kernel of the splat
+raster and the Measure effect at once: whether each compiles, its storage
+buffers and workgroup bytes against the web's limits, and Naga's and Tint's
+verdicts (Tint through Dawn's null backend, `scripts/wgsl-tint.cpp`). All on
+the CPU. Naga alone is not a check: it took a barrier under a branch on group
+memory that Tint refuses.
+
+**The web viewer** (`docs/operations.md` 3.6) is `web/` -- the page, the
+engine and its modules in JavaScript -- and the kernels it dispatches:
+`shaders/athenea/web/` for those whose native counterparts are over the web's
+limits (decode, the SPZ records, project, blend, present, the LOD's reorder
+and list), and the engine's own for the rest (prefix, compact, the chunked
+radix sort, gather, emit, ranges, bounds, the LOD's build and cut), compiled
+by `scripts/web-kernels.py`. A module is `web/lib/modules/<id>.js`: its
+manifest (081's fields: tier, requires, arenas, hooks, flags, ui) and its
+hooks (`load`, `prepare`, `set`, `after`, `stats`, `dispose`); a new one is
+added to `MODULES` in `lib/engine.js` and its kernels to the script's list.
+`lib/engine.js` repeats the order of `TileRasterizer::render`,
+`RadixSort::sort` (the chunked route), `PrefixSum::apply` and `LodBuilder::build`
+until W-host is the engine's C++ in wasm: a change to a dispatch there, or to
+a kernel the web uses (its bindings' names, its uniform), is a change there
+too, and `node check.mjs` on a rebuilt directory says whether they still
+agree. It runs on the CPU over a WebGPU stand-in that validates what a
+browser validates and computes nothing.
 
 Generated shaders — the materials, the shading and path-tracing kernels — are
 written out by `ATHENEA_SHADER_DUMP=<dir>`, and compile with `slangc -I shaders -I
@@ -1982,7 +2016,16 @@ transform), Open Image Denoise (denoising), libwebp (`.sog`), OpenVDB
 are found only in their own prefix, and each prints a status line at configure
 time saying whether it was found. That line is the diagnostic.
 
-**The five slang-rhi patches** are in `cmake/patches/`, applied at fetch time
+**Dawn, only when asked.** `ATHENEA_WEBGPU=ON` (the `*-webgpu` presets) turns on
+slang-rhi's WebGPU backend over Dawn as `scripts/build-dawn.sh` puts it in
+`ATHENEA_DAWN_ROOT`: the binaries slang-rhi is written against, at the version
+its own CMake names, and slang-rhi's `FetchPackage(dawn)` is pointed there so
+the configure step downloads nothing. A missing Dawn is a fatal error naming
+the script. `libdawn` is copied into `bin/`, where slang-rhi opens it by name
+at run time. `gpu::Backend::WebGPU` is never a platform's preference; it is
+opened only when named.
+
+**The six slang-rhi patches** are in `cmake/patches/`, applied at fetch time
 by a script that skips any already applied, because FetchContent re-runs the
 command on a tree that may already carry them:
 
@@ -1993,6 +2036,7 @@ command on a tree that may already carry them:
 | CUDA driver symbol shadowing | a driver symbol shadowed by the runtime's |
 | Metal acceleration structures | acceleration structure handling on Metal |
 | Metal command buffer errors | a command buffer that failed on the device (out of memory) asserted and aborted the process; now the next `submit` or `waitOnHost` returns `SLANG_E_OUT_OF_MEMORY`, which `gpu::CommandBatch::submit` turns into `OutOfMemory` |
+| WebGPU device limits | a WebGPU device asked for every limit its adapter had, and nothing could hold it lower; a `WGPUDeviceExtendedDesc` in the device's chain now lowers four of them, which is how `ATHENEA_WEBGPU_WEB_LIMITS` holds a native run to a browser's |
 
 **hdAthenea for Blender** (`blender` branch). The target is Blender's
 development build (the 5.3 alpha daily), whose libraries move. Blender loads
