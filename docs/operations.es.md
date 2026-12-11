@@ -187,7 +187,7 @@ athenea info
 
 | Opción | Valor | Por defecto | Notas |
 |---|---|---|---|
-| `--splats` | rutas ‹repetible› | — | `.ply`, `.splat`, `.spz`, `.sog`, `.athc` |
+| `--splats` | rutas ‹repetible› | — | `.ply`, `.splat`, `.spz`, `.sog`, `.athc`, `.athz` |
 | `--points` | rutas ‹repetible› | — | `.ply`, `.xyz`, `.txt`, `.pts`, `.csv`, `points3D.txt`/`.bin` de COLMAP |
 | `--technique` | `raster` \| `rt` \| `rt-hw` \| `rt-bvh` \| `reference` \| `reference-rt` | `raster` | las `reference*` son la verdad de referencia en GPU, lentas a propósito |
 | `--point-route` | `raster` \| `discs` | `raster` | |
@@ -575,19 +575,33 @@ page to try again`, y lo dibujado sigue dibujado. `window.__player.reading()`
 lista lo que se está leyendo, para quien pregunte por qué una carga no
 avanza.
 
-### 2.4 `athenea convert` — un fichero de splats a USD, o a un `.athc`
+### 2.4 `athenea convert` — un fichero de splats a USD, o a un `.athc` o un `.athz`
 
 | Opción | Valor | Por defecto | Notas |
 |---|---|---|---|
-| `input` | ruta, obligatoria | — | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json`, `.asg`; o un ParticleField de USD (`.usd`, `.usda`, `.usdc`) a un `.athc` |
+| `input` | ruta, obligatoria | — | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json`, `.asg`; o un ParticleField de USD (`.usd`, `.usda`, `.usdc`) a un `.athc`; a un `.athz` también `.athc`, `.athz` y un ParticleField de USD |
 | `--prim` | ruta de prim | el primero de la escena | una entrada USD: el ParticleField que se lee |
-| `output` | ruta, obligatoria | — | `.usda`, `.usdc`, `.usd` o `.athc` |
+| `output` | ruta, obligatoria | — | `.usda`, `.usdc`, `.usd`, `.athc` o `.athz`; desde un `.athz`, `.athc` o `.spz`; desde un `.athc`, `.spz` |
 | `--chunk-splats` | entero | `65536` | `.athc`: splats por chunk |
 | `--max-group-fraction` | número | `0.5` | `.athc`: grupos por splat que puede tener el nivel fundido más fino |
 | `--merged-opacity` | 0.01..5 | `5` | `.athc`: la opacidad máxima de una gaussiana fundida; por encima de 1 se dibuja con el núcleo más duro |
 | `--degree` | 0..3 | `3` | armónicos que se conservan |
 | `--rotate-x` | número | `0` | grados; las nubes de COLMAP quieren `180` |
 | `--no-camera` | flag | apagado | no añadir `/World/Camera` a la escena escrita |
+| `--athz-run` | entero | `256` | `.athz`: elementos por run, de 32 a 256 en pasos de 32 |
+| `--athz-page-runs` | entero | `12` | `.athz`: runs por página; una página lleva como mucho 65535 elementos |
+| `--athz-table-log` | entero | `11` | `.athz`: tablas rANS de 2^n entradas, de 9 a 12; 12 pasa de la memoria de grupo de WebGPU |
+| `--athz-raw` | flag | apagado | `.athz`: todos los planos en bit-packing crudo, sin rANS |
+| `--spz-version` | 3 o 4 | `3` | `.spz` desde un `.athz` o un `.athc`: 3 gzip, 4 ZSTD (necesita zstd) |
+| `--athz-transfer` | `lossless`, `cpca` | `lossless` | `.athz` de una nube TX: `cpca` codifica su transfer (grado 3, 112 valores) como un id de clúster y 24 pesos de cuatro bits, con pérdida, la base guardada una vez en el fichero |
+| `--transfer-basis` | ruta | ninguna | con `cpca`: la base de PCA por clústeres (f32, 256 clústeres, 8 ejes por bloque, como la toma `decimate --transfer-basis`) |
+| `--athz-skinned` | flag | apagado | `.athz` de un ParticleField con esqueleto (cuatro articulaciones por gaussiana): la nube en reposo, su rig y las articulaciones de cada fotograma autorizado en halves, como capa K |
+
+Un `.athz` guarda lo mismo que un `.athc`, bit a bit, codificado en páginas
+que decodifica una GPU (`lod/Athz.h`, §8.2). Un SPZ sacado de él es la banda
+más fina que el fichero tiene entera, con streams de grado 3 y 8 bits por
+armónico; una nube en luz lineal escribe su color base como sRGB, exacto solo
+en grado 0.
 
 Un `.athc` de salida rechaza un `--rotate-x` distinto de cero: el contenedor
 guarda la nube como está, y el giro pertenece al prim que lo referencia.
@@ -627,7 +641,72 @@ athenea convert capture.ply scene.usda
 athenea convert capture.ply capture.athc --chunk-splats 131072
 athenea convert car_tx.usdc car_tx.athc
 athenea convert pawn.asg pawn.usdc --no-camera
+athenea convert cloud.usdc cloud.athz --athz-table-log 11
+athenea convert cloud.athz cloud.spz
 ```
+
+### 2.4.3 `athenea athz-prefix` — las primeras páginas de un `.athz` que caben en un tamaño
+
+Escribe el mayor número de páginas, en orden de banda (el nivel fundido más
+grueso primero, los splats al final), cuyo fichero ocupa como mucho `--mb` MB
+(10^6 bytes; por defecto `60`), y dice cuántas gaussianas fundidas y cuántos
+splats lleva. Un prefijo que conserva todos los niveles fundidos se transmite
+como una nube cuyos splats ausentes se dibujan como sus gaussianas fundidas; uno
+que se corta dentro de ellos se dibuja como su banda entera más fina.
+
+### 2.4.4 `athenea athz-compare` — una imagen frente a su referencia, clase a clase
+
+`athenea athz-compare image.exr reference.exr classes.exr [--names A B C]`:
+los píxeles donde el rojo, el verde o el azul del mapa de clases es al menos
+tres veces cada uno de los otros dos (y pasa de 0.02) son tres clases; para
+cada una, los píxeles, la luminancia media de la imagen sobre la de la
+referencia, y el relMSE de las dos tras un desenfoque gaussiano de sigma 2 y
+con la media de la imagen igualada a la de la referencia. El mapa de clases se
+dibuja con `athenea stage --splat-override PRIM=0,1,0,R,G,B,1`.
+
+### 2.4.5 `athenea athz-skin-check` — un `.athz` con esqueleto, fotograma a fotograma
+
+`athenea athz-skin-check source.usd cloud.athz [--size 960x540] [--eye X Y Z --target X Y Z --up X Y Z --focal MM] [--dir D --every 10 | --frames T...]`:
+las dos nubes se deforman en el dispositivo en cada fotograma autorizado --
+el rig y las articulaciones de la fuente tal como los tiene la escena (cada
+matriz traspuesta, como la envía hdAthenea); la pose
+de reposo del `.athz`, el rig de la capa K y sus articulaciones en halves -- y
+se dibujan desde una cámara que encuadra la pose de reposo. Cada fotograma
+imprime el del `.athz` frente al de la fuente (p99, max) y el parpadeo de cada
+uno (la segunda diferencia de tres fotogramas); `--dir` guarda cada
+`--every`-ésimo fotograma de las dos como EXR (o los time codes que nombra
+`--frames`). Las opciones de cámara son las de `athenea stage`, así que el mismo
+fotograma dibujado por el motor (`athenea stage ... --time T`) es la referencia
+con la que comparar.
+
+### 2.4.2 `athenea athz-census` — lo que cuestan los planos de bytes de una nube
+
+Escribe cada entrada (`.athc`, `.athz`, un ParticleField de USD, `.ply`,
+`.spz`, `.sog`) como `.athc`, como planos de bytes, en bit-packing crudo, con
+rANS de orden 0, y con la transformada de cada palabra elegida antes del rANS,
+para cada tamaño de run y de tabla pedido; mide el orden 1 sobre los residuos
+de las transformadas; comprueba que cada fichero rANS
+decodifica al registro bit a bit (en el dispositivo), y decodifica sus páginas
+de splats en el dispositivo, cronometrado. Imprime tablas en markdown por la
+salida estándar y escribe un CSV por plano junto a los ficheros
+(`<stem>.census.planes.csv`).
+
+| Opción | Valor | Por defecto | Notas |
+|---|---|---|---|
+| `inputs` | rutas, obligatorias | — | una tabla cada una |
+| `--runs` | enteros | `64 256` | elementos por run; una página son 3072 elementos sea cual sea el run |
+| `--table-logs` | enteros | `11 12` | tablas rANS de 2^n entradas |
+| `--dir` | ruta | el directorio temporal del sistema | dónde van los ficheros medidos |
+| `--batch-mib` | entero | `8` | MiB codificados que toma como mucho un dispatch de decodificación cronometrado |
+| `--single-pages` | entero | `32` | páginas cronometradas además de una en una por dispatch |
+| `--degree` | 0..3 | `3` | armónicos que se conservan |
+| `--keep` | flag | apagado | conservar los ficheros medidos |
+| `--transfer-basis` | ruta | ninguna | una base de PCA por clústeres (f32, 256 clústeres, 8 ejes por bloque): el transfer de una nube TX se mide también como sus pesos de 4 bits, tal cual y como residuo desde los del grupo padre |
+
+"gzip" es deflate a nivel 6 en la CPU, sin los 18 bytes de marco de gzip.
+Los tiempos de decodificación son el reloj de la propia GPU en Metal (el inicio
+y el fin del command buffer) y el del host, del submit al final, en los demás,
+el menor de tres pasadas de cada lote; la tabla dice qué reloj.
 
 ### 2.4.1 `athenea decimate` — menos gaussianas, conservadas donde importan
 
@@ -2823,7 +2902,7 @@ Un grade (`tint`, `saturation`, `brightness`) trabaja sobre el color de cada
 splat en luz lineal, como la mezcla: un brillo de 2 dobla la luz, y una
 captura graduada aquí no coincide con los mismos números aplicados a su sRGB.
 
-**`AtheneaStreamedAssetAPI`** — una nube dibujada desde un `.athc`.
+**`AtheneaStreamedAssetAPI`** — una nube dibujada desde un `.athc` o un `.athz` (sus páginas decodificadas en el dispositivo según llegan). Una nube reiluminada dice además `bool primvars:athenea:splat:relight = true`.
 
 | Atributo | Tipo | Por defecto |
 |---|---|---|
@@ -3795,9 +3874,23 @@ y `.aths`.
 **Nubes que se leen.** `.ply` (3DGS), `.splat`, `.spz` (Niantic, necesita
 zstd), `.sog` o un `meta.json` suelto (PlayCanvas, necesita libwebp), `.asg`
 (anchored surfel gaussians, el bitstream v1 de 3Dspace, §2.4), `.athc` (el
-contenedor por chunks de este motor), y el `ParticleField3DGaussianSplat` de
+contenedor por chunks de este motor), `.athz` (lo mismo, codificado en páginas que decodifica una GPU), y el `ParticleField3DGaussianSplat` de
 USD con las primvars `athenea:splat:*` (§4.3). §8.2.1 dice qué tipos de
 gaussiana contienen.
+
+
+**`.athz`.** `ATHZ`, versión 4 (se leen las versiones 1 a 3). La capa G lleva la curvatura donde la nube la lleva; la capa T va sin pérdida o en CPCA (`--athz-transfer`); la capa K, el rig de una nube con esqueleto y sus articulaciones por fotograma. Una cabecera de 64 bytes con su propio CRC-32,
+extensiones que se pueden saltar, la tabla de asset en 4096 (la codificación
+de cada plano de bytes y las frecuencias de las tablas rANS), una entrada de
+64 bytes por página (elementos, banda, nivel, página padre, caja en f16,
+error, offset y bytes de cada capa, CRC-32), y luego las secciones G, A y T
+en orden de banda, la más gruesa primero: las primeras bandas de cada sección
+son por sí solas un corte fijo. Cada palabra se codifica tras una transformada
+que eligió el escritor para ella (una diferencia con el elemento anterior o con
+el grupo padre, por palabras o por mitades, un o exclusivo, o frente al
+coeficiente anterior; `docs/decisions.md`); el bit 4 dice que alguna palabra se
+codifica frente a su padre. El CRC de cada página se comprueba antes de que
+llegue al dispositivo; un bit de bandera que este lector no conoce se rechaza.
 
 Un `.spz` (versiones 2 a 4) es el contrato de entrada de splats del motor:
 - **Ejes.** La extensión de sistema de coordenadas del fichero dice en cuál
@@ -4106,7 +4199,11 @@ TX con skinning, de surfels y en niveles de detalle es una sola nube.
 | `athenea lift` | el EXR de `-o`: el frame de `--eye` con el key del matte, y su profundidad |
 | `athenea neural-fit` | las medidas por la salida estándar; con `--save`, un `.athn`; con `-o`, frames EXR |
 | `athenea neural-scene` | un directorio `.aths`: `scene.json`, las nubes de las piezas copiadas dentro, un `.athn` por pieza ajustada, un `.athg` por mirada de `shoot`; `render -o`, frames EXR o imágenes PNG |
-| `athenea convert` | una escena USD, o un `.athc` |
+| `athenea convert` | una escena USD, un `.athc`, un `.athz` o un `.spz` |
+| `athenea athz-census` | tablas por la salida estándar; los ficheros medidos y un CSV por plano en `--dir` |
+| `athenea athz-prefix` | un `.athz` |
+| `athenea athz-compare` | una tabla por la salida estándar |
+| `athenea athz-skin-check` | una línea por fotograma por la salida estándar; con `--dir`, EXR |
 | `athenea stage` | un EXR; o, con `--render-settings`, uno por producto |
 | `athenea view` | nada, o un EXR con `--snapshot` |
 | `athenea live` | un EXR por frame, numerado, cada uno con su timecode |
@@ -4170,6 +4267,9 @@ La cabecera de cada script dice qué necesita y dónde deja las cosas.
 | una bola de cristal enseña la sala pero no la dobla | la nube no tiene índice | `athenea mesh2splat` escribe el IOR del material de cristal; en una nube de otro origen pon `primvars:athenea:splat:ior` (1.5 es cristal). Una nube guarda un solo índice: con dos cristales de IOR distinto se queda el primero y la conversión lo avisa; una nube que lleva las capas dobla cada gaussiana por su propio índice especular |
 | una nube convertida sale negra | el bake no encontró luz | dale luces a la escena, o `--default-lights`, o `--no-bake` |
 | `<file>: not a readable .athc (unknown flag bits N; this reads bits 0 (normals), 1 (linear), 2 (emission), 4 (material) and 5 (transfer))` | el `.athc` lo escribió un motor más nuevo, con algo en sus bloques que esta compilación no sabe dónde buscar | léelo con ese motor, o actualiza este |
+| `<file>: page N is corrupt (its CRC-32 does not match)` | los bytes de la página del `.athz` no son los que se escribieron | vuelve a traer el fichero; un fichero cortado se lee hasta donde sus páginas están enteras solo a través de un prefijo escrito por el motor |
+| `<file>: not a readable .athz (section N past the end: a file cut short)` | el fichero se truncó | vuelve a traerlo |
+| `a prefix of bands that stops inside the merged levels ... is a fixed cut` | se dio un prefijo de `.athz` con solo parte de los niveles fundidos donde hace falta una nube con niveles | conviértelo a `.spz` (la banda entera más fina) o usa un prefijo más largo |
 | una nube sale roma y luego se afina | todavía están llegando chunks | sube `--stream-budget`, o espera; una imagen fija se asienta antes |
 | `OutOfMemory: ... does not fit in the GPU's memory budget`, código de salida 3 | el frame necesitaba más que el presupuesto del dispositivo, aun después de que el motor devolviera lo que pudo y bajara de nivel | cierra lo que más ocupe la GPU, renderiza más pequeño, da a un asset en streaming un presupuesto menor; `ATHENEA_GPU_BUDGET` sube o baja el presupuesto |
 | `OutOfMemory: ... does not fit in the memory the system has free` | en Apple silicon, la memoria libre de la máquina menos su reserva de 1,5 GiB no cabría la reserva: otros procesos ocupan el resto | cierra lo que más corra, o renderiza más pequeño; la reserva no se configura |

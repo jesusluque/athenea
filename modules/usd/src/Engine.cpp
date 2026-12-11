@@ -1545,18 +1545,29 @@ Result<size_t> Engine::commit() {
                 } else if (!asset.path.empty()) {
                     // Held to the device's budget (streamBudget), which may
                     // stream a file asked to be read whole.
+                    const bool coded = lod::isAthz(asset.path);
                     if (const uint64_t budget = streamBudget(id, asset); budget > 0) {
-                        // Into the store the other streamed prims share
-                        // (lod::StreamingShare); a file laid out unlike
-                        // theirs keeps a store of its own. A live stream
-                        // keeps its own (above).
-                        if (!streamShare_) {
-                            streamShare_ = lod::makeStreamingShare(*device_);
-                        }
-                        auto pool = lod::StreamingPool::open(*device_, asset.path, {budget, 2}, streamShare_);
-                        if (!pool) {
-                            log::info("hdAthenea: {}: {}", id.GetString(), pool.error().toString());
-                            pool = lod::StreamingPool::open(*device_, asset.path, {budget, 2});
+                        Result<std::unique_ptr<lod::StreamingPool>> pool = Error(ErrorCode::Unknown, "");
+                        if (coded) {
+                            // A .athz: its pages decoded by the device as they come.
+                            auto source = lod::AthzSource::open(*library_, asset.path);
+                            pool = source ? lod::StreamingPool::open(
+                                                *device_, std::unique_ptr<lod::ChunkSource>(std::move(*source)),
+                                                {budget, 2})
+                                          : Result<std::unique_ptr<lod::StreamingPool>>(source.error());
+                        } else {
+                            // Into the store the other streamed prims share
+                            // (lod::StreamingShare); a file laid out unlike
+                            // theirs keeps a store of its own. A live stream
+                            // keeps its own (above), and so does a .athz.
+                            if (!streamShare_) {
+                                streamShare_ = lod::makeStreamingShare(*device_);
+                            }
+                            pool = lod::StreamingPool::open(*device_, asset.path, {budget, 2}, streamShare_);
+                            if (!pool) {
+                                log::info("hdAthenea: {}: {}", id.GetString(), pool.error().toString());
+                                pool = lod::StreamingPool::open(*device_, asset.path, {budget, 2});
+                            }
                         }
                         if (pool) {
                             entry.pool = std::move(*pool);
@@ -1564,10 +1575,19 @@ Result<size_t> Engine::commit() {
                             log::warn("hdAthenea: {}: {}", id.GetString(), pool.error().toString());
                         }
                     } else {
-                        auto read = lod::readAthc(*device_, asset.path);
+                        auto read = coded ? lod::readAthz(*library_, asset.path) : lod::readAthc(*device_, asset.path);
+                        if (!read && coded) {
+                            // A prefix that stops inside the merged levels:
+                            // its finest whole band, with levels of its own.
+                            auto cut = lod::readAthzCut(*library_, asset.path);
+                            auto builder = cut ? lod::LodBuilder::create(*library_)
+                                               : Result<lod::LodBuilder>(cut.error());
+                            read = builder ? builder->build(*cut) : Result<lod::LodCloud>(builder.error());
+                        }
                         // The payload in one place, so a cut reads it where
                         // it is (lod::joinPayload); left apart if that fails.
-                        if (read) {
+                        // A .athc's: a .athz's cloud is as its decoder left it.
+                        if (read && !coded) {
                             if (auto joined = lod::joinPayload(*device_, *read); !joined) {
                                 log::warn("hdAthenea: {}: {}", id.GetString(), joined.error().toString());
                             }

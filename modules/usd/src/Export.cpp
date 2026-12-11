@@ -1095,6 +1095,160 @@ Result<scene::GpuSplats> uploadParticleField(gpu::ShaderLibrary& library, scene:
     return splats;
 }
 
+Result<scene::GpuSplats> loadParticleField(scene::CloudLoader& loader, const std::filesystem::path& path,
+                                           const std::string& prim, uint32_t maxDegree) {
+    UsdStageRefPtr stage = UsdStage::Open(path.string());
+    if (!stage) {
+        return Error::make(ErrorCode::IoFailure, "cannot open '{}'", path.string());
+    }
+    UsdPrim field;
+    if (!prim.empty()) {
+        field = stage->GetPrimAtPath(SdfPath(prim));
+    } else {
+        for (const UsdPrim& candidate : stage->Traverse()) {
+            if (candidate.IsA<UsdVolParticleField3DGaussianSplat>()) {
+                field = candidate;
+                break;
+            }
+        }
+    }
+    if (!field || !field.IsA<UsdVolParticleField3DGaussianSplat>()) {
+        return Error::make(ErrorCode::NotFound, "'{}' has no gaussian ParticleField{}", path.string(),
+                           prim.empty() ? std::string() : " at " + prim);
+    }
+    // The earliest value: a cloud whose arrays are sampled has no default.
+    const UsdTimeCode at = UsdTimeCode::EarliestTime();
+    const auto get = [&](const std::string& name) {
+        VtValue v;
+        if (const UsdAttribute a = field.GetAttribute(TfToken(name))) {
+            a.Get(&v, at);
+        }
+        return v;
+    };
+    const auto either = [&](const TfToken& full, const TfToken& half) {
+        VtValue v = get(full.GetString());
+        return v.IsEmpty() ? get(half.GetString()) : v;
+    };
+    const auto primvar = [&](const char* name) { return get(std::string("primvars:athenea:splat:") + name); };
+    ParticleFieldArrays a;
+    a.positions = either(UsdVolTokens->positions, UsdVolTokens->positionsh);
+    a.orientations = either(UsdVolTokens->orientations, UsdVolTokens->orientationsh);
+    a.scales = either(UsdVolTokens->scales, UsdVolTokens->scalesh);
+    a.opacities = either(UsdVolTokens->opacities, UsdVolTokens->opacitiesh);
+    const VtValue degree = get(UsdVolTokens->radianceSphericalHarmonicsDegree.GetString());
+    a.shDegree = degree.IsHolding<int>() ? degree.UncheckedGet<int>() : 0;
+    a.shCoefficients = either(UsdVolTokens->radianceSphericalHarmonicsCoefficients,
+                              UsdVolTokens->radianceSphericalHarmonicsCoefficientsh);
+    a.metallic = primvar("metallic");
+    a.roughness = primvar("roughness");
+    a.transmission = primvar("transmission");
+    a.cryptoObject = primvar("cryptoObject");
+    a.transferDirect = primvar("transferDirect");
+    a.transferIndirect = primvar("transferIndirect");
+    a.transferReflected = primvar("transferReflected");
+    a.transferZonal = primvar("transferZonal");
+    a.thinWalled = primvar("thinWalled");
+    a.schlickMetal = primvar("schlickMetal");
+    a.materialRoughness = primvar("materialRoughness");
+    a.curvature = primvar("curvature");
+    a.shadowBits = primvar("shadowBits");
+    a.normals = primvar("normal");
+    const VtValue linear = primvar("linear");
+    a.linear = linear.IsHolding<bool>() && linear.UncheckedGet<bool>();
+    a.emission = primvar("emission");
+    a.hardness = primvar("hardness");
+    a.specularWeight = primvar("specularWeight");
+    a.specularColour = primvar("specularColor");
+    a.specularIor = primvar("specularIor");
+    a.coatWeight = primvar("coatWeight");
+    a.coatRoughness = primvar("coatRoughness");
+    a.coatIor = primvar("coatIor");
+    a.sheenColour = primvar("sheenColor");
+    a.sheenRoughness = primvar("sheenRoughness");
+    a.coatDarkening = primvar("coatDarkening");
+    const scene::SplatStreams streams = splatStreams(a, path.filename().string());
+    return loader.upload(streams, maxDegree);
+}
+
+Result<SplatSkinning> readSplatSkinning(const std::filesystem::path& path, const std::string& prim) {
+    UsdStageRefPtr stage = UsdStage::Open(path.string());
+    if (!stage) {
+        return Error::make(ErrorCode::IoFailure, "cannot open '{}'", path.string());
+    }
+    UsdPrim field;
+    if (!prim.empty()) {
+        field = stage->GetPrimAtPath(SdfPath(prim));
+    } else {
+        for (const UsdPrim& candidate : stage->Traverse()) {
+            if (candidate.IsA<UsdVolParticleField3DGaussianSplat>()) {
+                field = candidate;
+                break;
+            }
+        }
+    }
+    if (!field) {
+        return Error::make(ErrorCode::NotFound, "'{}' has no gaussian ParticleField", path.string());
+    }
+    const auto attribute = [&](std::initializer_list<const char*> names) {
+        for (const char* n : names) {
+            if (UsdAttribute a = field.GetAttribute(TfToken(n)); a && a.HasValue()) return a;
+        }
+        return UsdAttribute();
+    };
+    const UsdTimeCode at = UsdTimeCode::EarliestTime();
+    VtIntArray indices;
+    VtFloatArray weights;
+    UsdAttribute ia = attribute({"primvars:athenea:splat:jointIndices", "primvars:skel:jointIndices"});
+    UsdAttribute wa = attribute({"primvars:athenea:splat:jointWeights", "primvars:skel:jointWeights"});
+    if (!ia || !wa || !ia.Get(&indices, at) || !wa.Get(&weights, at) || indices.size() != weights.size()) {
+        return Error::make(ErrorCode::InvalidArgument, "'{}': no joints and weights a gaussian", path.string());
+    }
+    SplatSkinning s;
+    if (UsdGeomPrimvar(ia).GetElementSize() != 4) {
+        return Error::make(ErrorCode::InvalidArgument, "'{}': four joints a gaussian are read, not {}", path.string(),
+                           UsdGeomPrimvar(ia).GetElementSize());
+    }
+    s.influences.resize(indices.size() * 2);
+    for (size_t k = 0; k < indices.size(); ++k) {
+        s.influences[2 * k] = static_cast<float>(indices[k]);   // the skinner's (joint, weight) pair
+        s.influences[2 * k + 1] = weights[k];
+    }
+    if (UsdAttribute ga = attribute({"primvars:athenea:splat:jointWeightGradients"})) {
+        VtHalfArray halves;
+        if (ga.Get(&halves, at)) {
+            s.weightGradients.resize((halves.size() + 1) / 2, 0u);
+            for (size_t k = 0; k < halves.size(); ++k) {
+                s.weightGradients[k / 2] |= uint32_t{halves[k].bits()} << (16 * (k & 1));
+            }
+        }
+    }
+    if (UsdAttribute ba = attribute({"primvars:athenea:splat:geomBindTransform", "primvars:skel:geomBindTransform"})) {
+        GfMatrix4d m;
+        if (ba.Get(&m, at)) {
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c) s.geomBindTransform[size_t(r * 4 + c)] = static_cast<float>(m[r][c]);
+        }
+    }
+    UsdAttribute xa = attribute({"primvars:athenea:splat:skinningXforms"});
+    if (!xa) {
+        return Error::make(ErrorCode::InvalidArgument, "'{}': no joint matrices (skinningXforms)", path.string());
+    }
+    std::vector<double> times;
+    xa.GetTimeSamples(&times);
+    if (times.empty()) times.push_back(UsdTimeCode::Default().GetValue());
+    for (const double t : times) {
+        VtMatrix4dArray m;
+        if (!xa.Get(&m, t)) continue;
+        if (s.joints == 0) s.joints = static_cast<uint32_t>(m.size());
+        if (m.size() != s.joints) continue;
+        for (size_t j = 0; j < m.size(); ++j)
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c) s.xforms.push_back(static_cast<float>(m[j][r][c]));
+        s.times.push_back(t);
+    }
+    return s;
+}
+
 Result<io::RawSplats> readParticleFieldRecords(const std::filesystem::path& path, const std::string& prim,
                                                std::string* where, bool* moved) {
     UsdStageRefPtr stage = UsdStage::Open(path.string());

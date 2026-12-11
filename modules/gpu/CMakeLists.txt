@@ -8,6 +8,7 @@ athenea_add_module(gpu
         src/CommandBatch.cpp
         src/SharedFence.cpp
         src/AsyncReadback.cpp
+        src/GpuTimer.cpp
         src/ShaderCache.cpp
         src/Texture.cpp
         src/RasterKernel.cpp

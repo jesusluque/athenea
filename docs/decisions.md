@@ -30003,3 +30003,404 @@ What it says:
 - A player that skips the opacity-0 slots of a uv layout before decoding them (they are decoded and culled).
 - `--max-splats` under the per-piece share: a coarsened piece can want more than its share and then loses its last
   triangles (the sparrow's body and eyes at resolution 512 and 150k); the measurements use `--resolution` instead.
+## .athz: pages a GPU decodes (research 101, core and E1, 25 Oct)
+
+A second container beside `.athc`, holding the same thing -- each merged level's groups and the cloud's own
+splats, the record a pool slot holds (`lod/ChunkSource.h`'s block) -- bit for bit, coded in pages the device
+decodes. Rendering does not change: the decode writes the record into its slot, and the cut, the rasteriser and
+everything after read it as before. Research proposal 101 is the design; what was taken from it, and what was
+changed:
+
+- **Planes.** Each byte of an element is a plane: byte b of every element of a run is one stream of symbols. A
+  plane is coded raw (encoding 0: `byte - base` in `width` bits, 0 to 8, the range over the asset; a constant
+  plane costs nothing) or by rANS of order 0 (encoding 1) on its own frequencies, one table per plane and per
+  kind (merged groups, splats) for the whole asset. The encoder chooses rANS where the table's entropy is under
+  0.97 of the raw width. Before that, each word may be transformed (E1b, below): version 2 of the format keeps the
+  transform in the plane entries' last word, and the header's bit 4 says a word is coded against its parent.
+- **Layers.** G (position, rotation, scales, the tail word, normal, material), A (the base colour -- shape word
+  2's high half and word 3 --, harmonics, emission), T (transfer and its open directions). K is reserved. Each
+  layer of a page is its own stream with its own lane states, in its own section, so a reader that does not want
+  one never reads it (`readAthz(..., layers)`; a layer left out decodes as zero).
+- **The rANS.** 32-bit state in [2^16, 2^32), 16-bit renormalisation, integer only. 32 lanes a run, symbol g of
+  a plane lane g % 32's: every lane meets a plane's end at once. The lanes share one word stream; at each step the
+  lanes that renormalise take consecutive words in lane order, found by a mask in workgroup memory and
+  `countbits` (three masks in turn, one barrier a step; no subgroup operation, 32-bit atomics only, WGSL's
+  `atomic<u32>` through Slang's `Atomic<uint>`). The encoder walks the steps backwards and writes the stream from
+  its end. A run is valid when every lane's state is back to 2^16 and every word was read: the decoder counts
+  the lanes that are not (`errors`), so a corrupt run that passes its CRC is still caught.
+- **Workgroups.** The decoder runs 256 threads, eight runs of one kind: at each rANS plane the plane's slot table
+  (2^n words: symbol, frequency, start) is loaded once for the eight. `athz_decode` holds tables up to 2^12 (16
+  KiB, past WebGPU's 16 384 bytes with the masks), `athz_decode11` up to 2^11 (8 288 bytes in all, compiled to
+  WGSL and checked). The encoder runs a workgroup of 32 lanes a run and a layer.
+- **What the file keeps of a table** is its 256 frequencies (u16, 512 bytes), not the 2^n slots the proposal
+  wrote (8 or 16 KiB): an element of 12 to 400 bytes has 48 to 1600 planes, and slot tables would have cost more
+  than small assets' pages. `athz_tables` expands them on the device at open.
+- **The tables do not depend on the page order.** Histograms are sums (workgroup counts added once each), the
+  normalisation to 2^n is integer and deterministic: every symbol seen keeps 1 at least, the most frequent takes
+  what rounding left, and an excess is taken from the largest.
+- **Pages.** `runGaussians` x `pageRuns` elements of one band (3072 by default, 12 x 256): a page is a pool's
+  chunk. A layer of a page is its run ends (u32 each), then each run: where the layer has rANS planes, the
+  stream's length in words, the 32 states and the words; then its raw planes, bit-packed, a word-aligned block
+  each.
+- **Container.** As the proposal laid it out (`lod/Athz.h` is the specification): a 64-byte header with a
+  CRC-32 of itself, TLV extensions (the source's name), the asset table at 4096, a 64-byte page entry (count,
+  band, octree level, parent page, f16 box rounded outwards, error, each layer's offset and bytes, CRC-32), the
+  finest level's group starts (raw), then sections G, A, T, each on a 4096-byte page. Pages are in band order:
+  the coarsest merged level's first, the splats' last. The parent page is the coarser level's page holding the
+  group's parent cell (a splat page: the finest level's page holding its first splat's group), found on the
+  device by a binary search of the cells.
+- **CRC.** zlib's CRC-32 over a page's layers, as stored, checked on the CPU before a page reaches the device
+  (in `readAthz`, and in `AthzSource::fetch` on a loader thread): a byte flipped or a file cut short is refused,
+  never decoded. It is integrity of bytes, as decompression is: no value is computed from them.
+- **Streaming.** `AthzSource` is a `ChunkSource` of a new payload, `ChunkFormat::Payload::Athz`: a loader copies
+  a page's coded layers into staging as they are, and the frame thread hands every page staged in an update to
+  `ChunkSource::decode`, which records one dispatch for them all into the update's batch -- never one a run or a
+  page. The merged levels are decoded at `openCloud`. `ChunkSource::available` says a chunk the file does not
+  hold (a prefix): the pool never asks for it nor counts it missing, and the cut draws the merged Gaussian
+  standing for it.
+- **Prefixes.** `writeAthzPrefix(in, out, bands)` copies the first bands' pages of every section and cuts the
+  tables short. Holding every merged level, it reads as a cloud whose splat chunks are absent; holding fewer, it
+  is a fixed cut, `readAthzCut` (the finest band it holds whole, as a cloud by itself).
+- **Export.** `writeSpzOfCloud`: the decoded record into the flattened record on the device (`athzFlat`),
+  `render::FlattenPack` packs SPZ's streams, `io::writeSpz` frames and compresses them. `athenea convert x.athz
+  x.spz` (and `x.athc x.spz`).
+- **Timing.** `gpu::GpuTimer`: a batch submitted alone, timed by the GPU's own clock where the backend gives one
+  -- Metal's command buffer `GPUStartTime`/`GPUEndTime`, read through the Objective-C runtime in Platform (the
+  slang-rhi in the tree writes no Metal timestamps: `cmdWriteTimestamp` is empty). Elsewhere the host's submit to
+  done, and it says so.
+
+### E1: what order 0 is worth, measured (Metal, M5 Pro)
+
+`athenea athz-census` over the clouds on the internal disk: the pawn's body (`example-pawn`, TX), the sparrow
+(`Sparrow_gs.usdc`) and the Corvette's close-up level at 5120 (`pieces/close/close_5120.usdc`, TX). No tier-4
+Corvette tree is on the internal disk (car1280's tree is gone; the car5120 master is on an external disk), so
+the Corvette row is a close-up level, not the tree the proposal named. Each cloud's levels were built here
+(`LodBuilder`, chunks of 65536); every size counts the merged levels and the splats. "gzip" is deflate at level 6
+of the whole `.athc` file -- today's container under the compression the player puts on it -- and, per plane, of
+each byte plane on its own (the paper's byte planes). Pages of 3072 elements in every row.
+
+| cloud | elements | `.athc` MB | gzip MB | byte planes + gzip | raw bit-pack | rANS 64, 2^11 | rANS 64, 2^12 | rANS 256, 2^11 | rANS 256, 2^12 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| pawn (TX, 304 B) | 1 323 433 + 272 795 | 486.1 | 259.8 | 0.837 | 1.829 | 1.225 | 1.221 | 1.202 | 1.199 |
+| sparrow (44 B) | 5 887 323 + 3 145 081 | 407.1 | 174.6 | 0.836 | 1.858 | 1.474 | 1.471 | 1.347 | 1.344 |
+| Corvette close 5120 (TX, 316 B) | 404 092 + 254 572 | 208.9 | 119.6 | 1.133 | 1.614 | 1.257 | 1.255 | 1.234 | 1.233 |
+
+(Ratios against gzip of the `.athc`.) Every rANS file decoded to its record bit for bit: the census compares
+every array of the levels and the splats on the device, 0 words differ.
+
+**The 0.9x bar is not met by order 0: 1.20x to 1.35x of gzip at runs of 256.** Runs of 256 beat runs of 64 by 2
+to 9 % (the states' 132 bytes a run and a layer); 2^12 tables beat 2^11 by 0.1 to 0.3 % -- not worth WebGPU's
+memory. Where it loses, by field (the splats; MB; rANS is the tables' entropy where a plane is coded so, else the
+raw width; "gzip" is each plane deflated alone):
+
+| field | sparrow rANS / gzip | pawn rANS / gzip | Corvette rANS / gzip |
+|---|---:|---:|---:|
+| position (16 B, G) | 65.6 / 40.1 | 14.2 / 8.4 | 3.5 / 2.3 |
+| shape (16 B, rotation, scales, colour) | 58.9 / 40.5 | 13.0 / 8.7 | 3.0 / 2.6 |
+| tail: finest group (4 B, G) | 15.5 / 1.3 | 2.9 / 0.2 | 0.9 / 0.1 |
+| shadow bits (T) | -- | 18.8 / 2.0 | 1.9 / 0.7 |
+| transfer (T) | -- | 198.9 / 150.6 | 76.0 / 74.0 |
+| normal (G) | -- | 5.2 / 4.1 | 1.6 / 1.5 |
+
+An order-0 table per asset sees each byte plane as one distribution over the whole cloud; deflate finds what
+neighbours share (the Morton order makes them share a lot). The tail word is the finest group's index, which
+rises by one every few splats: order 0 cannot see it, a delta can. The open-direction bits repeat from a
+gaussian to its neighbour. Positions and scales are float bytes whose high bytes change slowly along the order.
+The harmonics past band 0 and the lobes are nearly constant and cost nothing either way.
+
+**Decode**, GPU clock (Metal command buffer times), every page's layers decoded and written into the record:
+
+| cloud | runs, table | ms a page (median of 32, one a dispatch) | ms an 8 MiB batch (median) | GB/s of record written |
+|---|---|---:|---:|---:|
+| pawn | 64, 2^11 / 64, 2^12 | 1.01 / 1.30 | 3.85 / 5.21 | 5.4 / 8.8 |
+| pawn | 256, 2^11 / 256, 2^12 | 4.73 / 3.45 | 4.93 / 2.84 | 5.6 / 7.2 |
+| sparrow | 64, 2^11 / 64, 2^12 | 0.09 / 0.43 | 2.98 / 3.83 | 16.5 / 3.6 |
+| sparrow | 256, 2^11 / 256, 2^12 | 0.59 / 0.74 | 2.76 / 2.89 | 5.7 / 5.3 |
+| Corvette | 64, 2^11 / 64, 2^12 | 0.74 / 1.62 | 3.77 / 1.95 | 9.6 / 6.3 |
+| Corvette | 256, 2^11 / 256, 2^12 | 3.18 / 2.42 | 3.28 / 1.81 | 3.9 / 6.7 |
+
+An 8 MiB batch takes 1.8 to 5.2 ms: under the proposal's 2 ms in two rows of twelve. The spread between rows
+that should match (the same pages, a table twice the size) is the shared machine's: the same file's batches
+vary by about two times from one to the next, and a single page often costs as much as a batch of a hundred
+(the GPU's clock ramping on a short command buffer), so these are what one run on a busy Mac measured, not a
+throughput to plan by. A page's runs are the parallelism: a page of 12 runs of 256 is 96 lanes' work for twelve
+workgroups of 32 -- one dispatch a page is the wrong unit, as the proposal said, and batches are what to read.
+
+### What E1b should aim at
+
+Prediction from what the decoder already has, before the same order-0 rANS:
+- **The tail word** as a difference from the run's previous element (the finest group rises by 0 or 1): 15.5 MB
+  to under the 1.3 deflate finds on the sparrow, and 2.9 to under 0.2 on the pawn.
+- **Positions** as the residual from the parent page's cell (or the run's previous element): the 16 bytes a
+  splat that order 0 codes at 11 to 12 bytes and deflate at 7 (sparrow).
+- **Shadow bits** from the previous element or the parent group: 18.8 MB to 2 on the pawn.
+- **Scales and colour** in shape words 1 to 3 the same way; rotation stays near uniform.
+- **Transfer** is where TX clouds' bytes are (199 of 312 MB on the pawn, 76 of 147 on the Corvette) and order 0
+  takes only a third off its raw width; deflate does little better (151, 74). Its gain has to come from the parent
+  -- the merged group's transfer is the weighted mean of its children's -- or from the CPCA codec
+  (`transfer_codec.slang`), not from a better entropy coder.
+With those, the bar is 0.9x of gzip and then the proposal's 0.67x; both need the residual planes measured
+before the container's encoding 2 is fixed.
+
+### How it is checked
+
+`athenea_lod_tests "[athz]"` (Metal, M5 Pro), six cases:
+- **Bit for bit.** A cloud of 30 000 random splats and 3072 merged groups, with and without shading normals,
+  written five ways (runs of 256 x 12 with 2^11 tables, 64 x 48 with 2^12, 32 x 3 raw, 256 x 2 with 2^9, byte
+  planes 128 x 5) and read back: every word of every level, the starts and the splats compared on the device, 0
+  differ; the hash of the splats' positions the same; read with layer G alone, the positions equal and the
+  harmonics do not.
+- **Tables and page order.** The same cloud written with its histograms counted in file order and in a shuffled
+  order: the two files are the same bytes (compared on the device).
+- **Refused.** One byte flipped in a page: `readAthz` refuses it (`page 10 is corrupt`), and a pool's update
+  fails on it; the file cut to half: refused (`section 0 past the end`); the header's CRC: refused.
+- **Prefixes.** Every merged level and no splat: drawn at 0 pixels, the cut draws the 3072 finest merged
+  gaussians, equal to drawing that level alone (p99 0, max 0), and a pool over that prefix settles on the same
+  image (max 0); the coarsest band alone reads as a fixed cut equal to drawing level 0 (max 0) and is refused
+  as a cloud to stream.
+- **Streaming.** A pool over an `AthzSource` settles, at 0 and 24 pixels, on the image the cloud read whole draws:
+  the same splats and merged gaussians drawn, max 0.
+- **SPZ.** Exported and read back: p99 3, max 9 against the decoded cloud -- within the bounds the SPZ readers'
+  own tests hold a file to (p99 4, max 16).
+- **Unchanged.** The whole lod suite, 23 cases with the six above (the `.athc` pool, live streams, SPZ pages),
+  passes.
+
+### Not done
+
+- Layer K; per-layer CRCs, so a reader of G alone still reads every layer to check one.
+- CUDA and WebGPU timings (the WGSL of `athz_decode11` compiles; nothing has run it), and the L4.
+- The player's web decoder (`athc_pages.rs`): this is the engine side only.
+- `decimate --athz`: a decimated stage is converted by `athenea convert` afterwards.
+- The page's box and error are written but nothing reads them yet: the engine's cut works from the levels.
+
+## .athz E1b: transforms before the entropy (25 Oct)
+
+E1 showed where order 0 lost: deflate on byte planes reached 0.84x of gzip, order-0 rANS 1.2 to 1.35x, so the
+gain was in what neighbours share, not in the coder. Each word of an element now takes a transform before it is
+split into its four byte planes, chosen per word and per kind for the asset by what its planes measure:
+
+| id | transform | residual coded | undone by |
+|---:|---|---|---|
+| 0 | none | the word | -- |
+| 1 | delta | zigzag(v - the run's previous element's v) | a prefix sum along the run |
+| 2 | delta16 | the same, each 16-bit half alone | a prefix sum by halves |
+| 3 | xor | v xor the previous element's | a prefix xor |
+| 4 | parent | zigzag(v - the parent group's v) | adding the parent's |
+| 5 | parent16 | the same by halves | the same by halves |
+| 6 | xorParent | v xor the parent's | xor with the parent's |
+| 7 | within | each half against the coefficient before it in the element: the low half against the previous word's high half, the high half against its own low half | in coding order, a half after another |
+| 8 | parentWithin | 7 on the differences from the parent's words | 7 undone, then the parent's added |
+
+- **The parent** of a splat is its finest merged group (the tail word); of a merged group, the group at the level
+  above whose cell holds its own (a binary search of that level's cells); the coarsest level has none and codes
+  against zero. Merged groups are the weighted means of what they stand for, so the parent is what predicts.
+- **Integer only, exactly undone.** Zigzag differences modulo 2^32 or 2^16, xor. The tail word is coded first (it
+  finds the parent), then every other word in the element's order, so 7 and 8 always have the previous word.
+- **The run's prefix in one dispatch.** A lane's symbols of a plane are now a block of the run (element lane x
+  steps + k) instead of every 32nd: the prefix of a delta is the lane's own block, then the lane totals before
+  it, read from a 32-word scratch a run in workgroup memory (one barrier each side). `athz_decode11` takes 9 312
+  bytes of workgroup memory in all (WGSL compiled). The encoder writes nothing new: it reads each residual from
+  the records and their parents as it codes.
+- **Choosing.** The writer counts every allowed transform's histograms (a pass each), and `athzChoose` keeps, per
+  word, the one whose four planes cost least, each at the lesser of its entropy and its raw width (one must earn
+  0.1 %). A word only takes a transform that keeps each byte decodable from its own layer and G -- a reader of G
+  alone still gets every G byte: 32-bit arithmetic only where no byte sits above one of another layer, by halves
+  only where each half is one layer, within-element only from G or the same layer.
+- **Encoder input.** Each kind's records interleaved (`athz_interleave`), so the encoder binds one buffer for
+  them and one for their parents: Metal gives a kernel 31 buffers, and twenty arrays did not fit.
+- **Order 1, measured not built.** `athzContext` counts each residual plane under two contexts the decoder would
+  have: the top two bits of the run's previous element's symbol, and of the element's previous byte. Four tables
+  a plane of 2^11 are 32 KiB, twice WebGPU's workgroup memory; the gain (below) does not pay for halving the
+  tables or loading them twice, so it is not coded.
+- **CPCA weights, measured** (`--transfer-basis`, the Q97 basis of 256 clusters and 8 axes a block, 4-bit
+  weights; `athz_cpca.slang`): each TX splat's id and 24 weights at order 0, and as a residual from its finest
+  group's (zigzag of the difference where the ids agree, the weights as they are where not). This is the lossy
+  codec, against the lossless transfer the file holds.
+
+### E1b, measured (Metal, M5 Pro)
+
+The same clouds and baseline as E1 (gzip of the whole `.athc` at level 6), every transform allowed:
+
+| cloud | gzip MB | rANS order 0 (256, 2^11) | transforms, 64, 2^11 | 64, 2^12 | 256, 2^11 | 256, 2^12 |
+|---|---:|---:|---:|---:|---:|---:|
+| pawn (TX) | 259.8 | 1.202 | 0.850 | 0.844 | 0.825 | 0.820 |
+| sparrow | 174.6 | 1.347 | 0.977 | 0.971 | 0.839 | 0.832 |
+| Corvette close 5120 (TX) | 119.6 | 1.234 | 0.689 | 0.685 | **0.665** | **0.662** |
+
+Every file decoded to its record bit for bit (the census compares every array on the device). **The 0.9x bar is
+met on all three at runs of 256; the 0.67x target on the Corvette's close-up level only.** Runs of 64 lose 2 to
+14 % to runs of 256 (each run's prefix and states start again); 2^12 tables gain under 1 %.
+
+By field, the splats (MB; columns: order 0 alone, with transforms at 2^11, order 1 measured over the transforms'
+residuals, each plane deflated alone):
+
+| field | pawn: order 0 / transforms / order 1 best / gzip | sparrow | Corvette |
+|---|---|---|---|
+| position | 14.24 / 8.91 / 7.64 / 8.43 | 65.61 / 39.72 / 36.54 / 40.08 | 3.53 / 1.89 / 1.76 / 2.29 |
+| shape | 13.00 / 7.98 / 7.62 / 8.71 | 58.88 / 35.59 / 34.53 / 40.48 | 2.99 / 2.63 / 2.55 / 2.59 |
+| tail | 2.93 / 0.18 / 0.12 / 0.21 | 15.52 / 1.06 / 0.82 / 1.33 | 0.89 / 0.08 / 0.06 / 0.12 |
+| shadow bits | 18.77 / 1.96 / 1.47 / 2.03 | -- | 1.93 / 0.34 / 0.32 / 0.67 |
+| transfer | 198.87 / 149.48 / 140.70 / 150.62 | -- | 76.00 / 37.05 / 36.06 / 73.98 |
+| all | 254.36 / 173.06 / 162.87 / 175.00 | 140.86 / 77.06 / 72.36 / 82.42 | 87.40 / 43.45 / 42.18 / 81.48 |
+
+What each word took: positions delta or parent; the shape's scale and colour pairs delta16; the tail word delta
+(sparrow) or delta16; the open directions xorParent; the transfer parentWithin (34 of 56 words on the pawn, 51 of
+56 on the Corvette), within or parent16 for the rest. The transfer is where the gain was: on the Corvette half
+its order-0 size, below deflate's by half; on the pawn level with deflate (149.5 against 150.6 MB).
+
+Order 1 over the transformed residuals would take 6 % more off the pawn and the sparrow and 3 % off the Corvette
+(previous-byte context best on positions, previous-element on the transfer): not worth tables that do not fit.
+
+The transfer as CPCA weights, the splats alone: on the pawn 11.66 MB at order 0 and 3.77 as a residual from the
+parent group (the ids agree with the parent's for 89.8 % of splats); on the Corvette 2.29 and 1.22 (86.8 %).
+Against 149.5 MB for the lossless transfer, the lossy codec is a 40x smaller layer T where its 67.9 dB is
+enough, and the parent residual takes two thirds off it again.
+
+**Decode**, GPU clock, each batch decoded three times and the least kept:
+
+| cloud | coding | ms a page (median) | ms an 8 MiB batch (median) | GB/s of record written |
+|---|---|---:|---:|---:|
+| pawn | order 0, 256, 2^11 | 1.35 | 2.60 | 11.9 |
+| pawn | transforms, 64 / 256, 2^11 | 0.79 / 1.58 | 2.73 / 2.72 | 9.6 / 10.5 |
+| sparrow | order 0, 256, 2^11 | 0.18 | 2.12 | 11.9 |
+| sparrow | transforms, 64 / 256, 2^11 | 0.12 / 0.22 | 2.27 / 1.90 | 9.8 / 14.5 |
+| Corvette | order 0, 256, 2^11 | 1.11 | 1.22 | 9.6 |
+| Corvette | transforms, 64 / 256, 2^11 | 0.80 / 1.67 | 2.52 / 3.40 | 9.2 / 7.1 |
+
+The transforms cost the decoder 0 to 2.2 ms an 8 MiB batch (the parent's reads, the run's prefix); 2 ms a batch
+is met or nearly (1.9 to 3.4 ms with transforms). The least of three still varies between rows that should
+match: the machine is shared.
+
+### How it is checked
+
+`athenea_lod_tests "[athz]"`, seven cases: the six of E1, now written with every transform allowed, and **every
+transform alone** -- each of the nine forced on every word that may take it, and all allowed, rANS and raw, with
+and without normals: 0 words differ in every array, each forced transform used. Read with layer G alone, the
+positions, the tail words and the normals equal the source's (the layer-safe choice). The whole lod suite (24
+cases) passes.
+
+### Not done
+
+- The 0.67x target on the pawn and the sparrow (0.825, 0.839): what is left is the transfer at about 1.1 B a
+  coefficient, the positions' low bytes and the scales.
+- Order 1 (measured above, not coded); CPCA as a lossy layer T in the file (measured, not written).
+- CUDA and WebGPU decodes of the transforms; the web player.
+
+## .athz: a lossy layer T, curvature, layer K and prefixes by size (25 Oct)
+
+- **Curvature** (three floats a gaussian) is an element field of layer G where the cloud carries it on every
+  level, so a TX cloud's lobes survive a round trip once the levels carry it (`LodBuilder` does not yet: the
+  `.athc` side of that is the playback branch's). The transfer is coded as the device holds it -- f16 pairs, not
+  the file's f32 -- so `.athz` is lossless against what is drawn.
+- **CPCA as layer T** (`convert --athz-transfer cpca --transfer-basis B`, format version 3): a TX transfer of 112
+  values is coded as `transfer_codec.slang`'s codec keeps it -- the nearest of 256 clusters and 24 weights of 4
+  bits -- in four words an element, through the same transforms (the parent's codes predict a group's); the
+  basis is stored once in the file (1.17 MB). The decoder writes the codes into a scratch and `athzCpcaUnpack`,
+  the next dispatch of the same batch, writes the transfer back into the record (halves). Exactly what the codec
+  gives: the test compares the decoded transfer with the codec run on the source, 0 words differ.
+- **Layer K** (`convert --athz-skinned`, version 4): each splat's four (joint, weight) pairs and their gradients
+  as element fields of layer K (zeros for merged groups: nothing skins them), in the store's order
+  (`athzGatherToStore` through `LodCloud::order`); every authored frame's joints once an asset, each matrix's
+  first three columns in halves (24 bytes a joint a frame). `readAthzSkinned` and `athzFrameXforms` hand
+  `scene::SplatSkinner` its inputs.
+- **Prefixes by size** (`athenea athz-prefix --mb N`): the most pages in band order whose file fits; hdAthenea
+  draws a prefix that keeps every merged level as a streamed cloud, and one cut inside them as its finest band.
+- **hdAthenea draws `.athz`** through `AtheneaStreamedAssetAPI`, as it draws a `.athc`.
+- **A bug found on the way:** the decoder wrote every word of an element, also of fields no array was bound for;
+  those went past the end of the 16-byte dummy buffer and overwrote the decoder's own tables, so a later batch
+  read back corrupt lanes. A field is now written only where its array is bound (`fieldsBound`).
+
+### Measured (Metal, M5 Pro)
+
+**Sizes.** The pawn (body 1.32 M splats + 0.27 M merged, glass head 0.29 M + 0.09 M) and the Corvette's
+close-up level (0.40 M + 0.25 M), transforms and rANS 2^11, runs of 256:
+
+| asset | lossless MB | CPCA layer T MB | B an element, CPCA | layer T lossless / CPCA |
+|---|---:|---:|---:|---:|
+| pawn body | 214.4 | 39.7 | 24.8 | 184.7 / 9.0 MB |
+| pawn head (glass) | 57.7 | 9.0 | 23.9 | 51.7 / 2.1 MB |
+| Corvette close 5120 | 79.5 | 17.1 | 26.0 | 67.2 / 3.8 MB |
+
+The whole pawn is 48.7 MB with CPCA. Proposal 101 §5 asks 60-90 MB for the whole Corvette; no whole-car tree
+is on the internal disk, so this is the close-up level's rate: at 25-26 B an element (merged groups counted),
+60 MB holds ~2.3 M gaussians and 90 MB ~3.5 M -- the proposal's "3-4.5 M at ~20 B" was for a smaller record;
+here CPCA takes layer T from 87 % of the file to 22 %, and G (positions, shape, normals, material) is now most of
+what is left (60 % on the pawn body).
+
+**CPCA under the full TX relight.** The streamed `.athz` path does not relight yet (below), so the codec is
+judged where it is drawn as it will be: the clouds' transfer coded and decoded by the same codec at 4 bits
+(`decimate --ratio 1 --transfer-basis B --transfer-bits 4`) in the USD stages, against the lossless cloud and a
+path trace (1024 x 1024 pawn under the workshop sky, 512 paths denoised; 1280 x 720 Corvette at night, the three
+converted parts' meshes alone). Per class: mean ratio to the reference, and the smoothed (sigma 2) relMSE after
+matching means (`athenea athz-compare`, class maps drawn by `--splat-override`):
+
+| frame | against | PSNR | relMSE | class: mean ratio / smoothed relMSE |
+|---|---|---:|---:|---|
+| pawn, lossless | path trace | 35.29 | 0.00416 | body 1.011 / 0.0105, glass 1.011 / 0.0279 |
+| pawn, CPCA | path trace | 34.64 | 0.00410 | body 0.938 / 0.0117, glass 0.997 / 0.0539 |
+| pawn, CPCA | lossless | 41.27 | 0.00084 | body 0.928 / 0.0034, glass 0.986 / 0.0193 |
+| Corvette, lossless | path trace | 26.39 | 0.0177 | chrome 0.820, plastic 0.120, logo 0.861 |
+| Corvette, CPCA | path trace | 26.40 | 0.0178 | chrome 0.833, plastic 0.121, logo 0.861 |
+| Corvette, CPCA | lossless | 57.35 | 0.000018 | chrome 1.016, plastic 1.006, logo 1.000 |
+
+On the Corvette, where the basis was fitted, CPCA is invisible (57 dB against lossless, every class within
+1.6 %); its distance to the path trace is the conversion's, not the codec's. On the pawn the same basis clips
+2.9 M of 32 M body weights and darkens the body 7 %: a basis fitted on the pawn (or per asset) is what the pawn
+needs. (The Corvette's plastic class mean is the conversion's own: the night frame's grille is near black in the
+path trace and lit in both clouds alike.)
+
+**The streamed `.athz` path, drawn.** Through hdAthenea the `.athz` clouds draw, but not relit from their
+transfer and without the TX cloud's other attributes (`ior`, `materialRoughness`, occlusion, surfels): the same
+gap `.athc` has, which the playback branch is closing for `.athc`. CPCA and lossless draw identically there
+(max 0) because the transfer is not read; the glass head draws opaque. Against the path trace: pawn 23.97 dB
+(lossless USD cloud 35.29).
+
+**Prefixes** of the pawn with CPCA (the head whole, the body cut to what is left), drawn through hdAthenea
+against the whole `.athz` drawn the same way:
+
+| budget | body pages | merged + splats held | against the whole |
+|---|---:|---:|---|
+| 20 MB | 112 of 526 | 272 795 + 52 224 | PSNR 42.68, p99 8 |
+| 30 MB | 269 of 526 | 272 795 + 534 528 | PSNR 43.38, p99 6 |
+| 48.7 MB | all | the whole pawn | -- |
+
+Every merged level fits in 11 MB, so both prefixes stream as clouds whose missing splats draw as their merged
+gaussians.
+
+**Layer K, the sparrow** (`sparrow_tx_vis.usdc`: 1.50 M splats, 609 joints, 61 frames): 107.6 MB in all (the
+USD file is 226 MB), of which layer K's pages are 34.9 MB -- the rig a splat, eleven words (four joints and
+weights, three gradient words), not the frames -- and the frames 0.89 MB (609 x 24 B x 61). The rig a splat is
+what costs, at 23 B a splat; the weights' gradients and joint indices are where to look next.
+
+Judged against the engine's own skinned render: hdAthenea drawing the stage (the cloud, the relight off so both
+sides draw the cloud's own colour) at frames 1, 30 and 61, 1024 x 1024, and the `.athz` -- its rest pose, layer
+K's rig and the joints in halves -- skinned by `scene::SplatSkinner` and drawn by the same rasteriser from the
+same camera (`athz-skin-check --eye ... --frames 1 30 61`):
+
+| frame | `.athz` against the engine | the check's source route against the engine |
+|---:|---|---|
+| 1 | PSNR 68.7, p99 1, max 17, 1 030 pixels past 2 codes | PSNR 104.4, p99 0, max 1 |
+| 30 | PSNR 69.0, p99 0, max 19, 874 pixels | PSNR 103.8, p99 0, max 1 |
+| 61 | PSNR 68.7, p99 1, max 17, 1 030 pixels (the cycle closes: frame 61 is frame 1) | PSNR 104.4, p99 0, max 1 |
+
+Over all 61 frames, the `.athz` against the source skinned the same way: p99 1 everywhere, max at most 35 --
+what the joints in halves move. A first run was measured against a reference built by the check itself, which
+sent USD's row-major joint matrices to the skinner as they are where hdAthenea transposes them: both halves came
+out torn alike, so their p99 of 3 meant nothing. The matrices now go over transposed (`AthzTemporal::xforms` is
+the skinner's layout; the halves keep its first three rows), and the check's own source route agrees with the
+engine to a code value; the reference is the engine.
+
+### How it is checked
+
+`athenea_lod_tests "[athz]"`: ten cases, the seven before and three new -- a TX cloud with curvature read whole
+and streamed (0 words differ in transfer, open directions, curvature), the CPCA layer against the codec run on
+the source (0 words), layer K's rig bit for bit and its joints within a half's step (16 of 48 floats rounded,
+the last rows exact). The whole lod suite (27 cases) passes.
+
+### Not done
+
+- The streamed `.athz` (and `.athc`) path relighting TX clouds with their transfer and the other TX attributes.
+- A CPCA basis fitted per asset; the 8-bit weights the codec also has.
+- Layer K's rig at fewer bytes (joint indices shared by neighbours; the gradients).
+- Layer K drawn by hdAthenea (a streamed `.athz` is not skinned there yet): the check skins it outside Hydra.
+- The whole Corvette at 60/90 MB: no whole-car tree on the internal disk.

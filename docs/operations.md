@@ -184,7 +184,7 @@ athenea info
 
 | Option | Value | Default | Notes |
 |---|---|---|---|
-| `--splats` | paths ‹repeatable› | — | `.ply`, `.splat`, `.spz`, `.sog`, `.athc` |
+| `--splats` | paths ‹repeatable› | — | `.ply`, `.splat`, `.spz`, `.sog`, `.athc`, `.athz` |
 | `--points` | paths ‹repeatable› | — | `.ply`, `.xyz`, `.txt`, `.pts`, `.csv`, COLMAP `points3D.txt`/`.bin` |
 | `--technique` | `raster` \| `rt` \| `rt-hw` \| `rt-bvh` \| `reference` \| `reference-rt` | `raster` | `reference*` are the GPU ground truth, slow by design |
 | `--point-route` | `raster` \| `discs` | `raster` | |
@@ -569,19 +569,32 @@ not whole: <file> did not come in three tries (…). Reload the page to try
 again`, and what is drawn stays drawn. `window.__player.reading()` lists what
 is being read, for whoever asks why a load stands still.
 
-### 2.4 `athenea convert` — a splat file into USD, or into a `.athc`
+### 2.4 `athenea convert` — a splat file into USD, or into a `.athc` or `.athz`
 
 | Option | Value | Default | Notes |
 |---|---|---|---|
-| `input` | path, required | — | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json`, `.asg`; or a USD ParticleField (`.usd`, `.usda`, `.usdc`) into a `.athc` |
+| `input` | path, required | — | `.ply`, `.splat`, `.spz`, `.sog`, `meta.json`, `.asg`; or a USD ParticleField (`.usd`, `.usda`, `.usdc`) into a `.athc`; into a `.athz` also `.athc`, `.athz` and a USD ParticleField |
 | `--prim` | prim path | the stage's first | a USD input: the ParticleField read |
-| `output` | path, required | — | `.usda`, `.usdc`, `.usd`, or `.athc` |
+| `output` | path, required | — | `.usda`, `.usdc`, `.usd`, `.athc` or `.athz`; from a `.athz`, `.athc` or `.spz`; from a `.athc`, `.spz` |
 | `--chunk-splats` | integer | `65536` | `.athc`: splats per streamed chunk |
 | `--max-group-fraction` | number | `0.5` | `.athc`: groups per splat the finest merged level may hold |
 | `--merged-opacity` | 0.01..5 | `5` | `.athc`: the most a merged gaussian's opacity may be; over 1 it draws as the harder kernel |
 | `--degree` | 0..3 | `3` | harmonics kept |
 | `--rotate-x` | number | `0` | degrees; COLMAP clouds want `180` |
 | `--no-camera` | flag | off | do not add `/World/Camera` to the stage written |
+| `--athz-run` | integer | `256` | `.athz`: elements a run, 32 to 256 in steps of 32 |
+| `--athz-page-runs` | integer | `12` | `.athz`: runs a page; a page holds at most 65535 elements |
+| `--athz-table-log` | integer | `11` | `.athz`: rANS tables of 2^n slots, 9 to 12; 12 is past WebGPU's workgroup memory |
+| `--athz-raw` | flag | off | `.athz`: every plane raw bit-packed, no rANS |
+| `--spz-version` | 3 or 4 | `3` | `.spz` out of a `.athz` or `.athc`: 3 gzip, 4 ZSTD (needs zstd) |
+| `--athz-transfer` | `lossless`, `cpca` | `lossless` | `.athz` of a TX cloud: `cpca` codes its transfer (degree 3, 112 values) as a cluster id and 24 four-bit weights, lossy, the basis kept once in the file |
+| `--transfer-basis` | path | none | with `cpca`: the clustered PCA basis (f32, 256 clusters, 8 axes a block, as `decimate --transfer-basis` takes) |
+| `--athz-skinned` | flag | off | `.athz` of a skinned ParticleField (four joints a gaussian): the rest cloud, its rig and each authored frame's joints in halves, as layer K |
+
+A `.athz` holds what a `.athc` does, bit for bit, coded in pages a GPU
+decodes (`lod/Athz.h`, §8.2). An SPZ out of one is the finest band the file
+holds whole, at degree 3 streams with 8 bits a harmonic; a cloud in linear
+light has its base colour written as sRGB, exact at degree 0 only.
 
 A `.athc` output refuses a non-zero `--rotate-x`: the container holds the
 cloud as it is, and the turn belongs on the prim that references it.
@@ -618,7 +631,65 @@ athenea convert capture.ply scene.usda
 athenea convert capture.ply capture.athc --chunk-splats 131072
 athenea convert car_tx.usdc car_tx.athc
 athenea convert pawn.asg pawn.usdc --no-camera
+athenea convert cloud.usdc cloud.athz --athz-table-log 11
+athenea convert cloud.athz cloud.spz
 ```
+
+### 2.4.3 `athenea athz-prefix` — the first pages of a `.athz` that fit a size
+
+Writes the most pages, in band order (coarsest merged level first, the splats
+last), whose file takes at most `--mb` MB (10^6 bytes; default `60`), and says
+how many merged gaussians and splats they hold. A prefix that keeps every
+merged level streams as a cloud whose missing splats are drawn as their merged
+gaussians; one that stops inside them is drawn as its finest whole band.
+
+### 2.4.4 `athenea athz-compare` — an image against its reference, class by class
+
+`athenea athz-compare image.exr reference.exr classes.exr [--names A B C]`:
+the pixels where the class map's red, green or blue is at least three times
+both others (and above 0.02) are three classes; for each, the pixels, the mean
+luminance of the image over the reference's, and the relMSE of the two after a
+gaussian blur of sigma 2 and with the image's mean matched to the reference's.
+A class map is drawn with `athenea stage --splat-override PRIM=0,1,0,R,G,B,1`.
+
+### 2.4.5 `athenea athz-skin-check` — a skinned `.athz` frame by frame
+
+`athenea athz-skin-check source.usd cloud.athz [--size 960x540] [--eye X Y Z --target X Y Z --up X Y Z --focal MM] [--dir D --every 10 | --frames T...]`:
+both clouds skinned on the device at every authored frame -- the source's rig
+and joints as the stage holds them (each matrix transposed, as hdAthenea sends it), the `.athz`'s rest pose, layer K's rig and
+its joints in halves -- and drawn from a camera framing the rest pose. Each
+frame prints the `.athz` frame against the source's (p99, max) and the flicker
+of each (the second difference of three frames); `--dir` keeps every
+`--every`-th frame of both as EXR (or the time codes `--frames` names). The
+camera options are `athenea stage`'s, so the same frame drawn by the engine
+(`athenea stage ... --time T`) is the reference to compare with.
+
+### 2.4.2 `athenea athz-census` — what a cloud's byte planes cost
+
+Writes each input (`.athc`, `.athz`, a USD ParticleField, `.ply`, `.spz`,
+`.sog`) as a `.athc`, as byte planes, raw bit-packed, under rANS of order 0,
+and with every word's transform chosen before rANS, at every run size and
+table size asked; measures order 1 over the transforms' residuals; checks every rANS file decodes to the record
+bit for bit (on the device), and decodes its splat pages on the device, timed.
+Prints markdown tables to standard output and writes a CSV a plane beside the
+files (`<stem>.census.planes.csv`).
+
+| Option | Value | Default | Notes |
+|---|---|---|---|
+| `inputs` | paths, required | — | one table each |
+| `--runs` | integers | `64 256` | elements a run; a page is 3072 elements whatever the run |
+| `--table-logs` | integers | `11 12` | rANS tables of 2^n slots |
+| `--dir` | path | the system's temporary directory | where the measured files go |
+| `--batch-mib` | integer | `8` | coded MiB a timed decode dispatch takes at most |
+| `--single-pages` | integer | `32` | pages also timed one a dispatch |
+| `--degree` | 0..3 | `3` | harmonics kept |
+| `--keep` | flag | off | keep the measured files |
+| `--transfer-basis` | path | none | a clustered PCA basis (f32, 256 clusters, 8 axes a block): a TX cloud's transfer also measured as its 4-bit weights, as they are and as a residual from the parent group's |
+
+"gzip" is deflate at level 6 on the CPU, without gzip's 18 bytes of frame.
+Decode times are the GPU's own clock on Metal (the command buffer's start and
+end), the host's submit-to-done elsewhere, the least of three runs of each
+batch; the table says which clock.
 
 ### 2.4.1 `athenea decimate` — fewer gaussians, kept where they matter
 
@@ -2735,7 +2806,7 @@ A grade (`tint`, `saturation`, `brightness`) works on each splat's colour in
 linear light, as the blend does: a brightness of 2 doubles the light, and a
 capture graded here does not match the same numbers applied to its sRGB.
 
-**`AtheneaStreamedAssetAPI`** — a cloud drawn from a `.athc`.
+**`AtheneaStreamedAssetAPI`** — a cloud drawn from a `.athc` or a `.athz` (its pages decoded on the device as they come). A relit cloud also says `bool primvars:athenea:splat:relight = true`.
 
 | Attribute | Type | Default |
 |---|---|---|
@@ -3669,8 +3740,21 @@ for an independent reader: `.athc`, `.athz`, `.athv` and `.aths`.
 **Clouds read.** `.ply` (3DGS), `.splat`, `.spz` (Niantic, needs zstd), `.sog`
 or a bare `meta.json` (PlayCanvas, needs libwebp), `.asg` (anchored surfel
 gaussians, 3Dspace's bitstream v1, §2.4), `.athc` (this engine's chunked
-container), and USD's `ParticleField3DGaussianSplat` with the `athenea:splat:*`
+container), `.athz` (the same, coded in pages a GPU decodes), and USD's `ParticleField3DGaussianSplat` with the `athenea:splat:*`
 primvars (§4.3). §8.2.1 says what kinds of gaussian they hold.
+
+
+**`.athz`.** `ATHZ`, version 4 (versions 1 to 3 are read). Layer G carries the curvature where the cloud does; layer T is lossless or CPCA (`--athz-transfer`); layer K the rig of a skinned cloud and its joints a frame. A 64-byte header with its own CRC-32, skippable
+extensions, the asset table at 4096 (each byte plane's coding and the rANS
+tables' frequencies), a 64-byte entry a page (elements, band, level, parent
+page, f16 box, error, each layer's offset and bytes, CRC-32), then sections
+G, A and T in band order, coarsest first: the first bands of every section are
+a fixed cut by themselves. Each word is coded after a transform the writer
+chose for it (a difference from the previous element or from the parent group,
+by words or by halves, an exclusive or, or against the coefficient before it;
+`docs/decisions.md`); bit 4 says some word is coded against its parent. Every
+page's CRC is checked before it reaches the device; a flag bit this reader does
+not know is refused.
 
 An `.spz` (versions 2 to 4) is the engine's input contract for splats:
 - **Axes.** The file's coordinate-system extension says what its data is
@@ -3970,7 +4054,11 @@ surfels in levels of detail is one cloud.
 | `athenea lift` | the EXR of `-o`: the `--eye` frame keyed by the matte, and its depth |
 | `athenea neural-fit` | measures on standard output; with `--save`, a `.athn`; with `-o`, EXR frames |
 | `athenea neural-scene` | a `.aths` directory: `scene.json`, the pieces' clouds copied in, a `.athn` a fitted piece, a `.athg` a look of `shoot`'s; `render -o`, EXR frames or PNG pictures |
-| `athenea convert` | a USD stage, or a `.athc` |
+| `athenea convert` | a USD stage, a `.athc`, a `.athz` or an `.spz` |
+| `athenea athz-census` | tables on standard output; the measured files and a CSV a plane in `--dir` |
+| `athenea athz-prefix` | a `.athz` |
+| `athenea athz-compare` | a table on standard output |
+| `athenea athz-skin-check` | a line a frame on standard output; with `--dir`, EXRs |
 | `athenea stage` | one EXR; or, with `--render-settings`, one per product |
 | `athenea view` | nothing, or one EXR with `--snapshot` |
 | `athenea live` | one EXR a frame, numbered, each with its timecode |
@@ -4034,6 +4122,9 @@ A script's own header says what it needs and where it puts things.
 | a cloud's reflections look softer than the mesh's | the conversion's cell is the blur kernel: a cloud reads as the mesh at `r + 9c/R`, where `c` is the cell and `R` the radius of curvature | convert at a finer `--resolution`: a mirror at roughness `r` wants a cell under `r/9` of that radius. It costs the file, not the frame -- fifteen times the gaussians was 36 % more time a frame and sixteen times the disk |
 | a glass ball shows the room but does not bend it | the cloud has no index | `athenea mesh2splat` writes the glass material's IOR; for a cloud from elsewhere author `primvars:athenea:splat:ior` (1.5 is glass). A cloud keeps one index: with two glasses of different IOR the first is kept and the conversion says so; a cloud that carries the layers bends each gaussian by its own specular index instead |
 | `<file>: not a readable .athc (unknown flag bits N; this reads bits 0 (normals), 1 (linear), 2 (emission), 4 (material) and 5 (transfer))` | the `.athc` was written by a newer engine, with something in its blocks this build does not know where to find | read it with that engine, or update this one |
+| `<file>: page N is corrupt (its CRC-32 does not match)` | the `.athz` page's bytes are not what was written | fetch the file again; a cut file reads as far as its pages are whole only through a prefix written by the engine |
+| `<file>: not a readable .athz (section N past the end: a file cut short)` | the file was truncated | fetch it again |
+| `a prefix of bands that stops inside the merged levels ... is a fixed cut` | a `.athz` prefix holding only some merged levels was given where a cloud with levels is needed | convert it to `.spz` (the finest whole band) or use a longer prefix |
 | a cloud renders blunt and then sharpens | chunks are still arriving | raise `--stream-budget`, or wait; a still settles first |
 | `OutOfMemory: ... does not fit in the GPU's memory budget`, exit code 3 | the frame needed more than the device's budget, even after the engine gave back what it could and stepped down | close what else holds the GPU, render smaller, give a streamed asset a smaller budget; `ATHENEA_GPU_BUDGET` raises or lowers the budget |
 | `OutOfMemory: ... does not fit in the memory the system has free` | on Apple silicon, the machine's free memory less its 1.5 GiB reserve would not hold the allocation: other processes hold the rest | close what else runs, or run smaller; the reserve is not configurable |
