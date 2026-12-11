@@ -96,6 +96,10 @@ struct PathSettings {
     /// rides in them.
     bool                 cacheFacings = false;
     uint64_t             cacheRevision = 0;
+    /// Trace through `MaterialFrame::bvh` even where the device has inline
+    /// rays: the route a device without them takes, for a check that the two
+    /// agree. Without a BVH in the frame it changes nothing.
+    bool     computeBvh = false;
 };
 
 /// How much of a frame has converged, for the adaptive gate: pixels the
@@ -310,6 +314,9 @@ private:
     /// pathGuides: the denoiser's guides, a kernel apart from the paths'.
     std::optional<gpu::ComputeKernel> guidesKernel_;
     std::string                       guidesModule_;   ///< the materials it was built for
+    bool                              bvhRays_ = false;     ///< rays through MaterialFrame::bvh, where none are inline
+    bool                              bvhRaysBuilt_ = false;
+    bool                              saidNoRoomForSplats_ = false;
     uint32_t                          sumPlanes_ = 1;   ///< 1 + 2 * light groups
     uint64_t                          cacheEntries_ = 0;    ///< float4 after the planes: PathSettings::sceneCache, copied
     uint64_t                          cacheRevision_ = 0;   ///< which copy that is
