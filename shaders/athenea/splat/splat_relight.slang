@@ -1232,14 +1232,29 @@ public static const float kSharpRoughness = 0.2;
 /// and every polish smoother, whose sky -- and its sun -- changes across a
 /// curved panel faster than a gaussian is wide.
 public static const float kSharpPolishRoughness = 0.5;
-/// THE SMOOTHEST MATERIAL WHOSE POLISH THE REFLECTED FIELD ANSWERS where its
-/// lobe is closed: a lobe this wide is wider than what the field's degree
-/// holds, so what blocks it -- a ball's ground -- is what the field says. A
-/// sharper one reflects detail the field cannot hold, and on the Corvette's
-/// chrome (0) and rough metal (0.22) the field read them a third bright.
-/// Read against the material's own roughness (`SplatSurface::materialRoughness`),
-/// not the stored one: `--specular-filter` widens a thin chrome tube's past it.
+/// THE SMOOTHEST MATERIAL WHOSE POLISH THE REFLECTED FIELD ANSWERS WHATEVER
+/// ITS GAUSSIAN where its lobe is closed: a lobe this wide is wider than what
+/// the field's degree holds, so what blocks it -- a ball's ground -- is what
+/// the field says. Read against the material's own roughness
+/// (`SplatSurface::materialRoughness`), not the stored one: `--specular-filter`
+/// widens a thin chrome tube's past it. A sharper polish is answered by where
+/// its gaussian stands (kPolishFieldTurn).
 public static const float kPolishFieldRoughness = 0.3;
+/// HOW FAR A GAUSSIAN MAY TURN ACROSS ITSELF AND STILL ASK ITS MIRROR, for a
+/// polish sharper than kPolishFieldRoughness: t, the surface's turn across the
+/// footprint (twice `SplatSlope::bakeSpread`), in radians. Under it the
+/// gaussian has one mirror direction, near enough -- the mirror turns by 2t,
+/// half a radian, about what the cells and the field's degree resolve -- so
+/// the lobe's cells say whether that direction is open and the field what
+/// closes it: a chrome ball on a ground reflects the ground, a brake disc
+/// inside its wheel the wheel. Past it the gaussian is wider than the tube or
+/// the bead it stands for and one direction is not its reflection: the
+/// Corvette's chrome trim, a line a pixel wide drawn by gaussians several across,
+/// read 0.725 against the path traced frame with the field over all of it
+/// (its mean 0.223 where the frame reads 0.160) and 0.491 held to the
+/// harmonics' openness. A cloud that keeps no curvature cannot say, and is
+/// answered as before.
+public static const float kPolishFieldTurn = 0.25;
 
 /// A roughness as it was before the bake widened it by `spread`
 /// (m2sWidened: alpha'^2 = alpha^2 + 2 spread^2), never under 0.
@@ -1353,7 +1368,7 @@ public SplatSlope noSlope() {
     g.slopeX = float3(0.0);
     g.slopeY = float3(0.0);
     g.curvature = 0.0;
-    g.bakeSpread = 0.0;
+    g.bakeSpread = -1.0;   // not known: a cloud with no curvature, a route that reads none
     g.foldWiden = 0.0;
     g.cached = false;
     g.cachedDome = 0xFFFFFFFFu;
@@ -1521,15 +1536,23 @@ float3 relitByDome<let kTransfer : int>(SplatSurface s, float3 wo, __constref Li
         // A TX transfer asks its lobe which of its directions are open; the
         // first transfer had one number for the whole hemisphere.
         // THE BASE'S POLISH IS OPEN BY THE HARMONICS, as the first transfer
-        // had it, not by the cells: on the Corvette's chrome and rough metal
-        // -- small parts in a crowded scene -- the cells' openness read them
-        // 1.64 and 0.221 against the path traced frame, the harmonics' 1.05
-        // and 0.128, for the same mean. The coat keeps the cells (below).
+        // had it, not by the cells, where neither rule below lets it ask its
+        // lobe: on the Corvette's chrome and rough metal -- small parts in a
+        // crowded scene -- the cells' openness read them 1.64 and 0.221
+        // against the path traced frame, the harmonics' 1.05 and 0.128, for
+        // the same mean. The coat keeps the cells (below).
         // A POLISH AS WIDE AS THE FIELD (kPolishFieldRoughness) asks its own
         // lobe's cells, as the coat does, and the field answers what they
         // close: a green ball on a grey ground reflected the sky in its lower
         // half where the path traced ball shows the ground.
-        const bool polishField = field && s.materialRoughness >= kPolishFieldRoughness;
+        // A SHARPER ONE DOES TOO WHERE ITS GAUSSIAN HAS ONE MIRROR
+        // (kPolishFieldTurn): the harmonics' openness has no direction, so a
+        // chrome ball's lower half read the sky under the horizon where the
+        // path traced ball shows its ground (under a sky with a window, 0.02
+        // where the ground reads 0.12), and the Corvette's brake discs the
+        // sky through the wheel that closes them, ten times the frame's.
+        const bool polishField = field && (s.materialRoughness >= kPolishFieldRoughness ||
+                                           (slope.bakeSpread >= 0.0 && 2.0 * slope.bakeSpread < kPolishFieldTurn));
         const float narrowed =
             s.reflectionTraced ? 1.0
             : polishField      ? splatLobeOpen(s, cellBits, mirror, s.roughness, s.normal)
@@ -1620,11 +1643,11 @@ float3 relitByDome<let kTransfer : int>(SplatSurface s, float3 wo, __constref Li
             }
         }
         if (field) {
-            // The field answers the polish's closed part where the material's
-            // lobe is as wide as the field (polishField); on a sharper one it
-            // read the metals a third bright (chrome 0.261 where the path
-            // traced frame reads 0.197, exact without it), and its closed
-            // part stays dark.
+            // The field answers the polish's closed part where its lobe asked
+            // the cells (polishField); on a gaussian wider than the chrome
+            // tube it stands for it read the metal a third bright (chrome
+            // 0.261 where the path traced frame reads 0.197, exact without
+            // it), and there the closed part stays dark.
             const float3 closed = polishField ? coupling * fieldPolish : float3(0.0);
             return body2 +
                    layers.under * thinWallGain(s) *

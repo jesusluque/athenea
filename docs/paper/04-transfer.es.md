@@ -629,8 +629,10 @@ $\chi$ la puerta del campo del polish:
 *Referencias:* Karis, B., "Real Shading in Unreal Engine 4", SIGGRAPH 2013 Course; `relitByDome` en `shaders/athenea/splat/splat_relight.slang`.
 :::
 
-- **La apertura del polish y su puerta.** $\chi = 1$ y $O = O(\mathbf{m}, \alpha)$ solo donde la roughness propia del
-  material es al menos `kPolishFieldRoughness` = 0.3; en el resto $\chi = 0$ y $O = O_{\text{L}}$. En el cromo (0) y el
+- **La apertura del polish y su puerta.** $\chi = 1$ y $O = O(\mathbf{m}, \alpha)$ donde la roughness propia del
+  material es al menos `kPolishFieldRoughness` = 0.3, o donde la Gaussian gira menos de `kPolishFieldTurn` = 0.25 rad a lo
+  ancho de su footprint (el doble del spread del bake, §4.9.1: tiene una sola dirección de espejo, como las de una bola
+  de cromo y no las de un tubo fino); en el resto $\chi = 0$ y $O = O_{\text{L}}$. En el cromo (0) y el
   metal rugoso (0.22) del Corvette, la apertura por cells leía un relMSE de 1.64 y 0.221 frente al path trace donde la
   de los harmonics leía 1.05 y 0.128 para la misma media, y el campo leía los metales un tercio más claros (cromo 0.261
   donde el path trace lee 0.197). Un lobe de 0.3 o más ancho es más ancho de lo que resuelve el grado del campo, así

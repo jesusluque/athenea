@@ -13589,6 +13589,77 @@ a cloud without it, as before. A cloud converted before this carries none and
 draws as it did. Test: the primvar survives USD beside the other two marks,
 with the base bytes unchanged.
 
+### A sharp polish asks its mirror where its gaussian has one (11 Dec)
+
+The gate above left every polish sharper than 0.3 with the harmonics' openness and nothing in its closed
+part, which has no direction: the chrome ball of `tx_conversions_render_like_the_mesh` (roughness 0.1) read the
+sky under the horizon in its lower half where the path traced ball shows the ground, the same picture as the
+first transfer's, and the check that TX does better than the first there was a comparison of two frames wrong
+alike (0.0274 against 0.0247 under the pale sky). By window of the frame, TX / path traced: the cap 0.268 /
+0.289, under the horizon 0.168 / 0.129, the bottom 0.067 / 0.105 (red); under the sky with a window the bottom
+0.019 / 0.085. The same defect is `matx_sampled`'s brass (the hollow's hue 6.6% off: a metal seen in a metal
+with the second reflection missing) and two of the three metals `tx_gate_corvette` fails by: the brake discs
+(Brushed_steel) read ten times the path traced frame, the sky through the wheel that closes them.
+
+What the gate was measured on is the Corvette's Chrome, and that is geometry: the grille's trim is a line a
+pixel wide in the mesh's frame and a band several pixels wide in the cloud's, since no gaussian is narrower than
+the conversion's cell. Shader variants over the same conversion, Chrome / Brushed_steel / Metal_rough against
+the path traced frame (relMSE; the first transfer 0.417 / 0.0449 / 0.0561):
+
+| the polish's openness, its closed part | Chrome (mean, the frame's 0.160) | Brushed_steel | Metal_rough |
+|---|---|---|---|
+| the harmonics, nothing (as it was) | 0.506 (0.189) | 0.0603 | 0.0613 |
+| the lobe's cells, the field | 0.725 (0.223) | 0.0019 | 0.0205 |
+| the cells over 0.45 rad, nothing | 0.500 (0.162) | -- | -- |
+| the lobe's cells, the field, its coupling shrunk to the sky's mean where little bounces | 0.678 (0.216) | -- | -- |
+| the lobe's cells and the field where the gaussian turns under 0.25 rad | 0.491 (0.191) | 0.0021 | 0.0209 |
+
+On the balls the lobe's cells and the field are right by level, not only by relMSE: chrome under the pale sky
+0.0144 (the cap 0.288 / 0.289, under the horizon 0.151 / 0.129, the bottom 0.088 / 0.105), under the window
+0.0186 from 0.0756 (the bottom 0.061 / 0.085). The cells over a cone as wide as the field resolves (0.45 rad)
+blur the horizon and read 0.0171 and 0.0205; the harmonics' openness with the field in what it closes counts
+the ground twice, 0.0476.
+
+So the polish asks its lobe's cells, and the field answers what they close, where the material's roughness is
+at least 0.3 as before, **or where the gaussian turns less than `kPolishFieldTurn` (0.25 rad) across its
+footprint** -- t, twice the bake's spread, which the projection already has from the cloud's curvature
+(`SplatSlope::bakeSpread`). Under it a gaussian has one mirror direction to within what the cells and the
+field resolve; past it the gaussian is wider than the tube it stands for, one direction is not its reflection,
+and the hemisphere's openness stands as it did. A cloud with no curvature (levels of detail, a skeleton), the
+flatten and the ray traced route read no spread and are answered as before (`noSlope`'s spread is -1).
+
+**Measured** (release, M5 Pro, the shared queue):
+
+| | before | after |
+|---|---|---|
+| `tx_conversions_render_like_the_mesh` | 85 of 86 | 86 of 86 |
+| chrome ball, pale / window / lamp (first 0.0247 / 0.0772 / 0.1378) | 0.0274 / 0.0756 / 0.1223 | 0.0144 / 0.0186 / 0.1223 |
+| matx brass_tiled: relMSE, mean over the GT's, the hollow's hue off | 0.289, 0.78 / 0.82 / 0.88, 6.6% | 0.118, 0.94 / 0.94 / 0.95, under 1% |
+| matx copper: relMSE, mean over the GT's | 0.193, 0.65 / 0.79 / 0.81 (pending) | 0.101, 0.89 / 0.93 / 0.93 |
+| matx chrome (reported) | 1.663 | 1.687 |
+| Corvette Brushed_steel / Metal_rough (first 0.0449 / 0.0561) | 0.0603 / 0.0613 | 0.0021 / 0.0209 |
+| Corvette Chrome (first 0.417) | 0.506 | 0.491 |
+
+The paint, the rubber and the glass balls do not move (their polish was already past 0.3, or has no metal).
+
+**Not done.**
+- The Corvette's Chrome still fails the gate (0.491 against the first's 0.417 times 1.05). Without the
+  per-pixel polish and the ramp (`SplatSlope`) the same cloud reads 0.453: 0.053 of the gap is the trim's
+  highlight drawn sharp over a band wider than the trim; the other 0.036 was not attributed (the TX bake's mean
+  is 4% over the first's). Mending it is the conversion's: a gaussian no wider than the tube.
+- A lamp's bounce (`splatLightBounce`) asked the lobe's cells and the field for every polish already and still
+  does, a tube's included.
+- `METAL_LEVEL_WAITS_ON_TX` in `check_sampled.py` stays set: the brass and the copper now pass the full rule
+  under the shop, but the level under a compact sun (goegap) was not measured, and the flag keeps the hue held.
+- The web player gates the field on the material's roughness alone (docs/paper, 7); this rule is not in it.
+- The glass ball under the lamp: the margin that replaced the ratio (13 Nov) holds, 0.0608 against 0.0570. Every
+  row under the lamp lost the same 0.073 when the volumes and the mesh lights came in (paint 0.166 to 0.093,
+  chrome 0.195 to 0.122, rubber 0.165 to 0.092, TX and first alike; the glass 0.045), so what changed is in
+  the part of the frame both clouds share -- the ground and its shadow -- and the gap between TX and first
+  stayed where it was to three figures. Which commit took the 0.073 was not bisected.
+- `tx_against_first.cmake` reads a `gt.exr` left in its output directory by an earlier run whatever the path
+  tracer has become since (the matx sweep keys its cache by the path tracer's shaders; this one does not).
+
 ### A TX frame computes what the eye changes (playback)
 
 The whole TX Corvette (14.7 million gaussians, no ground, 1920 x 1080) drew
