@@ -31815,3 +31815,25 @@ so what the device's compiler does with it is not known.
 
 `shader_imports_whole` named ten bare imports the branches brought (athz, ssf, lod-stagger, webgpu); they
 name their modules whole now. The bridge's handle-server test skips on Windows, which has no such server.
+
+**What the merged tree gives, c5db4914 (11 Dec).**
+- Metal, M5 Pro, `ctest` release through the queue. The first pass, before the two fixes above, all 659: 643
+  pass, 16 fail -- the nine media tests and `shader_imports_whole` (fixed), the two clock tests, and main's
+  four (`tx_gate_corvette`, `matx_sampled`, `sheet_glass_draws_whole`, `tx_conversions_render_like_the_mesh`).
+  After them, all but the four labelled slow: 651 of 655, the four that fail being `sheet_glass_draws_whole`,
+  `tx_conversions_render_like_the_mesh` and the two clock tests ("running free, frames are waited for to
+  within a millisecond", "following a PTP master on loopback"), which wake 190 ms late under the queue's
+  `taskpolicy -b` and pass run by hand (0.028 ms). Six of main's ten of 22 Nov pass now: `lod-stagger`
+  brought their fixes (the refit, flatten's two, the two zonal fits, the floor's shadow chain).
+- "the path tracer's compute BVH route traces what its ray route traces" (`cuda-bake`) skips on Metal -- its
+  kernel binds more buffers than Metal's 31 -- and passes on the RTX 3070 under Vulkan (62 s) and CUDA (207 s).
+- Windows, RTX 3070 laptop, Vulkan by default, `ctest` but the five gates (`tx_gate_*`, `catcher_gate_corvette`,
+  `matx_*`): 641 of 647. Three of the six that fail lose the device (`VK_ERROR_DEVICE_LOST`) on main's own
+  build under Vulkan as well -- "every module of the shader tree loads once" (no module cache there), "a
+  kernel's thread keeps an array of sixteen kilobytes", "a small network runs and differentiates" -- two are
+  main's (`sheet_glass_draws_whole`, `tx_conversions_render_like_the_mesh`), and "the raster's sampled mesh
+  lights converge" lost the device in the run and passes alone. The device is lost by other tests from run
+  to run ("a path traced view is the same view again" on main's build; three repeat tests in the first pass
+  of the merged one, none in the second), with the card at 83 to 87 C.
+- Not done: the `*-webgpu` presets (no Dawn), Tint on the WGSL, the four slow gates after the fixes, the
+  whole suite on CUDA (the BVH route's test alone), `cpack` and the installer.
