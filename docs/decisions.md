@@ -12260,12 +12260,47 @@ text, identical to theirs) and is not repeated.
 - **ACES.** `technique/aces2.slang` is ported from aces-core (Apache-2.0); its
   header now keeps the reference's copyright line, as section 4(c) asks.
 
+- **gpe and genlock** (the author's submodules) are Apache-2.0 as well, each
+  with `LICENSE` and a `NOTICE` holding its own copyright line ("gpe
+  contributors", "genlock contributors"); the notices list them with that line.
+- **Derived files' headers.** `Sog.cpp` and `sog_decode.slang` carry
+  PlayCanvas's copyright line and `SPDX-License-Identifier: Apache-2.0 AND
+  MIT`; `aces2.slang` and `aces2_prepare.slang` the ACES Project's and
+  `Apache-2.0` -- under athenea's own line, which stays first.
+
+### The install
+
+`cmake --install` lays out the build tree's shape under the prefix:
+`bin/{athenea,athenea-mcp,genlock-cli}`, `share/athenea/shaders`,
+`plugin/usd/{plugInfo.json,hdAthenea,atheneaSchemas}`, `aofx/*.aofx.bundle`,
+`share/doc/athenea/{LICENSE,NOTICE,THIRD_PARTY_NOTICES.md}`. The one place it
+differs is the shaders, under `share/` as an install wants them;
+`gpu::findShaderDirectory` asks `share/athenea/shaders` after `shaders` at
+each level, which reaches it from `bin/` and from
+`plugin/usd/hdAthenea` (three levels). `athenea` registers
+`<exe>/../plugin/usd` as before, and looks for its bundles in `<exe>/../aofx`
+before the build directory it recorded -- in a build tree the two are the
+same. The toolchain libraries are not copied: `INSTALL_RPATH` is
+`<prefix>/lib`, `SLANG_ROOT/lib`, then the linked directories
+(`CMAKE_INSTALL_RPATH_USE_LINK_PATH`). On macOS the install rewrites only the
+rpath entries that differ from the build's and appends the new ones, so a
+program's `BUILD_RPATH` starts with `<prefix>/lib` too, or the installed one
+would ask the toolchain before the prefix.
+
+Checked: `cmake --install build/macos-arm64-debug --prefix <scratch>`, then
+`<prefix>/bin/athenea --version` (0.2.0) and `athenea info`, which named
+`<prefix>/share/athenea/shaders` as the shaders in use and opened Metal, OIDN
+and OpenColorIO through the installed rpaths. `athenea_gpu_tests "[paths]"`
+gains the install layout's case (built; this change ran no tests).
+
 ### Not done
 
-- Neither `athenea`, `athenea-mcp` nor `hdAthenea` has an install rule; the
-  notices are copied beside them in the build tree, and installed to
-  `share/doc/athenea` and inside the installed bundles. A package made from
-  the build tree carries them from there.
+- The install does not carry the toolchain libraries, so it runs on the
+  machine that built it (or one with the same toolchain prefixes). A
+  relocatable package puts them in `<prefix>/lib`, which the rpath already
+  asks first, and their licence files beside them.
+- Bundles found from an install were not exercised (`athenea aofx list`
+  opens the GPU); the lookup is `<exe>/../aofx`, the build tree's own shape.
 - The libraries linked from the toolchain installs (OpenUSD, MaterialX,
   OpenVDB, oneTBB, OIDN, OpenColorIO, Slang) are not shipped by this build. A
   package that ships them also ships their own licence files and third-party
@@ -30411,3 +30446,149 @@ the last rows exact). The whole lod suite (27 cases) passes.
 - Layer K's rig at fewer bytes (joint indices shared by neighbours; the gradients).
 - Layer K drawn by hdAthenea (a streamed `.athz` is not skinned there yet): the check skins it outside Hydra.
 - The whole Corvette at 60/90 MB: no whole-car tree on the internal disk.
+## Blender on Windows: the exit, the flatten, what F12 gathered, the OpenFX bundle (25 Oct)
+
+The issues the Windows run of 19 Oct left (#40 to #43), on the same laptop (RTX 3070 Laptop GPU, CUDA, Blender 5.3
+beta), with the path tracer on the compute BVH (*Path tracing on CUDA through the compute BVH*, 24 Oct). Each was
+reproduced with `tests/blender` scripts run headless against the build tree's plugin.
+
+**#41, Blender's 0xC0000409 on its way out.** 0xC0000409 is how Windows ends a process that calls `abort()`, and two
+different faults reached it through the same door: slang-rhi asserting on a failed CUDA call.
+
+- *The process context outlived the driver.* A command run inside the host (`athenea_mesh2splat`,
+  `athenea_flatten`, `athenea_compare`) makes the process's `gpu_host::Context` once, in a static. It was destroyed
+  with the statics at exit, after CUDA had shut itself down: gpe's last sync and slang-rhi's context push answered
+  `CUDA_ERROR_DEINITIALIZED` (4) and slang-rhi's assertion aborted. A flatten alone in a fresh Blender reproduced it
+  every time (exit 0xC0000409 after the command had returned 0). The context is now made once and never destroyed
+  (`installProcessContext`): it lives as long as the process, and the system takes back its memory. With it, the
+  same run exits 0.
+- *A flatten read the sky at an index nobody set.* `relitToward`, the surface a flatten shades from each of its
+  directions (`splat_project.slang`), never set `skyCloud`, the offset of the sky turned into a turned cloud's frame
+  that the projection's own surface does set. Uninitialised, it held whatever the thread's memory held: zero in a
+  fresh process -- every flatten from the CLI -- and, in a Blender that had converted a cloud and its shadow catcher
+  (two transfer bakes) before exporting, an index past every buffer: `CUDA_ERROR_ILLEGAL_ADDRESS` in the export, then
+  the same assertion. compute-sanitizer named the read (`relitByDome` inside `splatFlatten`, a garbage address far
+  from any allocation); the light records and the dome table read back right; a mesh2splat alone, or a catcher
+  alone, before the flatten did not do it, the two together did. The surface now starts zeroed and takes
+  `params.skyCloud` as the projection's does; `tx_module` then runs through the export, the points and the cancel
+  without a crash. A turned cloud's flatten read the world's sky where its frame wanted the turned one.
+
+**#40, the cloud against a path traced reference: relMSE 0.72, p99 193.** The reference was one pass of one path a
+pixel. A Python int Blender hands to the delegate arrives as a wider integer than `int`, and every whole-number
+setting was read as `int` or `unsigned` alone, so `athenea:pathTotal` (the add-on's Paths, 256 here) and `athenea:pathSamples`
+(16) fell back to 1: F12 gathered one pass and called it converged. On macOS the denoiser hid it; this build has no
+OIDN and showed it. Measured in a 60 x 60 patch of the cube, F12 at 1, 16 and 256 paths drew the same picture
+(standard deviation 1.28 about a mean of 0.955) before; after, 16 paths read 0.33 and 256 read 0.082, a quarter of it
+for sixteen times the paths, the mean 0.962. A whole-number setting is now read whatever integer type, or whole
+`double`, the host put in it (`_WholeSetting`): the path counts, the bounces, the motion buckets, the light samples,
+the cloud shadow's size and terms, `meshAntialias`, `splatView`, and an int `colourHalf`. `tx_module`'s cloud
+against its reference: relMSE 0.0533 and 8-bit p99 18, under the 0.25 and 40 it asks.
+
+**#43, the OpenFX server found its shaders only in the build tree.** `athenea-mcp` in
+`Athenea.ofx.bundle/Contents/Resources/bin` looks for a `shaders` folder up to three levels above itself and then at
+the build tree it was compiled in; the bundle carried none, so a copy anywhere else rendered only while that build
+tree stood. The bundle now carries them in `Contents/Resources/shaders` (the check kernels under `athenea/test` left
+out), copied after the build of `athenea_ofx`. Checked with the build tree's shaders moved aside: the bundle as it was,
+copied out of the tree, failed in `athenea_ofx_host` (`cannot open file 'athenea/algo/prefix_chunk_totals.slang'`);
+the new one rendered the frame (320 x 180, alpha mean 0.84).
+
+**#42, "the viewport's readback costs seconds a frame on CUDA".** It does not; what costs seconds is what
+`viewport_readback.py` times. Each F12 is a render of its own: Blender makes a new render delegate, and with it a new
+engine, its environment (the sky analysed again every render) and its kernels from the shader cache, before the frame
+is drawn and mapped. That fixed cost does not change with the size: 2.7 to 3.1 s an F12 at 1280 x 720 and 1920 x 1080,
+float or half (a run that overlapped another job's GPU test, so approximate). What the map itself costs was measured
+with `athenea stage` on the same scene and device (two_balls, 1920 x 1080, raster, `--frames 40`): the first frame
+1.85 to 2.5 s, then 67.4 ms a frame with `--no-readback` and 78.9 to 92.6 ms reading the frame back, 11 to 25 ms for
+the readback of a float frame. A viewport keeps its delegate and pays the frame and that copy, not the first frame.
+
+What is Windows' own among these: #41's first cause showed on Windows (the order in which a process's statics and
+the CUDA driver end), and its fix holds everywhere. The rest are not: the flatten's unset index is any CUDA device's
+(Metal's thread memory happened to hold zero), the integer settings are any platform's under Blender (macOS's
+denoiser hid them), the bundle's shaders any platform's, and the F12's first-frame cost any CUDA device's.
+
+### Not done
+
+- The F12's first frame on CUDA (about two seconds) is not taken apart: the environment's preparation, the kernels'
+  loading and the device's own start are each a share of it, and a Blender that kept one engine between renders would
+  pay it once.
+- `viewport_readback.py` still times whole F12 renders; the map alone is not timed from inside Blender.
+- The F12's first frame is the same on Linux: `viewport_readback.py` under WSL2 (CUDA) gave 2.34 to 2.45 s an F12
+  at both sizes, float or half.
+
+**`tx_module`'s Esc step.** It ended with code 1 on some runs: the points' conversion before it hides the cube again,
+a hidden object is not exported, and the step's job then failed on a stage with no mesh (`no meshes to convert`)
+unless the cancel was looked at first -- so 1 or 4 by timing. The test shows the cube again before the step.
+
+**On Linux (WSL2, CUDA 12.9, no OptiX)**, the add-on built from these with the path tracer on the compute BVH:
+`test_module` passes whole; `tx_module` passes whole -- it was refused there before, since a bake wanted OptiX --
+the cloud against its reference relMSE 0.0528 and p99 9 (this build has OIDN), Esc ends 4; `viewport_readback.py`
+passes (half draws what float draws, p99 0).
+
+## A Windows package for one user (26 Oct)
+
+`cmake --install` (the install rules of 3 Oct) and `cpack` now make the Windows release: one ZIP,
+`athenea-<v>-windows-x64.zip`, holding the prefix -- `bin/` with every DLL the programs load, `share/athenea/shaders`,
+`plugin/usd`, `aofx/`, `ofx/Athenea.ofx.bundle`, `libraries/`, `blender/` with the add-on's zip, the operations
+manual in both languages and every third party's licence files -- and, at its root, `install.ps1`, `uninstall.ps1`
+and `INSTALL.md`. `scripts\package.ps1` is `cpack` over the build.
+
+**Why the install carries the DLLs.** Windows looks for a DLL beside the program first, so the toolchain's DLLs go in
+`bin/` with OpenUSD's plugInfo tree in `bin/usd` (OpenUSD reads it beside its own DLLs) and MaterialX's `libraries/`
+one level up (found from the MaterialX DLLs' parent); `athenea info` from the installed prefix names the shaders in
+`share/athenea/shaders`, MaterialX 1.39.5 and one TBB, `bin\tbb12.dll`. The install script copies whole folders
+(USD's `bin` and `lib`, Slang's `bin`, OCIO's, OIDN's) and by pattern CUDA's NVRTC, its builtins, nvJitLink and
+cudart, since what is loaded by name (Slang's compiler, NVRTC, OIDN's devices, USD's plugins) is in no import table.
+It then checks: `file(GET_RUNTIME_DEPENDENCIES)` over athenea, athenea-mcp, hdAthenea and the AOFX bundles resolves
+59 DLLs, all in `bin/` or under the Windows folder, and would fail the install otherwise. NVRTC's `.alt.dll` (44 MB,
+for programs that link cudart statically) is left out. The FetchContent dependencies install expat's headers and
+CMake configs; every rule of this project is the `athenea` component and the package holds only that.
+
+**Size.** The ZIP is 188 MB, 426 MB unpacked in 1 218 files: 351 MB of it `bin/` (128 DLLs), of which Slang's LLVM (81 MB), NVRTC (44 MB),
+nvJitLink (37 MB), Slang's compiler (25 MB), OpenVDB (23 MB) and DXC (21 MB). The Blender add-on's zip inside is
+53 MB.
+
+**The OpenFX bundle** is installed with its plugin and licence files only. Its server is the prefix's
+`bin\athenea-mcp.exe`, which `install.ps1` names in `ATHENEA_MCP` and which finds its DLLs and shaders beside it; a
+second copy of the server and the shaders inside the bundle would find its DLLs only through the `PATH`.
+
+**The per-user installer.** No administrator rights and no installer program: `install.ps1` copies the unpacked
+folder to `%LOCALAPPDATA%\athenea` (`robocopy /MIR`, so a second run replaces the first), writes the user's `PATH`
+(`+ bin`), `OFX_PLUGIN_PATH` (`+ ofx`) and `ATHENEA_MCP` raw into `HKCU\Environment` (a `PATH` holding `%VARIABLES%`
+keeps them), broadcasts the change, and records what it added in `<prefix>\install.json`; `uninstall.ps1` takes out
+exactly those entries, puts back an earlier `ATHENEA_MCP`, removes the add-on and deletes the prefix.
+`PXR_PLUGINPATH_NAME` is opt-in (`-UsdPluginPath`): a USD application built against another OpenUSD would be offered
+an `hdAthenea` it cannot load. With it set, a background Blender still loads the add-on's own `hdAthenea` (the add-on
+registers first). The Blender add-on is installed with `blender --command extension install-file` and enabled from a
+background session (`addon_utils.enable`, then `save_userpref`): `install-file --enable` in a profile that has never
+loaded its `user_default` repository installs but does not enable ("Repo module ... not a sub-module").
+`scripts\package-blender-addon.ps1` is the Windows add-on package: the manifest rewritten to `platforms =
+["windows-x64"]` (the source one says `macos-arm64`, which Blender refuses on Windows), the entries named with `/`,
+no byte order mark in the TOML, no `.pdb`/`.ilk`; `blender --command extension validate` passes. A licence file the
+toolchain's trees lack (OIDN's, OpenVDB's, zlib's on that machine) is taken from Blender's own SPDX texts.
+
+**Checked**, on an RTX 3070 Laptop GPU (8 GB, driver 621.01, CUDA 12.6 runtime, no OIDN in this build), from a clean
+place: the ZIP unpacked to a fresh folder, `install.ps1` writing its variables under a test key instead of
+`HKCU\Environment`, and every run with a `PATH` of System32 and what the install wrote, so no build tree or toolchain
+was reachable. `athenea --version` and `athenea info` (CUDA, the installed shaders, MaterialX 1.39.5); `athenea stage`
+on `tests/data/validate/two_balls.usda` at 480x270, raster (mean 0.119 0.145 0.187) and path traced, 64 paths over
+the compute BVH (mean 0.098 0.120 0.156); `athenea render` on `sh3.ply`; the OpenFX test host loading the installed
+bundle and rendering a 283 668-splat cloud at 320x180 through the installed `athenea-mcp`. With Blender 5.3 beta and its
+user resources in the test folder: the installed extension enabled, `test_module` passes whole; `tx_module` passes
+its conversion (592 s, no OIDN), the cloud against the GT (relMSE 0.0533, 8-bit p99 18), the catcher, the comparison
+with Cycles and the export, and was stopped at its 25-minute limit before the Blender splats and Esc steps. A second
+`install.ps1` leaves each variable with one entry; `uninstall.ps1` leaves no prefix, no entry, no extension.
+
+**Not done.** OIDN is not in this package: the build machine has no OIDN prefix, so `athenea info` says "denoiser
+none" and `--denoise` is refused; a build with `ATHENEA_OIDN_ROOT` set packages its DLLs as they are (the OIDN bin
+folder is copied whole). The package is not signed, and no `setup.exe` is made: WiX or Inno Setup with
+`PrivilegesRequired=lowest` over the same folder would be one, with the same registry writes. Blender is found on the
+`PATH` and in `Program Files\Blender Foundation\Blender 5.3*`, not through Steam or the Microsoft Store.
+
+**Merged into main (11 Dec).** Main had gone on with the route this branch replaced: `scripts/package.ps1`
+assembles the release's archive from the build tree, and since 8 Nov it carries CUDA 12.9's runtime with the
+headers NVRTC compiles against, DXC and its licences, and `scripts/package-blender-addon.ps1` is main's own
+(three systems, one zip each). Both routes are in the tree now. Main's two scripts are kept as they were --
+the branch's `package.ps1` (a wrapper over `cpack`) and its `package-blender-addon.ps1` are not merged -- and
+the per-user package is made with `cpack` itself. Not done: `cmake/InstallRuntime.cmake` copies NVRTC and
+nvJitLink but not CUDA's headers, so the `cpack` package opens a CUDA device only where a CUDA toolkit is
+installed; the `cpack` package and `install.ps1` were not built or run on the merged tree.

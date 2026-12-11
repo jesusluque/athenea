@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <filesystem>
 
 #include <CLI/CLI.hpp>
 

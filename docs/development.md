@@ -646,7 +646,7 @@ commit on each system, from a release preset's build tree:
 
 | Step | macOS | Linux | Windows |
 |---|---|---|---|
-| archive | `scripts/package.sh <build> <out>` (`.zip`) | `scripts/package.sh <build> <out>` (`.tar.gz`, needs `patchelf`) | `scripts\package.ps1 <build> <out>` (`.zip`) |
+| archive | `scripts/package.sh <build> <out>` (`.zip`) | `scripts/package.sh <build> <out>` (`.tar.gz`, needs `patchelf`) | `scripts\package.ps1 <build> <out>` (`.zip`); the per-user package is `cpack` over the install (3.6) |
 | installer | `scripts/installer-macos.sh <folder>` (`.pkg`) | `scripts/installer-linux.sh <folder>` (`.deb`) | `scripts\installer-windows.ps1 <folder>` (`.exe`, Inno Setup 6) |
 | Blender add-on | `scripts/package-blender-addon.sh` from `macos-arm64-blender` | `scripts/package-blender-addon.sh` from `linux-x86_64-blender` (`BLENDER_LIB`) | `scripts\package-blender-addon.ps1` from `windows-x64-blender` (`BLENDER_DIR`) |
 
@@ -675,6 +675,53 @@ builds and runs the suite there, and brings `LastTest.log` back into
 `build/remote/<preset>/`. The host is the first argument or `ATHENEA_REMOTE`,
 and the checkout there is `ATHENEA_REMOTE_DIR` (default `~/athenea`). It parses the skip messages out of the log, because
 a skip is not a pass.
+
+### 3.6 The install
+
+`cmake --install` lays the prefix out as the build tree is laid out --
+`bin/`, `plugin/usd/`, `aofx/`, with the shaders in `share/athenea/shaders`
+where the tree has `shaders/` -- so every path the code looks along is
+relative to the image that looks and holds for both (operations.md §1.1 has
+the table). The rules sit beside what they install: the programs in
+`apps/*/CMakeLists.txt`, hdAthenea and the schemas in `modules/usd`, the
+bundles in `AofxBundle.cmake`, the shaders, `genlock-cli` and the licence
+files at the top. A file a binary reads at run time therefore needs three
+things in the same commit: an install rule, a lookup from
+`platform::executableDir()` or `platform::moduleDir()` that finds it in both
+layouts (`gpu::findShaderDirectory` asks `shaders` and then
+`share/athenea/shaders` at each level; the commands that load bundles ask
+`<exe>/../aofx` before the build tree's), and its line in that table. The toolchain's libraries are
+not copied: `INSTALL_RPATH` starts at `<prefix>/lib`, then `SLANG_ROOT` (Slang
+is loaded at run time, so nothing links it), then what
+`CMAKE_INSTALL_RPATH_USE_LINK_PATH` adds -- the USD, OIDN and OpenColorIO
+directories the binary was linked against. A program's `BUILD_RPATH` starts
+with the same `<prefix>/lib` entry, because on macOS the install rewrites only
+the entries that differ and appends the new ones last.
+
+Every rule after the dependencies is the `athenea` component
+(`CMAKE_INSTALL_DEFAULT_COMPONENT_NAME`, set before the first one), because
+the FetchContent dependencies bring rules of their own (expat's headers and
+CMake configs) that a package must not hold; `cmake/Package.cmake` packs that
+component alone (`CPACK_COMPONENTS_ALL`, one ZIP). On Windows it adds what the
+programs load: `cmake/InstallRuntime.cmake`, an install script, copies the
+toolchain's DLLs, OpenUSD's `lib/usd`, `plugin/usd` and MaterialX's
+`libraries`, CUDA's NVRTC and nvJitLink and the licence files of each, and
+`InstallRequiredSystemLibraries` the MSVC runtime after them; the script then
+runs `file(GET_RUNTIME_DEPENDENCIES)` (dumpbin) over the installed programs,
+hdAthenea and the bundles and fails the install on a DLL that resolves
+neither in `bin/` nor under the Windows folder. A DLL loaded by name at run
+time, which no import table shows (Slang's compiler, NVRTC, OIDN's devices),
+is copied by its folder or its pattern, never found by the check: a new one
+needs its line in that script. `packaging/windows/` holds what the package
+carries at its root -- `install.ps1`, `uninstall.ps1`, `INSTALL.md` -- and
+`ATHENEA_PACKAGE_BLENDER_ADDON` names the add-on's zip
+(`scripts/package-blender-addon.ps1`, from a `windows-x64-blender` build) to
+carry in `blender/`. The two installers stay apart on purpose: `install.ps1`
+writes only the user's environment (`HKCU\Environment`) and records what it
+wrote in `<prefix>\install.json`, which `uninstall.ps1` undoes; the Inno
+Setup one (3.4) installs for the machine. A setup program for the per-user
+route would be WiX or Inno Setup with `PrivilegesRequired=lowest`, over the
+same folder.
 
 ## 4. How to add something
 
@@ -2023,7 +2070,11 @@ or a file derived from someone else's code adds its entry there in the same
 commit. A derived file keeps the original's copyright notice and licence in
 its header, as `plugins/mesh2splat/mesh2splat.slang` keeps mesh2splat's (BSD
 3-Clause with a clause on EA's marks), and its own
-`// Copyright (c) 2026 jesus luque.` line for the changes. The build copies
+`// Copyright (c) 2026 jesus luque.` line for the changes, first. Under it go
+the upstream's copyright line and an `SPDX-License-Identifier` line
+(`Apache-2.0 AND MIT` for athenea's code on an MIT original, as `Sog.cpp`;
+`Apache-2.0` for the ACES port). gpe and genlock, the author's own
+submodules, are Apache-2.0 too, each with its `LICENSE` and `NOTICE`. The build copies
 the three files beside `bin/`, into every AOFX bundle's `Contents/Resources`
 and into `hdAthenea/resources`, and `cmake --install` puts them in
 `share/doc/athenea` and inside the installed bundles.

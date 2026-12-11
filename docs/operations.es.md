@@ -69,12 +69,96 @@ máquina las descarga ella misma (`include\` de github.com/NVIDIA/optix-dev, tag
 `ATHENEA_OPTIX_INCLUDE`. Sin ellas un pipeline de trazado de rayos falla con
 `Failed to locate OptiX headers (optix.h)`.
 
+Un build corre desde su propio árbol (`build/<preset>/bin/athenea`). Para
+ponerlo en otro sitio, se instala:
+
+```sh
+cmake --install build/macos-arm64-release --prefix /opt/athenea
+/opt/athenea/bin/athenea --version
+```
+
+| Ruta bajo el prefijo | Qué contiene |
+|---|---|
+| `bin/` | `athenea`, `athenea-mcp`, `genlock-cli` |
+| `share/athenea/shaders/` | los shaders de Slang (`athenea/`, `nanovdb/`), sin los kernels de test |
+| `plugin/usd/` | `plugInfo.json`, `hdAthenea/` (el delegate de Hydra, su `resources/plugInfo.json` y los ficheros de licencia) y `atheneaSchemas/` |
+| `aofx/` | los bundles AOFX, cada uno con los ficheros de licencia en `Contents/Resources` |
+| `ofx/` | `Athenea.ofx.bundle`: el plugin de OpenFX y sus ficheros de licencia. Su servidor es `bin/athenea-mcp` (`ATHENEA_MCP`, o el `PATH`): la copia del servidor y de los shaders que lleva el bundle del árbol de build se queda allí |
+| `share/doc/athenea/` | `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `operations.md` y `operations.es.md`; en Windows, `third-party/` con los ficheros de licencia del toolchain |
+
+El prefijo conserva las relaciones del árbol de build, así que un `athenea`
+instalado encuentra sus shaders, sus plugins y sus bundles sin definir nada.
+Las bibliotecas no se copian: los binarios instalados encuentran Slang, USD,
+OIDN y OpenColorIO en las rutas absolutas contra las que se compilaron,
+después de `<prefijo>/lib`, así que los prefijos del toolchain tienen que
+quedarse donde están. `--prefix` sustituye a `CMAKE_INSTALL_PREFIX` (por
+defecto `/usr/local`); `ATHENEA_SHADER_INSTALL_DIR` (por defecto
+`share/athenea/shaders`), `ATHENEA_PLUGIN_INSTALL_DIR` (por defecto
+`plugin/usd`) y `AOFX_BUNDLE_INSTALL_DIR` (por defecto `aofx`) son variables
+de caché, relativas al prefijo. `athenea` registra `<exe>/../plugin/usd`
+diga lo que diga la segunda; si se mueven, los plugins solo se encuentran a
+través de `PXR_PLUGINPATH_NAME`.
+
+**El paquete de Windows.** En Windows la instalación lleva además lo que
+cargan los programas, porque Windows busca una DLL junto al programa antes
+que en el `PATH`: las DLL del toolchain (OpenUSD con MaterialX, OpenVDB, TBB
+y Boost, OpenColorIO, Slang, OIDN cuando el build lo tiene, DXC), NVRTC y
+nvJitLink de CUDA, y el runtime de MSVC en `bin/`; el árbol de plugInfo de
+OpenUSD en `bin/usd/`, sus propios plugins en `plugin/usd/`, los datos de
+MaterialX en `libraries/`. Después la instalación lee las importaciones de
+los programas, de hdAthenea y de los bundles (`dumpbin`) y falla ante una DLL
+que no está ni en `bin/` ni en las carpetas del sistema. El driver de NVIDIA
+es el de la máquina: versión 560.76 o posterior para el runtime de CUDA 12.6.
+`cpack` hace con ella el ZIP:
+
+```powershell
+cmake --build --preset windows-x64-release
+cpack --config build\windows-x64-release\CPackConfig.cmake -B <salida>
+```
+
+Este es el paquete por usuario, junto al archivo y el instalador de una
+release (`scripts\package.ps1`, `scripts\installer-windows.ps1`), que se hacen
+desde el árbol de build y no desde la instalación. Lleva NVRTC y nvJitLink de
+CUDA pero no las cabeceras contra las que compila NVRTC (`include\`, arriba),
+que solo copia `package.ps1`: con el paquete de `cpack` un dispositivo CUDA
+necesita el toolkit de CUDA de la propia máquina.
+
+Escribe `athenea-<v>-windows-x64.zip`, una carpeta con el prefijo y, en su
+raíz, `install.ps1`, `uninstall.ps1` e `INSTALL.md` (en inglés y español), y
+en `blender/` el zip del add-on cuando `ATHENEA_PACKAGE_BLENDER_ADDON` nombra
+uno (§4.1.1). `install.ps1` instala para el usuario que lo ejecuta, sin
+permisos de administrador y sin instalar nada antes:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 [-Prefix <carpeta>] [-Blender <blender.exe>]
+```
+
+| Opción | Por defecto | Qué hace |
+|---|---|---|
+| `-Prefix` | `%LOCALAPPDATA%\athenea` | adónde se copia el paquete (`robocopy /MIR`: una segunda ejecución sustituye a la primera) |
+| `-Blender` | el primer Blender 5.3 del `PATH` o de `Program Files\Blender Foundation\Blender 5.3*` | el Blender en cuyo repositorio de extensiones `user_default` se instala el add-on, activado (`blender --command extension install-file`) |
+| `-NoBlender` | desactivada | sin add-on |
+| `-UsdPluginPath` | desactivada | `<prefijo>\plugin\usd` también en el `PXR_PLUGINPATH_NAME` del usuario |
+| `-NoCheck` | desactivada | sin `athenea --version` ni `athenea info` al final |
+| `-Force` | desactivada | instala en una carpeta que no está vacía y no tiene una instalación anterior; su contenido se sustituye |
+
+Añade `<prefijo>\bin` al `PATH` del usuario y `<prefijo>\ofx` a
+`OFX_PLUGIN_PATH`, y pone `ATHENEA_MCP` a `<prefijo>\bin\athenea-mcp.exe`.
+`PXR_PLUGINPATH_NAME` no se toca por defecto: la leen todas las aplicaciones
+de USD, y a una compilada contra otro OpenUSD (el propio de una aplicación
+DCC) se le ofrecería un `hdAthenea` que no puede cargar. Blender no es una de
+ellas: el add-on registra antes su propio plugin, y es ese el que carga. Lo que cambió queda en
+`<prefijo>\install.json`; `uninstall.ps1` (en el prefijo; `-KeepFiles` deja
+los ficheros) lo lee, quita el add-on, saca sus entradas de las variables,
+devuelve un `ATHENEA_MCP` que hubiera antes y borra el prefijo. Un programa
+arrancado antes de cualquiera de los dos ve el cambio al reiniciarlo.
+
 ### 1.2 El entorno de ejecución
 
 | Variable | Qué hace |
 |---|---|
-| `ATHENEA_SHADER_DIR` | de dónde se leen los shaders de Slang. Sin ella el motor busca un directorio `shaders` que contenga `athenea/` junto a la imagen desde la que se cargó su código, o hasta tres directorios por encima -- `<exe>/../shaders` para un programa, `<build>/shaders` para el plugin de Hydra cargado por usdview o Blender --, luego junto al ejecutable, y luego en el directorio con el que se compiló. `athenea info` imprime el que está usando. |
-| `PXR_PLUGINPATH_NAME` | apunta una aplicación USD a `<build>/plugin/usd`, donde están el delegate de Hydra y los schemas codeless. La necesita cualquier host que no sea `athenea`. `athenea` registra por su cuenta `<su binario>/../plugin/usd` al arrancar, así que los schemas que aplica una nube convertida se escriben esté o no definida. |
+| `ATHENEA_SHADER_DIR` | de dónde se leen los shaders de Slang. Sin ella el motor busca un directorio `shaders` que contenga `athenea/` junto a la imagen desde la que se cargó su código, o hasta tres directorios por encima -- `<exe>/../shaders` para un programa, `<build>/shaders` para el plugin de Hydra cargado por usdview o Blender; en cada nivel también `share/athenea/shaders`, el de una instalación (§1.1) --, luego junto al ejecutable, y luego en el directorio con el que se compiló. `athenea info` imprime el que está usando. |
+| `PXR_PLUGINPATH_NAME` | apunta una aplicación USD a `<build>/plugin/usd` (instalado, `<prefijo>/plugin/usd`), donde están el delegate de Hydra y los schemas codeless. La necesita cualquier host que no sea `athenea`. `athenea` registra por su cuenta `<su binario>/../plugin/usd` al arrancar, así que los schemas que aplica una nube convertida se escriben esté o no definida. |
 | `ATHENEA_MATERIALX_ROOT` | un directorio que contiene los `libraries/` de MaterialX, que el compilador de materiales de hdAthenea lee en lugar de las bibliotecas que cargó el USD del host. Sin definir por defecto: se usan las del host. Para un host cuyo MaterialX es anterior al generador de Slang (Blender 5.3 trae 1.39.4: sin implementaciones `genslang` y con definiciones de nodo anteriores), se apunta a las de 1.39.5. Se lee una vez, cuando compila el primer material; los renderers propios del host conservan las suyas. |
 | `AOFX_PLUGIN_PATH` | directorios extra de bundles AOFX, buscados antes que la ruta del sistema y antes que `--path`. Después van `aofx/` junto a la carpeta del ejecutable (la disposición de una release) y los bundles del árbol de compilación. |
 | `ATHENEA_MCP` | el servidor que arranca el plugin OpenFX (§6.1), en lugar del `athenea-mcp` que lleva su bundle en `Contents/Resources/bin` y del que haya en el `PATH`. |
@@ -1696,6 +1780,10 @@ declara: sus efectos, sus entradas y sus parámetros con sus defectos.
 |---|---|---|---|
 | `--path` | directorio ‹repetible› | ninguno | se busca después de `$AOFX_PLUGIN_PATH` |
 
+Después de estos, los bundles del propio motor: `<exe>/../aofx` si existe
+(una instalación, y un árbol de build), y si no el `aofx/` del build
+registrado al compilar.
+
 `athenea aofx run` corre un efecto sobre ficheros EXR.
 
 | Opción | Valor | Por defecto | Notas |
@@ -2415,7 +2503,7 @@ contra la nube con esqueleto mientras se mueve.
 ### 4.1 Apuntar una aplicación al plugin
 
 ```sh
-export PXR_PLUGINPATH_NAME=<build>/plugin/usd
+export PXR_PLUGINPATH_NAME=<build>/plugin/usd   # o <prefijo>/plugin/usd, instalado
 ```
 
 Ese directorio tiene el delegate de Hydra `hdAthenea` y los schemas codeless
@@ -2482,6 +2570,9 @@ apunta `CUDA_PATH`, así que CUDA abre solo con el driver. El script de
 Windows necesita `dumpbin` (`scripts\msvc-env.ps1`) y `BLENDER_DIR` como lo
 tenía el build.
 `blender --command extension validate <zip>` comprueba el manifiesto.
+
+El paquete por usuario de Windows (§1.1) lleva este zip en `blender/` cuando
+`ATHENEA_PACKAGE_BLENDER_ADDON` lo nombra.
 
 **El motor de render.** El método de exportación **Hydra** de Blender no
 entrega ninguna nube de puntos a un delegate ni ejecuta ningún hook de
