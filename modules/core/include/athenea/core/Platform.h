@@ -213,11 +213,13 @@ size_t removeStaleSharedMemory(const std::string& prefix) noexcept;
 /// timer slack goes to 1 ns.
 void sleepPrecisely(std::chrono::nanoseconds duration);
 
-/// An OpenGL 4.5 context made current on this thread with no window, for a
-/// library that draws with OpenGL itself -- USD's Storm on Linux, whose
-/// HgiGL expects one current. Through EGL on a GPU device (EGL_EXT_platform_
-/// device), with a 1x1 pbuffer; made once per process. False where none can
-/// be made, or on macOS, where Storm draws through Metal and needs none.
+/// An OpenGL 4.5 context made current on this thread with no window shown,
+/// for a library that draws with OpenGL itself -- USD's Storm and
+/// UsdImagingGLEngine, whose HgiGL expects one current. On Linux through EGL
+/// on a GPU device (EGL_EXT_platform_device), with a 1x1 pbuffer; on Windows
+/// through WGL on a hidden 1x1 window. Made once per process. False where
+/// none can be made -- a Windows session with only Microsoft's OpenGL 1.1, a
+/// service or an ssh login -- or on macOS, where Storm draws through Metal.
 [[nodiscard]] bool makeHeadlessGlContextCurrent();
 
 /// A second descriptor for the same open file or memory object, for a
@@ -314,6 +316,13 @@ void releaseMetalBuffer(void* mtlBuffer);
 /// off macOS.
 void retainObject(void* object);
 void releaseObject(void* object);
+/// A Vulkan device's local memory as VK_EXT_memory_budget tells it, summed
+/// over its DEVICE_LOCAL heaps: `budget` is what this process can use now
+/// (the driver's estimate, other processes' use taken off), `usage` what it
+/// uses. `instance` and `physical` are the VkInstance and VkPhysicalDevice.
+/// The loader is opened by name and nothing links it. False where there is no
+/// loader, no extension, or no handle.
+[[nodiscard]] bool vulkanDeviceLocalMemory(void* instance, void* physical, uint64_t& budget, uint64_t& usage);
 
 /// Physical memory the system could hand out now without swapping, in
 /// bytes: free, inactive and purgeable pages (Mach's vm statistics) on

@@ -79,6 +79,9 @@ namespace athenea::usd {
 struct StreamedAsset {
     std::string path;              ///< resolved; empty when the prim has none
     float       threshold = 1.0F;  ///< px a merged cell may span
+    float       dissolve = 1.0F;   ///< the cut staggered (athenea:lod:dissolve)
+    float       morph = 0.0F;      ///< the cut morphed (athenea:lod:morph)
+    float       thin = 0.0F;       ///< the splats thinned (athenea:lod:thin)
     uint64_t    budget = 0;        ///< splats on the device; 0 reads the file whole (a stream: two epochs' room)
     std::string live;              ///< the stream's name; empty when the prim names none
     uint32_t    liveChunks = 64;   ///< chunk ids 0 .. liveChunks - 1
@@ -461,6 +464,9 @@ public:
     void setLight(const pxr::SdfPath& id, const light::Light& lamp,
                   std::vector<InstancerLink> instancing = {});
     void removeLight(const pxr::SdfPath& id);
+    /// The most gaussians a frame's cuts draw between them (CutSelector's
+    /// budget): over it the thresholds rise until the cuts fit. 0: no limit.
+    void setLodBudget(uint32_t gaussians) noexcept { lodBudget_.store(gaussians); }
     /// Samples per light per pixel. One is what an interactive frame takes;
     /// a render that wants an area light without noise asks for more.
     void setLightSamples(uint32_t samples);
@@ -1000,6 +1006,7 @@ private:
     std::set<std::string>                     iesFailed_;
     std::optional<light::LightTable>          lightTable_;
     std::atomic<uint32_t>                     lightSamples_{1};
+    std::atomic<uint32_t>                     lodBudget_{0};
     std::atomic<bool>                         chooseLights_{false};
     std::atomic<int>                          lightChoice_{2};
     std::atomic<bool>                         splatShadows_{false};

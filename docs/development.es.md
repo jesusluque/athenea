@@ -664,7 +664,10 @@ mayores y lo que contienen).
 | `HDX_MSAA_SAMPLE_COUNT` | tiene que ser `1` para el oráculo de Storm; ctest lo pone, y el test falla explicándolo si no |
 
 `ATHENEA_BACKEND` corre toda la suite sobre un backend: `cuda`, `vulkan`, `metal`,
-`d3d12`.
+`d3d12`. Sin ella el dispositivo de un test es el orden de dibujo de la plataforma,
+que en Windows empieza por Vulkan; un dispositivo que vayan a compartir gpe o
+los códecs de NVIDIA se pide con `gpu::DevicePurpose::Shared` (allí CUDA
+primero), como hacen `gpu_host::Context` y los comandos de vídeo.
 
 ### 3.4 Una release
 
@@ -801,6 +804,11 @@ gpu::ComputeKernel check = test::kernel(*gpu, "athenea/test/thing_check");
 std::array<uint32_t, 8> row = test::reduceStats(*gpu, stats, rows);
 ```
 
+Un test de algo que comparte el dispositivo con gpe o con los códecs de vídeo
+(NVENC, NVDEC) usa `ATHENEA_REQUIRE_SHARED_GPU(gpu)`: el dispositivo que abren
+esos programas (`DevicePurpose::Shared`), CUDA en Windows, donde el dispositivo
+de los tests es Vulkan.
+
 `test::dumpPpm` y los volcados a EXR escriben solo cuando `ATHENEA_TEST_DUMP`
 nombra un directorio, y no se afirma nada sobre ellos: son para que los mire
 una persona.
@@ -924,7 +932,9 @@ Diecinueve binarios, uno por área, todos bajo `tests/`.
 | `athenea_coverage_tests` | lo que cubre una superficie convertida frente a su malla (`tests/data/coverage`); necesita el fixture `mesh2splat_coverage`, que ctest corre antes, y sin él se salta; etiqueta `gpe` |
 | `athenea_sched_tests` | el reloj de frame y PTP |
 
-Y nueve tests que no son de Catch2: `aofx_sdk_manifest` (los hashes del SDK),
+Y diez tests que no son de Catch2: `aofx_sdk_manifest` (los hashes del SDK),
+`literal_pieces_fit_msvc` (cada trozo de raw string del que se generan los
+kernels por debajo de los 16380 caracteres de MSVC, `tests/CheckLiteralPieces.cmake`),
 `single_tbb` (un TBB en el proceso), los dos `mesh2splat_density_*`, que
 corren el CLI de verdad y afirman sobre la línea que imprime, los cuatro
 `compare_cli_*`, que corren `athenea compare` sobre dos renders de fixture

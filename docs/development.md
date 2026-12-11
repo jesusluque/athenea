@@ -636,7 +636,10 @@ it reaches (`-v` lists the largest and what they hold).
 | `HDX_MSAA_SAMPLE_COUNT` | must be `1` for the Storm oracle; ctest sets it, and the test fails with an explanation if it is not |
 
 `ATHENEA_BACKEND` runs the whole suite on one backend: `cuda`, `vulkan`, `metal`,
-`d3d12`.
+`d3d12`. Without it a test's device is the platform's drawing order, which on
+Windows starts with Vulkan; a device that gpe or the NVIDIA codecs will share
+is asked for with `gpu::DevicePurpose::Shared` (CUDA first there), as
+`gpu_host::Context` and the video commands do.
 
 ### 3.4 A release
 
@@ -764,6 +767,11 @@ gpu::ComputeKernel check = test::kernel(*gpu, "athenea/test/thing_check");
 std::array<uint32_t, 8> row = test::reduceStats(*gpu, stats, rows);
 ```
 
+A test of something that shares the device with gpe or the video codecs
+(NVENC, NVDEC) takes `ATHENEA_REQUIRE_SHARED_GPU(gpu)` instead: the device
+those programs open (`DevicePurpose::Shared`), CUDA on Windows where the test
+device is Vulkan.
+
 `test::dumpPpm` and the EXR dumps write only when `ATHENEA_TEST_DUMP` names a
 directory, and nothing is asserted on them: they are for a human to look at.
 
@@ -883,7 +891,9 @@ Nineteen binaries, one per area, all under `tests/`.
 | `athenea_coverage_tests` | what a converted surface covers against its mesh (`tests/data/coverage`); needs the `mesh2splat_coverage` fixture, which ctest runs first, and skips without it; label `gpe` |
 | `athenea_sched_tests` | the frame clock and PTP |
 
-Plus nine tests that are not Catch2: `aofx_sdk_manifest` (the SDK's hashes),
+Plus ten tests that are not Catch2: `aofx_sdk_manifest` (the SDK's hashes),
+`literal_pieces_fit_msvc` (every raw string piece the kernels are generated
+from under MSVC's 16380 characters, `tests/CheckLiteralPieces.cmake`),
 `single_tbb` (one TBB in the process), the two `mesh2splat_density_*`
 that run the real CLI and assert on the line it prints, the four
 `compare_cli_*`, which run `athenea compare` on two fixture renders

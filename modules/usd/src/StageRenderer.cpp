@@ -1376,6 +1376,10 @@ Result<void> StageRenderer::setDefaultLights(bool on) {
     return ok();
 }
 
+void StageRenderer::setLodBudget(uint32_t gaussians) {
+    impl_->delegate->SetRenderSetting(TfToken("athenea:lodBudget"), VtValue(static_cast<int>(std::min(gaussians, 0x7FFFFFFFu))));
+}
+
 void StageRenderer::setLightSamples(uint32_t samples) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:lightSamples"),
                                       VtValue(static_cast<int>(std::max(samples, 1u))));
@@ -1567,7 +1571,11 @@ Result<void> StageRenderer::aim(const std::string& camera, double time, const st
         }
         cameraPath = all.front();
     }
-    if (!impl.stage->GetPrimAtPath(SdfPath(cameraPath)).IsA<UsdGeomCamera>()) {
+    // A path with no prim at it gives a null prim, and asking a null prim its
+    // type throws (UsdExpiredPrimAccessError) rather than answering no.
+    const UsdPrim cameraPrim = SdfPath::IsValidPathString(cameraPath) ? impl.stage->GetPrimAtPath(SdfPath(cameraPath))
+                                                                       : UsdPrim();
+    if (!cameraPrim || !cameraPrim.IsA<UsdGeomCamera>()) {
         return Error::make(ErrorCode::NotFound, "no camera at '{}'", cameraPath);
     }
     // The camera's shutter, ahead of the first Sync, so the first frame

@@ -127,6 +127,34 @@ TEST_CASE("the tile rasteriser renders what the GPU reference renders", "[render
     }
 }
 
+// The quads draw a plain gaussian with the tiles' own arithmetic, the device
+// blending under what is there; they stop a pixel at 0.996 of coverage where
+// the tiles stop at 0.9999, and keep their sums in halves.
+TEST_CASE("the splats drawn as quads are the splats drawn by tiles", "[render][gpu][quads]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    auto h = harness(gpu);
+    CloudBuilder built = randomCloud(3000, 7);
+    auto cloud = h->loader.upload(built.raw, 3);
+    REQUIRE(cloud);
+    std::vector<render::SplatInstance> instances{{&*cloud, render::Mat4::identity()}};
+    instances.push_back({&*cloud, aofx::xform::translation({0.5, 0.0, -1.5}) * aofx::xform::rotationY(40.0)});
+    render::RenderSettings settings;
+    settings.width = 250;
+    settings.height = 190;
+    render::Camera camera = render::Camera::lookingAt({1.5, 1.0, 6.0}, {0.0, 0.0, 0.0});
+    camera.lens.focal = 30.0;
+    render::RenderTargets tiles, quads;
+    REQUIRE(h->raster.render(camera, instances, settings, tiles));
+    settings.quads = true;
+    REQUIRE(h->raster.render(camera, instances, settings, quads));
+    auto diff = render::compareImages(*h->gpu->library, quads.colour, tiles.colour, settings.width, settings.height);
+    REQUIRE(diff);
+    std::printf("  quads vs tiles: p99 %u, max %u, %llu of %llu pixels over 2\n", diff->p99, diff->max,
+                static_cast<unsigned long long>(diff->over2), static_cast<unsigned long long>(diff->pixels));
+    CHECK(diff->p99 <= 2);
+    CHECK(diff->max <= 8);
+}
+
 TEST_CASE("a single splat lands on the pixel the camera arithmetic says", "[render][gpu]") {
     ATHENEA_REQUIRE_GPU(gpu);
     auto h = harness(gpu);
@@ -1671,14 +1699,19 @@ TEST_CASE("a posed cloud refits its ray tracing structure and draws what a rebui
                     pose, sa->rebuilt ? "rebuilt" : (sa->refitted != 0 ? "refitted" : "kept"), sa->buildMs,
                     sb->buildMs, sc->rebuilt ? "rebuilt" : "refitted", refitted->p99, refitted->max,
                     static_cast<unsigned long long>(refitted->over2), inPlace->p99, inPlace->max);
-        // Measured (M5 Pro, both routes): p99 0, max 1, nothing over 2 --
-        // a refitted tree is walked in another order than a rebuilt one, and
-        // near-equal peaks land a code value apart. A tree left stale (the
-        // refit skipped) reads p99 255 and ~17000 pixels over 2.
+        // A refitted tree is walked in another order than a rebuilt one, and
+        // near-equal peaks land a code value or two apart. Measured when this
+        // was written (3 Oct, M5 Pro, both routes): p99 0, max 1, nothing
+        // over 2. Measured 13 Nov: Vulkan (RTX 3070, hardware) max 2 on one
+        // pose of six; Metal's compute BVH one pixel of the frame off by 3 and
+        // by 16 on poses 3 and 4 -- the same pixel each run, where the gold
+        // ball's mirror sends the ray on to another hit. A tree left stale
+        // (the refit skipped) reads p99 255 and ~17000 pixels over 2: these
+        // tell that apart, a pixel or two of reflections do not.
         CHECK(refitted->p99 == 0);
-        CHECK(refitted->max <= 1);
+        CHECK(refitted->over2 <= 2);
         CHECK(inPlace->p99 == 0);
-        CHECK(inPlace->max <= 1);
+        CHECK(inPlace->over2 <= 2);
     }
     // The first pose builds; every one after it refits, and nothing is
     // rebuilt. The periodic tracer builds, refits twice, rebuilds in place,

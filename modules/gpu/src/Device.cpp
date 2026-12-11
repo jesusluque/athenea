@@ -47,30 +47,44 @@ rhi::DeviceType toRhi(Backend backend) {
     return rhi::DeviceType::Default;
 }
 
-std::vector<Backend> platformPreference() {
+}   // namespace
+
+std::vector<Backend> platformPreference(DevicePurpose purpose) {
 #if defined(ATHENEA_GPE_VULKAN)
     // gpe built for Vulkan: the render device has to be the one gpe can
     // share, and on Vulkan a bake traces with compute and ray queries instead
     // of an OptiX pipeline. Metal stays a Mac's first answer.
+    (void)purpose;
 #if defined(__APPLE__)
     return {Backend::Metal, Backend::Vulkan};
 #else
     return {Backend::Vulkan, Backend::CUDA};
 #endif
 #elif defined(__APPLE__)
+    (void)purpose;
     return {Backend::Metal};
+#elif defined(_WIN32)
+    // To draw, Vulkan first: CUDA has no inline ray query (Slang has no
+    // RayQuery for the CUDA target, and OptiX traces only from its own
+    // programs), so on CUDA the path tracer takes the OptiX pipeline route,
+    // twice Vulkan's time on the Cornell box for the same image
+    // (docs/decisions.md, "Vulkan first on Windows"). CUDA stays a setting
+    // (ATHENEA_BACKEND=cuda, athenea --backend cuda) and is first for a
+    // device gpe or NVENC/NVDEC share, whose backend it is.
+    if (purpose == DevicePurpose::Shared) {
+        return {Backend::CUDA, Backend::Vulkan, Backend::D3D12};
+    }
+    return {Backend::Vulkan, Backend::CUDA, Backend::D3D12};
 #else
-    // CUDA first, on Windows as on Linux: it is the backend gpe shares, so the
-    // render device and the compute engine are one device, and its ray tracing
-    // is OptiX. Vulkan (and D3D12 on Windows) is the answer for a machine
-    // without an NVIDIA card, where gpe has no backend at all.
-#if defined(_WIN32)
-    return {Backend::CUDA, Backend::D3D12, Backend::Vulkan};
-#else
+    // CUDA first on Linux: the backend gpe shares, so the render device and
+    // the compute engine are one device, and its ray tracing is OptiX. Vulkan
+    // is the answer for a machine without an NVIDIA card.
+    (void)purpose;
     return {Backend::CUDA, Backend::Vulkan};
 #endif
-#endif
 }
+
+namespace {
 
 /// Messages from slang-rhi's validation and the drivers, into the engine log.
 class DebugLog final : public rhi::IDebugCallback {
@@ -187,7 +201,7 @@ std::filesystem::path shaderDirectory() {
 }
 
 Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
-    std::vector<Backend> order = desc.backends.empty() ? platformPreference() : desc.backends;
+    std::vector<Backend> order = desc.backends.empty() ? platformPreference(desc.purpose) : desc.backends;
     // ATHENEA_BACKEND=cuda|vulkan|metal|d3d12 (a comma-separated order) chooses
     // for a whole run what a caller left to the platform: how one suite is
     // run once a backend at a time.
@@ -545,6 +559,21 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
                                                           : nullptr);
         budgetFrom = "Metal's recommended working set";
     }
+    // Vulkan's device-local heaps as the driver budgets them for this
+    // process. Without it nothing here knew the device had a size: a
+    // streamed asset was read whole and splat shadows were always built, and
+    // a scene past the card's memory failed where CUDA, which pages to the
+    // host on Windows, went on (QA17: the 3070's 8 GiB).
+    if (device->backend_ == Backend::Vulkan) {
+        const NativeHandles handles = device->native();
+        uint64_t usage = 0;
+        if (platform::vulkanDeviceLocalMemory(reinterpret_cast<void*>(handles.instance.value),
+                                              reinterpret_cast<void*>(handles.physical.value), budget, usage)) {
+            budgetFrom = "VK_EXT_memory_budget";
+        } else {
+            budget = 0;
+        }
+    }
     if (const std::string fromEnv = platform::env("ATHENEA_GPU_BUDGET"); !fromEnv.empty()) {
         char* end = nullptr;
         const unsigned long long mib = std::strtoull(fromEnv.c_str(), &end, 10);
@@ -583,6 +612,15 @@ void Device::releaseFreed() {
 }
 
 uint64_t Device::memoryInUse() const {
+    if (backend_ == Backend::Vulkan) {
+        const NativeHandles handles = native();
+        uint64_t budget = 0;
+        uint64_t usage = 0;
+        return platform::vulkanDeviceLocalMemory(reinterpret_cast<void*>(handles.instance.value),
+                                                 reinterpret_cast<void*>(handles.physical.value), budget, usage)
+                   ? usage
+                   : 0;
+    }
     if (backend_ != Backend::Metal) {
         return 0;
     }

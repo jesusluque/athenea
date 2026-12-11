@@ -40,6 +40,7 @@
 // is drawn merged instead (its own Gaussian: the nearest resident ancestor of
 // those splats), and those chunks are asked for.
 module lod_common;
+import athenea.common.morton;
 
 public static const uint kLevels = 10;   // 30-bit codes
 
@@ -96,7 +97,104 @@ public struct LodParams {
     /// the harder kernel (splat/frame.slang's falloffAlpha), which keeps the
     /// mass of members that covered their cell more than once.
     public float mostOpacity;
+    /// cut: the cut staggered. Each cell switches at its own threshold,
+    /// `threshold * dissolve^(h - 1/2)` with h hashed from its code and level,
+    /// so the edge between two levels is spread over a band of distances
+    /// rather than sliding over the scene as one ring. 1 (or unset) is the
+    /// cut as it was.
+    public float dissolve;
+    /// gather: the cut morphed (lod_gather). A gaussian whose parent's cell
+    /// spans r times the parent's threshold (r > 1, or the parent would be
+    /// drawn) is drawn a fraction t = (morph - r) / (morph - 1) of the way to
+    /// its parent: at the switch it is the parent, so nothing pops. 0 (or
+    /// anything up to 1) draws the gaussians as they are.
+    public float morph;
+    /// gather: where a gaussian's parent is. 0: none (the coarsest level, or
+    /// the morph off); 1: a group, whose parent is the one of `parentGroups`
+    /// at `level - 1` holding cell >> 3; 2: a splat, whose parent is its
+    /// finest-level group (`groups`).
+    public uint  morphParent;
+    public uint  parentGroups;
+    /// cut: 1 where a cell outside the view is not drawn (a budgeted cut,
+    /// which counts what a frame shows): the view's four side planes in the
+    /// cloud's space, n . x + d >= 0 inside, already widened by a margin.
+    /// cut and gather: the splats thinned (lodThinFraction). While a
+    /// finest-level group's cell spans under `thin` thresholds a fraction of
+    /// its splats is drawn, down to a thirty-second where the group takes
+    /// their place. Up to 1: every splat.
+    public float  thin;
+    /// cut, the finest level: 1 to write the splats each group draws into
+    /// `splatCounts` (an appended gather places and counts them by it).
+    public uint   countSplats;
+    /// gather, appended: the most gaussians it may write past `base`, and
+    /// the place in the cloud's Morton order of the run's first splat.
+    public uint   appendLimit;
+    public uint   mortonBase;
+    public uint   frustumOn;
+    public float4 frustumA;
+    public float4 frustumB;
+    public float4 frustumC;
+    public float4 frustumD;
 };
+
+/// Whether a cell reaches into the view (LodParams::frustumOn): its box,
+/// grown by an edge and a half for the gaussians that reach past it, against the
+/// four side planes.
+public bool lodVisible(LodParams p, uint cell, uint level) {
+    if (p.frustumOn == 0) {
+        return true;
+    }
+    const float edge = p.extent / float(1u << level);
+    const float3 centre = float3(p.boundsLoX, p.boundsLoY, p.boundsLoZ) + (float3(cellIndex(cell)) + 0.5) * edge;
+    const float reach = 2.0 * edge;   // half the edge, and an edge and a half more
+    const float4 planes[4] = {p.frustumA, p.frustumB, p.frustumC, p.frustumD};
+    for (uint k = 0; k < 4; ++k) {
+        const float3 n = planes[k].xyz;
+        if (dot(n, centre) + planes[k].w + (abs(n.x) + abs(n.y) + abs(n.z)) * reach < 0.0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The pixels a level-`level` cell spans at its nearest point to the eye.
+public float lodProjectedEdge(LodParams p, uint cell, uint level) {
+    const float edge = p.extent / float(1u << level);
+    if (p.orthographic != 0) {
+        return edge * p.pixelsPerUnit;
+    }
+    const float3 lo = float3(p.boundsLoX, p.boundsLoY, p.boundsLoZ) + float3(cellIndex(cell)) * edge;
+    const float3 eye = float3(p.eyeX, p.eyeY, p.eyeZ);
+    const float3 nearest = clamp(eye, lo, lo + edge);
+    // Inside the cell: as near as it gets, so as big as it gets.
+    const float distance = max(length(nearest - eye), 1e-6);
+    return edge * p.pixelsPerUnit / distance;
+}
+
+/// A cell's own threshold (LodParams::dissolve). A group asks its parent with
+/// the parent's own, so the cut stays a cut: nothing drawn twice or missed.
+public float lodCellHash(uint cell, uint level) {
+    uint v = cell * 747796405u + level * 2891336453u + 1u;
+    v = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
+    v = (v >> 22u) ^ v;
+    return float(v) * (1.0 / 4294967296.0);
+}
+
+public float lodThresholdOf(LodParams p, uint cell, uint level) {
+    const float k = max(p.dissolve, 1.0);
+    return k <= 1.0 ? p.threshold : p.threshold * exp2(log2(k) * (lodCellHash(cell, level) - 0.5));
+}
+
+/// How far a gaussian is drawn toward its parent (LodParams::morph): 0 where
+/// the parent's cell spans `morph` times its threshold or more, 1 at the
+/// threshold, where the cut switches to the parent.
+public float lodMorph(LodParams p, uint parentCell, uint parentLevel) {
+    if (p.morph <= 1.0 || p.threshold <= 0.0) {
+        return 0.0;
+    }
+    const float r = lodProjectedEdge(p, parentCell, parentLevel) / lodThresholdOf(p, parentCell, parentLevel);
+    return saturate((p.morph - r) / (p.morph - 1.0));
+}
 
 /// A GLASS OR A SHEET, by its material word (splat_encoding's pbr): what
 /// transmits more than it reflects, or a thin wall that transmits at all.
@@ -109,4 +207,60 @@ public bool lodKeptApart(uint pbrWord) {
 
 public uint levelShift(uint level) {
     return 3 * (kLevels - level);
+}
+
+/// THE SPLATS THINNED (LodParams::thin). The cut's last step is its largest:
+/// one merged gaussian for the tens of splats of a finest-level group, and
+/// with the eye moving the place where it happens shows as a line, and each
+/// group's turn as a pop. Before it a group's splats are thinned: while its
+/// cell spans r thresholds, r under `thin`, a fraction of them is drawn,
+/// halving with each equal step of log r down to a thirty-second at the
+/// switch (one or two of a group's tens). Those drawn take the mass of those
+/// dropped: a little by width (the fourth root of the inverse fraction, at
+/// most one and a half), the rest by opacity, up to 1 and never past it
+/// (lod_gather): over 1 a gaussian is the harder kernel, drawn without what
+/// a small one pays back, so a thinned splat whose opacity crossed 1 as the
+/// fraction moved jumped, and those jumps were the flicker of the band.
+///
+/// Which go first is a splat's place in its group's run of the Morton order,
+/// by the golden ratio (`lodThinTurn`): the fraction f of a group of n keeps
+/// f n of them, one more or less, spread along the run -- the same every
+/// frame, and a splat once dropped stays dropped farther away -- and the
+/// run's first splat is never dropped, so no group is left with none.
+public static const float kLodThinLeast = 1.0 / 32.0;
+
+public float lodThinFraction(LodParams p, uint cell, uint level) {
+    if (p.thin <= 1.0 || p.threshold <= 0.0) {
+        return 1.0;
+    }
+    const float r = lodProjectedEdge(p, cell, level) / lodThresholdOf(p, cell, level);
+    const float t = saturate(log(max(r, 1.0)) / log(p.thin));
+    return t >= 1.0 ? 1.0 : exp2(log2(kLodThinLeast) * (1.0 - t));
+}
+
+/// How far toward its group's merged gaussian a thinned splat is drawn: the
+/// band's last half, all the way at the switch.
+public float lodThinToward(float fraction) {
+    return fraction < 1.0 ? saturate(2.0 * log2(fraction) / log2(kLodThinLeast) - 1.0) : 0.0;
+}
+
+/// The turn of the splat at `morton` in the cloud's order, its group's run
+/// beginning at `first`: under the fraction, it is drawn.
+public float lodThinTurn(uint morton, uint first) {
+    return float((morton - first) * 0x9E3779B9u) * (1.0 / 4294967296.0);
+}
+
+public bool lodThinKeeps(uint morton, uint first, float fraction) {
+    return fraction >= 1.0 || lodThinTurn(morton, first) < fraction;
+}
+
+/// A kept splat does not go out at once: over the last `kLodThinFadeBand` of
+/// the fraction before its turn it fades, so a band where the fraction moves
+/// does not flicker with splats going on and off. What the fading ones lack
+/// of the mass the rest make up (`kLodThinFadeMass`).
+public static const float kLodThinFadeBand = 0.3;
+public static const float kLodThinFadeMass = 1.0 / (1.0 - 0.5 * kLodThinFadeBand);
+
+public float lodThinFade(uint morton, uint first, float fraction) {
+    return fraction >= 1.0 ? 1.0 : saturate((fraction - lodThinTurn(morton, first)) / (kLodThinFadeBand * fraction));
 }

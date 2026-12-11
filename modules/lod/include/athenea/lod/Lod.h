@@ -169,6 +169,18 @@ struct LodInstance {
     render::Mat4         objectToWorld = render::Mat4::identity();
     render::SplatEdit    edit;
     std::optional<float> threshold;   ///< its own, over the call's
+    /// The cut staggered (lod_common's LodParams::dissolve): each cell at
+    /// `threshold * dissolve^(h - 1/2)`, h hashed from it; 1 is one threshold.
+    float                dissolve = 1.0F;
+    /// The cut morphed (lod_common's LodParams::morph): a gaussian drawn
+    /// toward its parent as the parent's cell nears its threshold, all the
+    /// way where it reaches it; up to 1 is no morph.
+    float                morph = 0.0F;
+    /// The splats thinned (lod_common's lodThinFraction): a finest-level
+    /// group's splats drawn in part while its cell is under this many
+    /// thresholds, down to a thirty-second where the group takes their place.
+    /// A budgeted cut's (its splats appended); up to 1 is every splat.
+    float                thin = 0.0F;
 };
 
 struct CutStats {
@@ -200,6 +212,17 @@ public:
                                                                    float threshold,
                                                                    std::vector<CutStats>* stats = nullptr);
 
+    /// THE CUT'S BUDGET. The most gaussians a call's cuts may draw between
+    /// them (0: no limit). A cut that would draw more is cut again with every
+    /// threshold raised -- by the root of the excess over 85 % of the budget,
+    /// a cut's gaussians going as the inverse square of its threshold -- until
+    /// it fits; a cut under 60 % of it eases the factor back 3 % a call, down
+    /// to 1. Far detail goes coarser, nothing is dropped. A threshold of 0
+    /// (every splat) stays 0.
+    void setBudget(uint32_t gaussians) noexcept { budget_ = gaussians; }
+    /// What the thresholds are multiplied by, 1 where the cuts fit.
+    [[nodiscard]] float budgetScale() const noexcept { return budgetScale_; }
+
 private:
     CutSelector();
     struct Frame;
@@ -211,6 +234,8 @@ private:
                                               std::vector<const scene::GpuSplats*>& clouds);
     gpu::Device*                        device_ = nullptr;
     gpu::PrefixSum                      prefix_;
+    gpu::ComputeKernel                  gatherAppend_;   ///< the splats of a budgeted cut, appended (lod_gather)
+    gpu::ComputeKernel                  gatherRuns_;     ///< the same by their groups' runs, where thinned and the store is in order
     gpu::ComputeKernel                  cutGroups_, cutFinest_, cutSplats_, chunkNeeds_, gather_, extrasGather_,
                                         payloadIndex_, selectionChanged_;
     std::vector<std::unique_ptr<Frame>> frames_;
@@ -221,6 +246,9 @@ private:
     /// the same residency (LodCloud::residency) returns it with no work and
     /// no wait.
     uint64_t                            lastKey_ = 0;
+    uint32_t                            budget_ = 0;
+    float                               budgetScale_ = 1.0F;
+    uint32_t                            budgetTries_ = 0;   ///< cuts made again within this call
     bool                                haveLast_ = false;
     std::vector<render::SplatInstance>  lastOut_;
     std::vector<size_t>                 lastFrom_;   ///< each of lastOut_'s instance

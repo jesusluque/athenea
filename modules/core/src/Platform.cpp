@@ -12,7 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #define NOMINMAX
@@ -402,6 +404,88 @@ bool makeHeadlessGlContextCurrent() {
         }
     }
     return context != EGL_NO_CONTEXT && eglMakeCurrent(display, surface, surface, context) == EGL_TRUE;
+#elif defined(_WIN32)
+    // A hidden 1x1 window and a 4.5 compatibility context through WGL,
+    // opengl32 loaded by name so nothing links it. A session with no GPU
+    // driver's OpenGL -- a service, an ssh login -- has only Microsoft's
+    // OpenGL 1.1, with no wglCreateContextAttribsARB: then none is made,
+    // rather than one HgiGL refuses after it has started.
+    using CreateContext = HGLRC(WINAPI*)(HDC);
+    using MakeCurrent = BOOL(WINAPI*)(HDC, HGLRC);
+    using DeleteContext = BOOL(WINAPI*)(HGLRC);
+    using GetProc = PROC(WINAPI*)(LPCSTR);
+    using GetString = const unsigned char*(WINAPI*)(unsigned);
+    using CreateWithAttributes = HGLRC(WINAPI*)(HDC, HGLRC, const int*);
+    static HDC dc = nullptr;
+    static HGLRC context = nullptr;
+    static MakeCurrent makeCurrent = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        HMODULE gl = LoadLibraryA("opengl32.dll");
+        if (gl == nullptr) {
+            return false;
+        }
+        const auto create = reinterpret_cast<CreateContext>(GetProcAddress(gl, "wglCreateContext"));
+        makeCurrent = reinterpret_cast<MakeCurrent>(GetProcAddress(gl, "wglMakeCurrent"));
+        const auto destroy = reinterpret_cast<DeleteContext>(GetProcAddress(gl, "wglDeleteContext"));
+        const auto getProc = reinterpret_cast<GetProc>(GetProcAddress(gl, "wglGetProcAddress"));
+        const auto getString = reinterpret_cast<GetString>(GetProcAddress(gl, "glGetString"));
+        if (create == nullptr || makeCurrent == nullptr || destroy == nullptr || getProc == nullptr ||
+            getString == nullptr) {
+            return false;
+        }
+        WNDCLASSA windowClass{};
+        windowClass.lpfnWndProc = DefWindowProcA;
+        windowClass.hInstance = GetModuleHandleA(nullptr);
+        windowClass.lpszClassName = "atheneaHeadlessGl";
+        RegisterClassA(&windowClass);
+        HWND window = CreateWindowA(windowClass.lpszClassName, "", WS_OVERLAPPEDWINDOW, 0, 0, 1, 1, nullptr, nullptr,
+                                    windowClass.hInstance, nullptr);
+        if (window == nullptr) {
+            return false;
+        }
+        dc = GetDC(window);
+        PIXELFORMATDESCRIPTOR pixels{};
+        pixels.nSize = sizeof pixels;
+        pixels.nVersion = 1;
+        pixels.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+        pixels.iPixelType = PFD_TYPE_RGBA;
+        pixels.cColorBits = 32;
+        pixels.cDepthBits = 24;
+        const int format = ChoosePixelFormat(dc, &pixels);
+        if (format == 0 || !SetPixelFormat(dc, format, &pixels)) {
+            return false;
+        }
+        // A legacy context first: wglCreateContextAttribsARB is only found
+        // with one current.
+        HGLRC legacy = create(dc);
+        if (legacy == nullptr || !makeCurrent(dc, legacy)) {
+            return false;
+        }
+        const auto withAttributes = reinterpret_cast<CreateWithAttributes>(getProc("wglCreateContextAttribsARB"));
+        if (withAttributes != nullptr) {
+            // WGL_CONTEXT_MAJOR_VERSION_ARB 4, MINOR 5, PROFILE_MASK
+            // COMPATIBILITY: compatibility for the reason given above.
+            const int version[] = {0x2091, 4, 0x2092, 5, 0x9126, 0x2, 0};
+            context = withAttributes(dc, nullptr, version);
+        }
+        makeCurrent(nullptr, nullptr);
+        destroy(legacy);
+        if (context == nullptr) {
+            return false;
+        }
+        int major = 0;
+        int minor = 0;
+        const char* said = makeCurrent(dc, context) ? reinterpret_cast<const char*>(getString(0x1F02)) : nullptr;
+        if (said == nullptr || std::sscanf(said, "%d.%d", &major, &minor) != 2 || major * 10 + minor < 45) {
+            makeCurrent(nullptr, nullptr);
+            destroy(context);
+            context = nullptr;
+            return false;
+        }
+    }
+    return context != nullptr && makeCurrent(dc, context) == TRUE;
 #else
     return false;
 #endif
@@ -721,6 +805,128 @@ uint64_t metalAllocatedSize(void* mtlDevice) {
     (void)mtlDevice;
     return 0;
 #endif
+}
+
+namespace {
+
+// The few Vulkan structures the budget query needs, as the specification
+// lays them out (checked against their sizes), so this module needs no
+// Vulkan headers.
+struct VkMemoryTypeLayout {
+    uint32_t propertyFlags;
+    uint32_t heapIndex;
+};
+struct VkMemoryHeapLayout {
+    uint64_t size;
+    uint32_t flags;
+};
+struct VkMemoryPropertiesLayout {
+    uint32_t           memoryTypeCount;
+    VkMemoryTypeLayout memoryTypes[32];
+    uint32_t           memoryHeapCount;
+    VkMemoryHeapLayout memoryHeaps[16];
+};
+static_assert(sizeof(VkMemoryPropertiesLayout) == 520);
+struct VkMemoryProperties2Layout {
+    uint32_t                 sType;   // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2
+    void*                    pNext;
+    VkMemoryPropertiesLayout memoryProperties;
+};
+struct VkMemoryBudgetLayout {
+    uint32_t sType;   // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT
+    void*    pNext;
+    uint64_t heapBudget[16];
+    uint64_t heapUsage[16];
+};
+struct VkExtensionLayout {
+    char     extensionName[256];
+    uint32_t specVersion;
+};
+constexpr uint32_t kVkMemoryProperties2 = 1000059006;
+constexpr uint32_t kVkMemoryBudget = 1000237000;
+constexpr uint32_t kVkHeapDeviceLocal = 0x1;
+
+}   // namespace
+
+bool vulkanDeviceLocalMemory(void* instance, void* physical, uint64_t& budget, uint64_t& usage) {
+    budget = 0;
+    usage = 0;
+    if (instance == nullptr || physical == nullptr) {
+        return false;
+    }
+    using GetInstanceProc = void* (*)(void*, const char*);
+    using EnumerateExtensions = int32_t (*)(void*, const char*, uint32_t*, VkExtensionLayout*);
+    using GetMemoryProperties2 = void (*)(void*, VkMemoryProperties2Layout*);
+    static GetInstanceProc getInstanceProc = [] () -> GetInstanceProc {
+#if defined(_WIN32)
+        HMODULE loader = LoadLibraryA("vulkan-1.dll");
+        return loader != nullptr ? reinterpret_cast<GetInstanceProc>(GetProcAddress(loader, "vkGetInstanceProcAddr"))
+                                 : nullptr;
+#elif defined(__APPLE__)
+        void* loader = dlopen("libvulkan.1.dylib", RTLD_NOW | RTLD_LOCAL);
+        return loader != nullptr ? reinterpret_cast<GetInstanceProc>(dlsym(loader, "vkGetInstanceProcAddr")) : nullptr;
+#else
+        void* loader = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        return loader != nullptr ? reinterpret_cast<GetInstanceProc>(dlsym(loader, "vkGetInstanceProcAddr")) : nullptr;
+#endif
+    }();
+    if (getInstanceProc == nullptr) {
+        return false;
+    }
+    const auto enumerate =
+        reinterpret_cast<EnumerateExtensions>(getInstanceProc(instance, "vkEnumerateDeviceExtensionProperties"));
+    auto properties2 =
+        reinterpret_cast<GetMemoryProperties2>(getInstanceProc(instance, "vkGetPhysicalDeviceMemoryProperties2"));
+    if (properties2 == nullptr) {
+        properties2 =
+            reinterpret_cast<GetMemoryProperties2>(getInstanceProc(instance, "vkGetPhysicalDeviceMemoryProperties2KHR"));
+    }
+    if (enumerate == nullptr || properties2 == nullptr) {
+        return false;
+    }
+    // The budget structure may be chained only where the extension is there:
+    // asked once a physical device, since every buffer's admission asks for
+    // the usage.
+    static std::mutex knownGuard;
+    static std::vector<std::pair<void*, bool>> known;
+    bool hasBudget = false;
+    {
+        const std::lock_guard<std::mutex> held(knownGuard);
+        const auto found = std::find_if(known.begin(), known.end(), [&](const auto& k) { return k.first == physical; });
+        if (found != known.end()) {
+            hasBudget = found->second;
+        } else {
+            uint32_t count = 0;
+            if (enumerate(physical, nullptr, &count, nullptr) == 0 && count > 0) {
+                std::vector<VkExtensionLayout> extensions(count);
+                if (enumerate(physical, nullptr, &count, extensions.data()) >= 0) {
+                    hasBudget = std::any_of(extensions.begin(), extensions.begin() + count,
+                                            [](const VkExtensionLayout& e) {
+                                                return std::strncmp(e.extensionName, "VK_EXT_memory_budget",
+                                                                    sizeof e.extensionName) == 0;
+                                            });
+                }
+            }
+            known.emplace_back(physical, hasBudget);
+        }
+    }
+    if (!hasBudget) {
+        return false;
+    }
+    VkMemoryBudgetLayout memoryBudget{};
+    memoryBudget.sType = kVkMemoryBudget;
+    VkMemoryProperties2Layout props{};
+    props.sType = kVkMemoryProperties2;
+    props.pNext = &memoryBudget;
+    properties2(physical, &props);
+    const uint32_t heaps = std::min<uint32_t>(props.memoryProperties.memoryHeapCount, 16);
+    for (uint32_t h = 0; h < heaps; ++h) {
+        if ((props.memoryProperties.memoryHeaps[h].flags & kVkHeapDeviceLocal) != 0) {
+            budget += memoryBudget.heapBudget[h];
+            usage += memoryBudget.heapUsage[h];
+        }
+    }
+    return budget != 0;
 }
 
 uint64_t pageSize() {

@@ -216,6 +216,66 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
     FetchContent_MakeAvailable(nlohmann_json)
 endif()
 
+# zstd (SPZ, third_party/spz) and libwebp (SOG, modules/io): the system's
+# where it has them, Homebrew's on a Mac and the distribution's on Linux.
+# Where it has neither -- Windows, where the 0.5.0 package was built without
+# them and refused every .spz and .sog -- they are fetched and built here as
+# static libraries, so a package carries nothing more. The lookups below are
+# the ones third_party/spz and modules/io make; their cached results are what
+# those read.
+option(ATHENEA_FETCH_CODECS "build zstd and libwebp from source when the system has none" ON)
+# What the system has is looked for in variables of its own: the fetched
+# library's target name used to be written into the one find_library caches,
+# and the next configure took that name for a found library, skipped the
+# fetch, and linked against a file nobody built (LNK1104 on Windows).
+find_path(ATHENEA_ZSTD_SYSTEM_INCLUDE zstd.h HINTS /opt/homebrew/opt/zstd/include /usr/local/opt/zstd/include)
+find_library(ATHENEA_ZSTD_SYSTEM_LIB zstd HINTS /opt/homebrew/opt/zstd/lib /usr/local/opt/zstd/lib)
+unset(ATHENEA_ZSTD_INCLUDE CACHE)
+unset(ATHENEA_ZSTD_LIB CACHE)
+if(ATHENEA_ZSTD_SYSTEM_INCLUDE AND ATHENEA_ZSTD_SYSTEM_LIB)
+    set(ATHENEA_ZSTD_INCLUDE "${ATHENEA_ZSTD_SYSTEM_INCLUDE}")
+    set(ATHENEA_ZSTD_LIB "${ATHENEA_ZSTD_SYSTEM_LIB}")
+elseif(ATHENEA_FETCH_CODECS)
+    FetchContent_Declare(zstd
+        URL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+        SOURCE_SUBDIR build/cmake
+        SYSTEM)
+    set(ZSTD_BUILD_PROGRAMS OFF CACHE INTERNAL "")
+    set(ZSTD_BUILD_TESTS OFF CACHE INTERNAL "")
+    set(ZSTD_BUILD_SHARED OFF CACHE INTERNAL "")
+    set(ZSTD_BUILD_STATIC ON CACHE INTERNAL "")
+    set(ZSTD_LEGACY_SUPPORT OFF CACHE INTERNAL "")
+    FetchContent_MakeAvailable(zstd)
+    set_target_properties(libzstd_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set(ATHENEA_ZSTD_INCLUDE "${zstd_SOURCE_DIR}/lib")
+    set(ATHENEA_ZSTD_LIB libzstd_static)
+    message(STATUS "zstd: built from source (1.5.7)")
+endif()
+find_path(ATHENEA_WEBP_SYSTEM_INCLUDE webp/decode.h HINTS /opt/homebrew/opt/webp/include /usr/local/opt/webp/include)
+find_library(ATHENEA_WEBP_SYSTEM_LIB webp HINTS /opt/homebrew/opt/webp/lib /usr/local/opt/webp/lib)
+unset(ATHENEA_WEBP_INCLUDE CACHE)
+unset(ATHENEA_WEBP_LIB CACHE)
+if(ATHENEA_WEBP_SYSTEM_INCLUDE AND ATHENEA_WEBP_SYSTEM_LIB)
+    set(ATHENEA_WEBP_INCLUDE "${ATHENEA_WEBP_SYSTEM_INCLUDE}")
+    set(ATHENEA_WEBP_LIB "${ATHENEA_WEBP_SYSTEM_LIB}")
+elseif(ATHENEA_FETCH_CODECS)
+    FetchContent_Declare(libwebp
+        URL https://github.com/webmproject/libwebp/archive/refs/tags/v1.5.0.tar.gz
+        SYSTEM)
+    foreach(tool ANIM_UTILS CWEBP DWEBP GIF2WEBP IMG2WEBP VWEBP WEBPINFO WEBPMUX EXTRAS LIBWEBPMUX)
+        set(WEBP_BUILD_${tool} OFF CACHE INTERNAL "")
+    endforeach()
+    FetchContent_MakeAvailable(libwebp)
+    foreach(target webp sharpyuv webpdecoder)
+        if(TARGET ${target})
+            set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        endif()
+    endforeach()
+    set(ATHENEA_WEBP_INCLUDE "${libwebp_SOURCE_DIR}/src")
+    set(ATHENEA_WEBP_LIB webp)
+    message(STATUS "libwebp: built from source (1.5.0)")
+endif()
+
 # tinyexr writes the renders. Its own miniz, compiled here, so EXR's zip
 # compression needs nothing from the system.
 FetchContent_Declare(tinyexr

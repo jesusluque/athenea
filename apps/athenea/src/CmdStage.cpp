@@ -205,6 +205,7 @@ void addStage(CLI::App& app) {
         uint32_t lightSamples = 1;
         std::string lightChoice;
         float rayMargin = 0.0F;
+        uint32_t lodBudget = 0;   ///< the most gaussians a frame's levels of detail draw (0: no limit)
         std::string volumeFilter;
         uint32_t meshLightSamples = 0;
         bool     noMeshLights = false;
@@ -267,6 +268,8 @@ void addStage(CLI::App& app) {
     cmd->add_option("--light-choice", o->lightChoice,
                     "rt: what a path's one light a vertex is chosen by (athenea:lightChoice)")
         ->check(CLI::IsMember({"power", "reach", "seen"}));
+    cmd->add_option("--lod-budget", o->lodBudget,
+                    "levels of detail: the most gaussians a frame draws; over it the cut goes coarser until it fits (0: no limit)");
     cmd->add_option("--volume-filter", o->volumeFilter,
                     "rt: how a volume's density is looked up between voxels (athenea:volumeFilter)")
         ->check(CLI::IsMember({"trilinear", "nearest", "stochastic"}));
@@ -392,6 +395,7 @@ void addStage(CLI::App& app) {
         if (!o->lightChoice.empty()) {
             (*renderer)->setLightChoice(o->lightChoice);
         }
+        (*renderer)->setLodBudget(o->lodBudget);
         if (!o->volumeFilter.empty()) {
             (*renderer)->setVolumeFilter(o->volumeFilter);
         }

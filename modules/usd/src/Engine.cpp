@@ -3179,7 +3179,8 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             // Short of memory, each level given up doubles the pixels a merged
             // cell may span: a coarser cut, fewer splats.
             cuts.push_back({cloud, entry.objectToWorld, entry.edit,
-                            entry.asset.threshold * static_cast<float>(1u << lodBias_)});
+                            entry.asset.threshold * static_cast<float>(1u << lodBias_), entry.asset.dissolve,
+                            entry.asset.morph, entry.asset.thin});
             // A live pool is updated before the cut (commit), not by what it wants.
             poolOf.push_back(entry.asset.live.empty() ? entry.pool.get() : nullptr);
             cutPrims.push_back(id.GetString());
@@ -3338,6 +3339,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             }
         };
         for (int round = 0;; ++round) {
+            cutter_->setBudget(lodBudget_.load());
             auto selected = cutter_->select(projection, cuts, 0.0F, streamed ? &stats : nullptr);
             if (!selected) return std::move(selected).error();
             if (!streamed) {
@@ -5092,8 +5094,10 @@ Result<void> Engine::carryCloud(const pxr::SdfPath& id, SplatEntry& entry, bool 
         entry.posed = std::make_unique<scene::GpuSplats>(std::move(posed));
     }
     // The space its colours are in is the cloud's, whichever pose it is in:
-    // a posed cloud kept from before a reupload takes the new one's.
+    // a posed cloud kept from before a reupload takes the new one's. And its
+    // bind pose's frames, which the harmonics are read in.
     entry.posed->linear = entry.gpu->linear;
+    entry.posed->restShape = entry.gpu->shape;
     if (moves && (!entry.motion.valid() || entry.motion.count() < uint64_t{kept} * 2)) {
         gpu::BufferDesc desc;
         desc.bytes = uint64_t{kept} * 2 * 4;

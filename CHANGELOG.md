@@ -46,6 +46,87 @@ whole `ctest` has not been run on the merged tree with each backend.
   drawn from the pose at their own instant, and live pages may come from the
   other process's device; a steady subscription frame waits for the device 0
   times.
+- **A glass sheet lets through what is behind it.** Its gaussians are drawn at
+  an opacity floor so they survive the cull, and each took a tenth of what
+  was behind; they take their own opacity's share now (a pane before a dark
+  room: 43% of the path trace's brightness to 66%).
+- **`athenea render` frames a capture by its core.** Where a cloud's few far
+  outliers make its box over four times the box of its central 96 %, the
+  default camera frames that core (sorted on the device): botanics.sog and
+  nessundet-bru.sog showed a dot or nothing, and show the scene now.
+- **The OptiX pipeline build says it is building.** The path tracer's pipeline
+  on CUDA can take minutes the first time a set of materials is seen (750 s
+  for a transfer bake on Windows), in silence; it is announced and timed now.
+- **`athenea render` draws a cloud with far outliers.** The framed eye of a
+  capture with a few splats thousands of units out sat past the fixed far
+  clip and drew nothing; the far plane now reaches past the whole cloud.
+- **Normal maps no longer add light in the path tracer.** A reflection under a
+  normal map's tilted normal was taken for a glass crossing and left inside
+  the mesh; a normal-mapped sphere grew brighter with every bounce (2.8 where
+  Cycles reads 0.6). Reflections stay on the triangle's side now.
+- **A skinned cloud's view-dependent colour turns with it.** Its harmonics
+  were read along the posed eye direction, not the one carried back into the
+  bind pose they were trained in: a turned limb showed its rest pose's colour.
+- **Vulkan knows the card's memory.** The device's budget on Vulkan is what
+  `VK_EXT_memory_budget` reports, so streamed assets and splat shadows are
+  sized to the card as on Metal, and an allocation past it is refused with
+  the budget's message.
+- **Two zonal lobes fit what two lobes hold.** The zonal transfer's second
+  lobe is refined jointly with the first (per-band least squares, several
+  starts) instead of two alternating refits: the fit's residual at p99 went
+  from 4.4 % to 0.33 %.
+- **`athenea flatten`'s roughness floor is 0.594, not 1.** The lobe it measures
+  was integrated with a stray `1 / cos` toward the back, so no candidate ever
+  passed and every flattened cloud had its roughness clamped to 1: highlights
+  blurred far past what degree 3 harmonics can hold.
+- **OpenGL for Storm and usdImagingGL on Windows.** The headless context
+  that Storm and `UsdImagingGLEngine` need is made through WGL on Windows as
+  through EGL on Linux; without it the host test crashed.
+- **Video planes on Vulkan.** A block's box, rounded outward to halves, was
+  not rounded on Vulkan (the compiler took the half round trip for the float
+  itself) and a few splats fell outside it, up to 8 steps off. The half is
+  decoded by integer arithmetic now.
+- **A `.athc` keeps its source's Mip-Splatting fit.** SPZ says whether a
+  cloud was trained with the filter; a `.athc` dropped it, so an `.spz` fitted
+  without the filter was drawn with the compensation once converted (cat.spz
+  at full detail: 31.6 dB against the `.spz`, now 54.6). It travels in page
+  0's padding at offset 136, which older files hold as zeros ("unsaid") and
+  older readers skip.
+- **The path tracer draws bump materials on CUDA.** OptiX refused the
+  quad read a bump's screen derivatives take (a shuffle over the whole warp
+  rather than its active lanes), so on CUDA any stage with a bump gave no
+  path traced frame. CUDA now shuffles over the active lanes.
+- **A camera path with nothing at it is an error.** `--camera` naming a path
+  where the stage has no prim (Blender can export a camera's Xform with no
+  Camera under it) aborted the program with an uncaught USD exception; it now
+  stops with `no camera at '<path>'`, as a prim that is not a camera did.
+- **Windows reads `.spz` and `.sog`.** The 0.5.0 package was built without
+  zstd and libwebp and refused both. Where the system has neither, CMake now
+  fetches zstd 1.5.7 and libwebp 1.5.0 and builds them as static libraries
+  (`ATHENEA_FETCH_CODECS`, on by default), so a package carries no more files.
+  Mac and Linux keep the system's.
+- **Blender**: a spot light in the Athenea add-on has its cone. Blender's
+  Hydra scene delegate gives the cone as `inputs:shaping:cone:angle`, and
+  hdAthenea read only `shaping:cone:angle`, so the spot lit everything round
+  it (ten times Cycles' light on the floor); every light parameter is now read
+  under either name. A spot alone in Blender 5.3.0 reads 43.4 dB against
+  Cycles, where it read 4.8.
+- **Windows: Vulkan draws by default.** `render`, `bench`, `stage`, `view`,
+  `lights` and the Hydra delegate open Vulkan, then CUDA, then D3D12: Vulkan
+  has inline ray queries, and the path tracer took half CUDA's time on the
+  Cornell box with the same image. Commands whose device gpe or the NVIDIA
+  codecs share (`aofx`, `compare`, `mesh2splat`, `vdb2splat`, `flatten`,
+  `lightmap`, `video-*`, `stream`) still open CUDA first. CUDA is the
+  compatibility setting: `ATHENEA_BACKEND=cuda`, or the new
+  `athenea --backend cuda` before the subcommand. `athenea info --backend`
+  takes `d3d12` too.
+- **video-encode**: with geometry in the video (`--geometry-video`), a frame
+  is cut into slices by the planes it really has: the check that a whole
+  frame fits one picture counted the plain layout's planes (14 at degree 0
+  against 31 folded), so a frame too tall for the size asked for went out as
+  one picture.
+- **Formats**: `docs/formats.md` (and `.es.md`) specifies `.athc`, `.athz`
+  and `.athv` to the byte, with the messages a `.athv` stream carries.
 
 ## 0.5.0 — 2026-11-08
 

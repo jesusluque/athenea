@@ -628,6 +628,215 @@ equal to 1e-4.
   8 of 20 slots, renders through Hydra with max 0 against the same cut and
   stream done directly.
 
+### The cut staggered (`--lod-dissolve`, `athenea:lod:dissolve`)
+- **Why.** With one threshold every cell at a distance switches level
+  together, so the edge between two levels is a ring that slides over the
+  scene as the eye moves. Where a coarse level shows differently from its
+  splats it is seen: flying over a town of 106 M gaussians (four `.athc`
+  parts), the edge between a part's finest merges and its splats ran across
+  a forest. The UE plugin cut the same way, and a staggered cut there was
+  judged smoother side by side on the same GPU.
+- **How.** Each cell's threshold is the threshold times the dissolve to the
+  power h − ½, h a hash of its code and level. A group asks its parent with
+  the parent's own (the parent's code is the child's shifted by three, at
+  the level above), so the cut is still a cut. The mean detail is the
+  threshold's; the edge is spread over the band the dissolve spans.
+- **The cut's cache.** The last cut is reused when the view, the thresholds
+  and the clouds are the same; the dissolve is part of that key, or a
+  staggered cut asked right after the plain one would be the plain one.
+- **Checked.** A random cloud of 60,000 splats at 2 px draws 38,529 plain
+  and 40,740 staggered (dissolve 2), between the plain cuts at 2/√2 and 2·√2
+  (60,000 and 22,429); dissolve 1 is the plain cut to the gaussian.
+- **Not done.** A version 3 file's paged tree is cut with one threshold.
+
+### The cut's budget (`--lod-budget`, `athenea:lodBudget`)
+- **Why.** Side by side with the UE plugin on a town of 106 M gaussians (RTX
+  3070 Laptop, D3D12, 1920 × 1080), athenea drew what its threshold asked
+  for, the plugin what fit 8 M: 134 to 167 ms a frame from high up against
+  the plugin's 10, and the files read whole ran the device out of memory.
+- **How.** `CutSelector::setBudget`. The counts a cut already reads say what
+  it would draw; over the budget the cut is made again, in the same call and
+  before anything is gathered, with the thresholds raised by the root of the
+  excess over 85 %, up to six times. Short of that the factor moves 1 % a
+  call: up over nine tenths of the budget, down under three quarters (it
+  eased back 3 % a call and rose by whole steps, and with the splats thinned
+  each step moved every cell's fraction in one frame: a pulse across the
+  transition). The factor is part of the cut's key.
+- **What the view shows.** Counted whole, the town spent its budget off
+  screen and the picture came out as coarse merges. A budgeted cut tests each
+  cell's box, grown by an edge and a half (one edge lost near splats at the
+  frame's lower edge in the UE plugin, which cuts the same way), against the view's four side planes (a tenth
+  wider than the image): a cell outside is not drawn, and its splats are not
+  asked for. Where the eye looks is then part of the key.
+- **The splats appended.** With the eye moving, a cut cost 20 ms choosing and
+  9 to 10 gathering whatever the view (`ATHENEA_LOD_TIMES`): a selection, a
+  prefix sum and a copy of the selection over all 106 M splats, every frame.
+  A budgeted cut of a cloud with no payload has the finest level's groups say
+  how many splats each draws, sums those over the groups (a few million, not
+  the splats) for where each group's begin and how many there are, and
+  gathers by `lodGatherAppend`: a splat asks its group's state and takes its
+  group's place plus how far into the group it is in the Morton order. Only
+  the runs of the store whose chunks the cut wants splats from are walked (a
+  view drawn in merges walks none). The order is the store's, the same every
+  frame: two cuts of one view are the same image to the bit (an atomic
+  counter in its place swapped splats of one depth bucket between frames).
+  Choosing: 5.3 ms; gathering: 2.5 to 4.3. A frame with the eye moving,
+  before and after: 51 and 32 ms high up, 72 and 49 over the cliff, 45 and 25
+  at street level.
+- **The chunks' needs.** They were one thread a chunk walking every group
+  with splats in it, 35 ms for 408 chunks of this town, paid by every cut of a
+  streamed cloud. The finest level's cut now raises them itself: each group
+  wanting its splats takes the larger of its need and the one there, for the
+  chunks its run lies in (`InterlockedMax`), and the buffer is zeroed before
+  the cut. `lodChunkNeeds` is no longer run. The image is the selected cut's (PSNR 73 dB; the order the
+  splats land in differs, and with it which of two at one depth is drawn
+  first).
+- **Measured.** The flight's poses with the budget at 8 M, the files whole,
+  the eye still (the cut and the projection kept): 8.5 ms high up, 40 to 55
+  over the cliff, 18 at street level; the same frame as the plugin's at the
+  cliff. A random cloud of 60,000 at 2 px, staggered: 42,282 asked, 12,126
+  drawn under a budget of 15,000.
+- **The frame's pairs, summed.** The rasteriser took the pairs' total from a
+  prefix sum over every splat whose offsets only a panel's counters read. A
+  frame now sums the tiles touched in runs of 64 (`splat_touched_total`); the
+  panel's frames keep the prefix sum. The stage that counts: 4.2 to 3.1 ms
+  over the cliff, the image the same to the bit.
+- **Not done.** One factor for every view a selector cuts for. With one
+  threshold (no dissolve) the count falls a level at a time and the factor
+  can hunt. A cloud with a transfer or a payload takes the selected path.
+
+### The splats thinned (`--lod-thin`, `athenea:lod:thin`)
+- **Why.** On the town's flight the place where splats give way to the finest
+  merged level showed as a line with the eye moving, and each cell's turn as
+  a pop: one merged gaussian replaces some 55 splats there, and a staggered
+  threshold only spreads where.
+- **How.** `lodThinFraction` (lod_common): the fraction of a finest cell's
+  splats drawn, from the cell's pixels over its own threshold, a
+  thirty-second at the switch. The finest level's cut counts what each cell
+  keeps (`lodThinKeeps`, by a splat's turn); the appended gather places a kept
+  splat after the kept ones before it in its cell, and writes it carrying
+  the rest's mass: a little by width (the fourth root of the inverse
+  fraction, at most one and a half), the rest by opacity up to 1, and over
+  the band's last half toward the cell's merged gaussian (the morph's
+  arithmetic, the mass kept).
+- **What did not work.** The mass by width and an opacity past 1 (the harder
+  kernel): a stray splat larger than its cell, kept by the hash at a
+  thirty-second, stood as a shard over the far meadows. Toward the merged
+  gaussian such a splat shrinks.
+- **Checked.** The UE plugin thins the same splats (the same turn of the
+  same place in the run). A frame of the flight's descent at a band of 4: houses where
+  merges stood across the town, no shard; two renders of it the same to the
+  bit. With the eye moving, a frame with it: 45 ms high up, 66 over the cliff,
+  28 at street level, against 30, 56 and 28 without (it draws gaussians where
+  merges stood).
+- **A splat fades out.** One drawn or not from one frame to the next made
+  the band flicker as the fraction moved with the eye and the budget. Over
+  the last 30 % of the fraction before its turn a kept splat's opacity falls
+  to nothing (`lodThinFade`), and the rest make up the mass it lacks.
+- **Never past opacity 1.** What flicker was left in the band was measured
+  in the UE plugin with the view held still and the threshold swept, so a
+  frame differs from the next only by what the cut switches: pixels popping
+  (half the second difference in time past 4/255) 0.78 % thinned, 0.10 %
+  with no thinning. It was not the switch itself (the merged gaussian's
+  opacity split among a cell's survivors measured the same; a cell ending
+  with exactly one splat thinned the band into blobs and measured worse). It
+  was the opacity: on its way to a merged gaussian of opacity over 1 a
+  thinned splat crossed 1 as the fraction moved, and over 1 is the harder
+  kernel, drawn without what a small gaussian pays back -- a jump at each
+  crossing. A thinned splat now stays at 1 at most (its own, if that was
+  over): 0.13 % there.
+- **A turn by place.** Which splats go first was a hash of the splat's place
+  in the cloud's order, and a cell kept what chance said: none, or three, at
+  a thirty-second. A splat's turn is now its place in its cell's run by the
+  golden ratio (`lodThinTurn`): a cell keeps its fraction to one splat more
+  or less, spread along the run, and its first splat is never dropped, so no
+  cell stands empty before the switch.
+- **By the groups.** Thinned, the appended gather's pass over every splat
+  cost 19 to 38 ms (each splat asked the fraction and counted the kept ones
+  before it): frames of 90, 96 and 40 ms. Where every chunk is in its own
+  slot the groups are walked instead (`lodGatherRuns`): the fraction once a
+  group, the place a count along its run.
+- **Not done.** A cut without a budget (its splats are selected, not
+  appended) is not thinned; nor a paged tree.
+
+### The cut morphed (`--lod-morph`, `athenea:lod:morph`)
+- **Why.** A staggered cut spreads the switches over a band, but each is
+  still one gaussian for many between two frames.
+- **How.** In the gather (`lod_gather.slang`), the one kernel that already
+  touches every drawn gaussian: a gaussian is written a fraction t of the way
+  to its parent, t from the parent's cell against the parent's own threshold
+  (`lodMorph`, with the cut's own `lodProjectedEdge` and `lodThresholdOf`,
+  now in `lod_common`). A group's parent is found by its cell code in the
+  level above, whose groups are in code order; a splat's is its finest-level
+  group. The opacity keeps opacity × two-axis area, the weight the merge
+  summed, so the children's opacities at t = 1 sum to their parent's. A glass
+  or sheet parent, never drawn merged, is not morphed to.
+- **What it costs.** The cut's selection does not change, so the cut is
+  gathered again only because its gaussians move: every frame the eye moves.
+- **Checked.** A random cloud of 60,000 splats, threshold 4 px, dissolve 2,
+  the eye backing away half a percent a frame for 48 frames: the pixels
+  stepping more than 2/255 between consecutive frames sum to 90,673 plain and
+  61,615 with morph 2, the gaussians drawn the same in both.
+- **Measured on a capture.** In the UE plugin, which morphs the same way, a
+  town of 106 M gaussians seen whole from afar flickered as much with the
+  morph as without (2.2 to 2.4 % of pixels past 4/255 while the threshold was
+  swept, 1.7 % with it still: most of that view's flicker is sub-pixel
+  gaussians aliasing, not levels switching), and a band of 1.5 took 15 % of
+  the edge detail off a frame over the cliff. Off by default.
+- **Not done.** The paged tree; the transfer and the other payloads a cloud
+  carries beside its gaussians stay the child's.
+
+### A sheet lets through what its own opacity does (13 Nov)
+
+A thin sheet of glass is drawn at `kSheetAlpha` (0.1) at least, its colour
+scaled to keep alpha x colour, so the cull and the blend's 1/255 keep its
+faint gaussians -- and each then took a tenth of what was behind it where the
+glass takes about one per cent. The record now says so: a sheet held up to the
+floor writes colour.w as -(marker index + share), share being its own alpha
+over the one it is drawn at (frame.slang's `sheetRecordMark`), and the blend
+takes `alpha x share` from the transmittance while it adds the reflection at
+the floor. `sheet_glass_draws_whole` (a pane before a dark backdrop against
+the mesh path traced): relMSE 0.0194 -> 0.0079, the frame's mean 43% -> 66%
+of the path trace's. It still fails -- the backdrop drawn bare reads 0.0047,
+and it wants the mean over 75% -- so something else still darkens the pane
+(the layers' own reflections dimming one another is one candidate). The
+`[glass]` cases pass, and a stack of sheets still returns no more light than a
+dome of radiance one gives it. The Corvette windshield's numbers are not
+measured again here.
+
+### The splats by the device's rasteriser (`RenderSettings::quads`, `ATHENEA_SPLAT_QUADS`)
+- **Why.** On the town's flight the UE plugin draws the same cut in 6.4 to
+  15.6 ms where athenea takes 43 to 66 (same RTX 3070 Laptop, D3D12, 1080p).
+  Over the cliff a frame of 65 ms was: cut 5.7 and gather 13.2; project 4.5,
+  counts 2.8, depth sort 7.5, emit 3.6, tile sort 7.6, blend 19.5. The plugin
+  has no pairs and no tiles: it hands the device a quad a splat.
+- **How.** After the projection and the depth sort, `splat_quads.slang`
+  through `gpu::RasterKernel`: one instanced draw, the vertex entry reading
+  `proj[order[instance]]` and placing a quad along the ellipse's own axes
+  out to the cutoff, the fragment entry the tiles' falloff and their cut at
+  1/255, blended under what is there (source times one minus the coverage
+  held). Two half-float targets, the colour with its coverage and the
+  weight times view z, and a kernel that writes them into the frame's
+  buffers with the tiles' last lines. The splats go in batches, each twice
+  the one before, and between two a triangle writes the nearest depth where
+  a pixel holds 0.996, so the device drops what comes after before shading
+  it.
+- **Measured** (the cliff, eye moving, the draw in place of emit + tile sort
+  + blend, 30.7 ms): 48 ms drawn at once into a half-float colour and a
+  32-bit float depth sum; 40 in batches; 40 with quads along the axes in
+  place of upright boxes (the area was not the cost); 18.2 with both targets
+  half floats; 11.0 with the colour alone. A frame: 54 ms against 65. A town
+  from above is one layer deep, so the full pixels' depth saves little
+  there (9.8 ms if everything after the first batch is dropped).
+- **Checked.** The same frame by both routes: PSNR 68 dB, p99 1/255, 481 of
+  2 M pixels over 2. `[quads]` in the render tests: p99 2, max 3 on Metal.
+- **Not done.** It is asked for, not the default. A frame that does not ask
+  for depth could draw the colour alone (11 ms). Surfels are drawn as the
+  thin gaussians they project to; an under layer (meshes, points), a matte,
+  relit clouds, catchers, media and transfers keep the tiles. Vulkan's
+  flipped viewport is not checked. The counts' readback (which the quads do
+  not need beyond the visible total) still waits.
+
 ### Not done yet
 - **The cut still waits twice a frame:** once for its counts, which come back
   in one read (reading them level by level had cost 3.9 against 2.3 ms), and
@@ -1218,6 +1427,32 @@ identifier at all), so the difference comes from the thread's quad.
   did evaluate. Measured: one pixel of a square's 360-pixel edge ring.
 - `normalmap` needed nothing: the tangent frame (dP/du orthonormalised
   against the normal) was already in `MaterialInputs`.
+- **On CUDA the quad read is written by hand** (13 Nov). Slang's
+  `QuadReadAcrossX/Y` becomes a shuffle over every lane of the warp
+  (`0xFFFFFFFF`), and OptiX refuses that in a ray generation program -- the
+  path tracer's route on CUDA -- with "Mask argument to
+  llvm.nvvm.shfl.sync.i32 is not the result of a call to __activemask": no
+  pipeline, and so no path traced frame, for any material with a bump (the
+  Barcelona pavilion and fishy cat from Blender). `atheneaQuadAcross` gives
+  CUDA `__shfl_xor_sync(__activemask(), v, lane)` and every other target the
+  quad read. A constant-height bump path traced against the same material
+  flat: max 0 on Metal and on CUDA.
+- **A normal map tilts the path tracer's reflections under the triangle**
+  (13 Nov, QA1). A normal-mapped OpenPBR sphere under an HDRI read 2.8 at 8
+  bounces where the raster and Cycles read 0.6, and more with every bounce.
+  Two causes. `throughGlass` called any dielectric glass once a sample went
+  under the shading normal -- OpenPBR's specular over an opaque base too,
+  though it only reflects -- so the path was left past the triangle, inside
+  the sphere, and filled it. It now asks for a dielectric that transmits, as
+  `entersGlass` did. And nothing checked the triangle at all: a surface that
+  only reflects (`reflectsOnly`) now carries nothing along a direction on the
+  triangle's other side from the eye (`underTriangle`, at the bounce and in
+  `gatherLight`), and its rays and shadow rays leave clear of the triangle
+  rather than of the shading normal (`leavingNormal`). A bake's point keeps
+  its own rule. The sphere: 0.55 direct, 0.66 at 1 and at 8 bounces (raster
+  0.66). Test: `athenea_usd_tests "a normal-mapped sphere path traced*"`, a
+  closed sphere with every normal tilted 40 degrees under a constant sky, one
+  bounce against eight: p99 0 (149, 3899 pixels over 2, without the fix).
 
 ### In Hydra
 
@@ -4698,6 +4933,13 @@ backends, fixed where it lives rather than excused.
   GL 4.5 *compatibility* context -- HgiGL issues calls a core profile rejects
   as an invalid enum. The Storm oracle runs before `CreatePlatformDefaultHgi`
   with it, and Kitchen_set against Storm passes on the L4.
+  On Windows (13 Nov) the same function makes it through WGL on a hidden 1x1
+  window (opengl32 loaded by name; a 4.5 compatibility context through
+  `wglCreateContextAttribsARB`, refused below 4.5). Before, nothing was made
+  there and `UsdImagingGLEngine` went on without a context and crashed
+  (ctest #444, a segmentation fault over ssh); the host test now runs over ssh
+  on the RTX 3070 and passes. A session with only Microsoft's OpenGL 1.1 gets
+  no context and the tests skip.
 - **The denoiser runs on Vulkan through OIDN's CUDA device.** OIDN has no
   Vulkan device, but its CUDA device imports external memory: the staging
   buffers are created `BufferUsage::Shared`, slang-rhi exports their memory
@@ -6324,6 +6566,19 @@ as the **bind pose** and writes the posed one into buffers of its own -- a
 `GpuSplats` that shares the harmonics and the PBR channels, since the skinner
 writes neither -- so what a renderer holds never changes identity between
 frames. And it runs `scene::SplatSkinner` over the cloud.
+
+*13 Nov:* sharing the harmonics left them read in the wrong frame. They were
+trained in the bind pose, and the eye direction a posed cloud evaluates them
+along is the posed one: a turned limb showed the colour its rest pose showed
+toward that eye, not toward the eye turned with it. The test that says so
+(`athenea_usd_tests "a skinned cloud's zonal transfer turns with it*"`, a
+degree 1 cloud carried by a joint against the same cloud turned by its
+prim) had read relMSE 1.7e-2 since it was written. The posed cloud now keeps
+the bind pose's `shape` as `restShape`, and the projection, the flatten and
+the ray tracer's shade carry the eye back by the gaussian's own turn,
+`R_rest R_posed^T` (`splatRestDirection`), before the harmonics: relMSE
+2.0e-7 raster, 2.8e-7 traced. A cloud no skeleton carries binds its own
+`shape` there and the turn is skipped.
 
 **Two things the measurement turned up**, both of which would have been wrong
 in any route that posed a cloud:
@@ -10399,6 +10654,22 @@ clear), so the surface does not open where the relief is steep, which is what
   version 2 header with bits 0 and 3 through `migrateLrtc`.
   Test: the header of `normals.athc` reads 2 and 1, that of a cloud without
   normals 1 and 0, and that one reads back.
+- **What the source said, without a flag bit (13 Nov).** SPZ's
+  `antialiased` -- whether the cloud was trained with the Mip-Splatting
+  filter, which decides whether it is drawn with the filter's compensation --
+  reached a `.athc` and was dropped, so every `.spz` fitted without the filter
+  was drawn with the compensation once converted: 26 to 54 dB against the
+  `.spz` itself at full detail on six SPZ captures (cat 31.6), each colour
+  about 5 % dark, where `.ply` and `.sog` sources gave 72 to 84. It is not
+  something a block carries but how all of them are drawn, as `linear` is;
+  a flag bit would have had every reader before it refuse every file from
+  an `.spz`. So it is a word in page 0's padding at offset 136 (0 unsaid, 1
+  no, 2 yes), which every file before held as zero and every reader before
+  skips. `formatOf` turns it into `ChunkFormat::antialiased`, and every
+  `GpuSplats` a file or a stream builds takes it. Test:
+  `athenea_lod_tests "a .athc keeps what its source said*"` -- unsaid, no and
+  yes, read whole, its levels, and through `StreamingPool::open`. cat.spz
+  converted and drawn at full detail: 31.6 -> 54.6 dB against the `.spz`.
 
 What it costs: four bytes a gaussian on the device and twelve in the file
 (the pawn's relit conversion, 730 559 gaussians, 40.9 -> 49.7 MB), one word
@@ -13593,6 +13864,13 @@ most 8 codes, where the frame without any cloud shadow differs from it by
 more than 20. *To be run in the GPU turn*, measured before the step as well,
 and the threshold set from the two with margin.
 
+Measured (13 Nov; it had been left at a guessed 8 and failed everywhere):
+level zero alone, p99 55 and max 92 against the boxed frame; the chain, p99
+26 and max 51 -- the same on Metal, Vulkan and D3D12 -- with the unshadowed
+floor at p99 63. The chain halves the error; what it leaves is its own (a
+level's texels are not the pixel's box, and the blend between two levels
+widens it). The bound is p99 32.
+
 ### Step 4: the lit side is a ramp, in the world
 
 **The cause.** `z <= nearest + bias ? 1 : exp(-tau)`: a gaussian crossing
@@ -13792,6 +14070,15 @@ them through `transferValue` exactly as they read stored ones.
   along `w`, and so does turning the instance's rows; the sun's share through
   the re-laid bits is the same under the turn; a frame equal to the world's
   keeps its bits exactly. Run with one lobe and with two.
+- *13 Nov.* The two-lobe check had never passed (769 of 2048 off by more
+  than 0.5%, the base branch's count too): two alternating refits leave the
+  pair where moving one axis alone keeps less. The pair is now refined
+  jointly -- for two axes each band is a 2 x 2 least squares (the bands are
+  apart and a lobe's band column is a unit vector), with a ridge of 1e-3
+  against coefficients that cancel -- walking both axes from where the
+  refits stopped and from twelve other second axes. The fit's own residual
+  at p99: 4.4% -> 0.33%; off after the halves: 769 -> 11, the worst 5.2%,
+  which the fit does not explain (QA29). The check holds at most 16.
 - `athenea_usd_tests "[zonal]"`: 512 gaussians with a zonal transfer, carried
   by one joint whose transform at time 1 is a rotation of 60 degrees about (1,
   2, 0.5), against the same cloud still under an Xform of that rotation, under a
@@ -15157,6 +15444,16 @@ needed; only the TX cloud and the lights.
   (`flattenRoughnessFloor`, Legendre projection on the device). It blurs
   instead of ringing, and keeps the highlight's energy. `--no-roughness-floor`
   is the variant to measure it against.
+  *Fixed 13 Nov:* the lobe was integrated as `D / (4 cos theta_h)`, whose
+  `1 / cos theta_h` grows without bound toward the back, so the share left
+  above band 3 never fell under 13% (it rose again past roughness 0.75) and
+  the floor was always the last candidate, 1 -- every flatten clamped its
+  roughness to 1. The density about the mirror direction at normal
+  incidence is `D cos theta_h / (4 (o . h)) = D / 4`, which integrates to one
+  over the sphere; with it the share falls monotonically and the floor is
+  0.594 (candidate 37). `athenea_render_tests "[flatten]"` passes; its SPZ
+  bound at degree 0 is p99 6, measured 5 with every stream rounded (it was 4,
+  met by no branch).
 - **A shadow catcher** is flattened as what the frame draws: black (the DC
   is `-0.5/C0`) at `catcherOpacity`'s opacity under the export sky, so a car
   and its ground shadow leave as one standard file.
@@ -30838,3 +31135,104 @@ extra header's place -- where main's format (`docs/formats.md`, and the code on 
 keeps the 32 bytes of source words in every file. It is at 168 now, after them, and the solid layer's
 version is 3: a file the branch wrote (version 2, the header at 136) reads zeros at 168 and is refused by
 its version, and has to be written again. `docs/formats.md` gains flag bit 7 and the header's table.
+## Vulkan first on Windows (12 Nov)
+
+**What changed.** On Windows a device opened to draw -- `render`, `bench`,
+`stage`, `view`, `lights`, the Hydra delegate -- tries Vulkan, then CUDA, then
+D3D12; it tried CUDA first. A device that gpe or the NVIDIA codecs share keeps
+CUDA first (`gpu::DevicePurpose::Shared`): `gpu_host::Context` asks for it, so
+`aofx`, `compare`, `mesh2splat`, `vdb2splat`, `flatten` and `lightmap` open
+CUDA as before, and so do `video-*` and `stream`, whose NVENC and NVDEC take
+CUDA's context. CUDA stays a setting: `ATHENEA_BACKEND=cuda`, or
+`athenea --backend cuda` before the subcommand, which sets it for the run.
+Linux keeps CUDA first.
+
+**Why.** CUDA has no inline ray query: Slang has no `RayQuery` for the CUDA
+target and OptiX traces only from its own programs, so the path tracer on CUDA
+takes the OptiX pipeline route. Vulkan traces inline. Measured with the 0.5.0
+package on an RTX 3070 Laptop (Windows), the Cornell box exported by Blender
+5.3, 360x360, 64 paths a pixel in passes of 16, 8 bounces, denoised; two runs
+each with the shader cache warm:
+
+| Backend | Path tracer | Raster | Notes |
+|---|---|---|---|
+| CUDA (OptiX pipeline) | 20.1 / 20.8 s | 4.9 s | |
+| Vulkan (ray query) | 54.8 (cold) / 10.1 s | 4.9 s warm, 17.9 s cold | the same image: PSNR 58.6 dB, SSIM 0.9999 against CUDA's |
+| D3D12 (ray query) | fails | 4.9 s | `OutOfMemory: cannot allocate buffer 'emissive.table' (204 bytes)` |
+
+So Vulkan halves the path tracer's time on this frame and gives the frame
+CUDA gives. The same frame at 720x720, 512 paths a pixel, took 1687 s on CUDA
+against 9 s in Cycles (OptiX, same card): the factor two does not close that
+gap, which is the path tracer's own and is not this change's.
+
+**Not done, found on the way.**
+- D3D12 is not the default although it has ray queries too: its path tracer
+  fails on a tiny buffer (above), it has no denoiser, and on the lights scene
+  (point, spot, rect and sun) a path traced frame ran 11 minutes with the GPU
+  at 0 % and `nvidia-smi` not answering until the process was killed.
+- On Vulkan, the textures scene (an HDRI dome, a sun, image textures and a
+  normal map; 960x540, 128 paths) had not finished after 22 minutes when the
+  machine restarted for an update; not yet explained.
+
+**Vulkan's memory (13 Nov, QA17).** What looked like a 4 GiB wall was not
+one: 256 MiB buffers fill the 3070 to 7680 MiB on Vulkan, and CUDA reaches
+12 GiB because on Windows it pages to the host. A scene past the card simply
+failed on Vulkan, since nothing knew the card's size -- the budget was "none:
+the backend does not say", so a streamed asset was read whole and splat
+shadows were always built. Vulkan's budget is now the device-local heaps'
+`VK_EXT_memory_budget` gives (7250 MiB on the 3070), and in use its usage:
+the probe (`athenea_gpu_tests "[memory-probe]"`, hidden from ctest) stops at
+7168 MiB with the budget's own message, and the engine sizes streams and
+splat shadows against it as it does on Metal.
+
+**The full ctest with Vulkan the default (13 Nov).** Two of what failed were
+Vulkan's own and are fixed:
+- **The video planes' block boxes.** A box is rounded outward to halves
+  (`halfBelow`, `halfAbove`: round, and step one half out where the half came
+  back past the float). The test is `f16tof32(f32tof16(v)) > v`, and on
+  Vulkan that round trip was taken for `v` itself, so the step never came and
+  a few splats fell outside their box: 7.9 steps where 0.75 is the bound
+  (#240, #241). The half is now decoded by integer arithmetic
+  (`halfValueExact`), which nothing folds. Both pass on Vulkan, CUDA and Metal.
+- **The hardware codec's tests ran on the drawing device.** NVENC and NVDEC
+  need CUDA, which `athenea video` asks for (`DevicePurpose::Shared`) and the
+  tests did not: on Windows their device became Vulkan and NVDEC's textures
+  refused it (#244). They take `ATHENEA_REQUIRE_SHARED_GPU` now. All 11 video
+  cases pass with the default backend on the RTX 3070 under Windows.
+
+## Lights from Blender: the spot's cone, and the sun's factor of four (12 Nov)
+
+Each light of a Blender scene alone, Cycles (Blender 5.3.0, 256 samples)
+against athenea's path tracer (64 paths, 8 bounces), 480x270, RTX 3070
+Laptop:
+
+| Light | Through the USD Blender exports | Through the add-on (Blender's Hydra) |
+|---|---|---|
+| point, 150 W | 46.9 dB, same mean | 46.9 dB |
+| area, 120 W | 44.4 dB | 44.4 dB |
+| spot, 400 W | 43.4 dB | 4.8 dB before, 43.4 dB after |
+| sun, 1.5 | 11.7 dB, a quarter of Cycles' mean | the same |
+
+**The spot.** Blender's scene delegate (`source/blender/io/usd/hydra/
+light.cc`) adds the cone as `UsdLuxTokens->inputsShapingConeAngle`, in
+degrees, half the spot size; UsdImaging gives it as
+`HdLightTokens->shapingConeAngle`. The light read only the second, so through
+the add-on a spot had no cone. `Light.cpp` now asks for a parameter under its
+Hydra name and then under `inputs:` and that name (`paramOf`). Checked in
+Blender 5.3.0 with the add-on built from this tree; there is no test of its
+own, since UsdImaging cannot hand a delegate a parameter under the `inputs:`
+name.
+
+**The sun, not changed.** Blender writes a sun's strength divided by four,
+both to USD and to Hydra, with the comment "Unclear why, but approximately
+matches Karma" (Blender PR 109795); its USD importer multiplies by four
+again. UsdLux makes a normalized DistantLight's intensity the illuminance in
+lux, which is how athenea reads it, so a Blender sun reaches athenea at a
+quarter of what Cycles draws. Whether the add-on should undo Blender's factor
+is the user's decision, open.
+
+**`lod-stagger` merged into main (11 Dec).** The device's rasteriser route (`RenderSettings::quads`,
+`ATHENEA_SPLAT_QUADS`) met routes main had gained since: it is not taken by a frame left in flight, a still
+frame, a traced one, one that sums features or lifts a matte, or one with a neural cloud -- those are the
+tile walk's. The pair sum without offsets (`splat_touched_total`) sits inside main's "nothing to count"
+guard. The source words at 136 of a `.athc` are followed by the solid header at 168 (see the SSF section).

@@ -5,6 +5,7 @@
 #include "athenea/technique/SplatShadows.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include "athenea/gpu/CommandBatch.h"
 #include "athenea/gpu/Device.h"
@@ -2272,11 +2273,56 @@ float3 refractInto(float3 wi, float3 n, float ior) {
 /// (`kFlagInside`) and a reflection stays in the glass. A back face of
 /// anything else, a room seen from inside its walls, is a surface like any
 /// other: the closed furnace is one, and counted its bounces free.
+)"
+R"(
+/// WHETHER A SURFACE ONLY REFLECTS: no lobe of its stack passes light
+/// through (a glass's that is not reflection alone, translucency, a hair's
+/// fibre). Only of such a surface is the triangle's own side the side light
+/// comes from and leaves to.
+bool reflectsOnly(__constref Shaded sh) {
+    for (uint k = 0; k < sh.stack.count; ++k) {
+        const Lobe lobe = sh.stack.lobes[k];
+        if (!any(lobe.weight > float3(0.0))) {
+            continue;
+        }
+        if ((lobe.kind == kLobeDielectric && lobe.scatter != kScatterReflect) || lobe.kind == kLobeTranslucent ||
+            lobe.kind == kLobeHair) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A DIRECTION ON THE TRIANGLE'S OTHER SIDE from the eye, off a surface that
+/// only reflects. A normal map tilts the shading normal off the triangle's,
+/// and a lobe built about it reflects into directions under the triangle
+/// itself; a ray left that way crossed the surface, and from inside a closed
+/// mesh met its inner walls and the sky beyond: energy every bounce added
+/// (a normal-mapped sphere at 2.8 where the raster and Cycles read 0.6).
+/// Such a direction carries nothing, as Cycles' reflection check has it. A
+/// bake's point is a gaussian's, with no triangle, and keeps its own rule.
+bool underTriangle(__constref Shaded sh, float3 wi) {
+    return !kBake && dot(sh.geometricNormal, sh.geometricNormal) > 0.25 && reflectsOnly(sh) &&
+           dot(sh.geometricNormal, wi) * dot(sh.geometricNormal, sh.toEye) <= 0.0;
+}
+
+/// The normal a ray leaving the surface keeps clear of: the triangle's,
+/// where only it says which side is outside; the shading normal for a bake's
+/// point and for a surface light crosses.
+float3 leavingNormal(__constref Shaded sh) {
+    return !kBake && dot(sh.geometricNormal, sh.geometricNormal) > 0.25 && reflectsOnly(sh) ? sh.geometricNormal
+                                                                                             : sh.inputs.normalWorld;
+}
+
 bool throughGlass(__constref Shaded sh, float3 wi) {
     const bool crosses = dot(sh.inputs.normalWorld, wi) < 0.0;
     for (uint k = 0; k < sh.stack.count; ++k) {
         const Lobe lobe = sh.stack.lobes[k];
-        if (lobe.kind == kLobeDielectric && any(lobe.weight > float3(0.0)) &&
+        // A dielectric that only reflects (OpenPBR's specular over an
+        // opaque base) is no glass: a reflection under a normal map's tilted
+        // normal was taken for a crossing and left on the triangle's far
+        // side, inside a closed mesh.
+        if (lobe.kind == kLobeDielectric && lobe.scatter != kScatterReflect && any(lobe.weight > float3(0.0)) &&
             (crosses || (lobe.flags & kFlagInside) != 0)) {
             return true;
         }
@@ -2360,7 +2406,7 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
         return float3(0.0);
     }
     const float3 f = stackEval(sh.stack, sh.toEye, ls.wi);
-    if (!any(f > float3(0.0))) {
+    if (!any(f > float3(0.0)) || underTriangle(sh, ls.wi)) {
         return float3(0.0);
     }
     // What stands between this point and the light, as the light's ShadowAPI
@@ -2372,10 +2418,10 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
     // channel at a time: lerp(full shadow, none, through).
     float3 tint = float3(1.0);
     if ((light.flags & kLightShadow) != 0) {
-        float3 through = pathShadow(sh.inputs.positionWorld, sh.inputs.normalWorld, ls.wi, ls.distance,
+        float3 through = pathShadow(sh.inputs.positionWorld, leavingNormal(sh), ls.wi, ls.distance,
                                     light.shadowCategory, mask);
         if (kSplatShadows && any(through > float3(0.0))) {
-            through *= splatVisibility(sh.inputs.positionWorld, sh.inputs.normalWorld, ls.wi, ls.distance);
+            through *= splatVisibility(sh.inputs.positionWorld, leavingNormal(sh), ls.wi, ls.distance);
         }
         tint = lerp(shadowTint(light, 0.0, ls.distance), float3(1.0), saturate(through));
         if (!any(tint > float3(0.0))) {
@@ -3381,6 +3427,10 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
     R"(            if (!pathGoesOn(bounce - crossed, crossed, cur, ms.wi)) {
                 break;
             }
+            // A reflection under the triangle (underTriangle) goes nowhere.
+            if (!through && underTriangle(cur, ms.wi)) {
+                break;
+            }
             // BELOW THE FLAT SURFACE IS THE RELIEF. A raised gaussian is
             // shaded as the relief faces, and a direction its tilt opens
             // under the flat mesh would meet that mesh from above, lit, a
@@ -3417,7 +3467,11 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
             if (crossing) {
                 o = leaveSurface(p, cur.geometricNormal, ms.wi, margin);
             } else {
-                const float3 away = dot(n, ms.wi) < 0.0 ? -n : n;
+                // Clear of the triangle, where it says which side is out:
+                // along a tilted shading normal the origin could start on
+                // the far side of it.
+                const float3 clear = leavingNormal(cur);
+                const float3 away = dot(clear, ms.wi) < 0.0 ? -clear : clear;
                 o = p + (away + ms.wi) * margin;
             }
             d = ms.wi;
@@ -4074,8 +4128,18 @@ Result<void> PathTracer::setPrograms(const MaterialPrograms& programs, bool grou
         desc.hitGroups = {{"nearest", "pathNearestHit", "", ""}, {"shadow", "", "pathShadowAnyHit", ""}};
         desc.maxRecursion = 1;
         desc.payloadBytes = 64;
+        // OptiX compiles the pipeline from the PTX on the CPU, and the path
+        // tracer's with a bake and every material is megabytes of it: the
+        // first time on a machine took 750 s and 15 GB on Windows (QA21),
+        // in silence, and it is cached after (27 s). Said before, timed after.
+        log::info("path tracer: building its ray tracing pipeline ({}); the first time a set of materials is seen "
+                  "this takes minutes, and it is cached after",
+                  name);
+        const auto started = std::chrono::steady_clock::now();
         auto rays = gpu::RayTracingKernel::create(*library_, desc);
         if (!rays) return std::move(rays).error();
+        log::info("path tracer: pipeline built in {:.1f} s",
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
         rayKernel_.emplace(std::move(*rays));
         kernel_.reset();
     } else {

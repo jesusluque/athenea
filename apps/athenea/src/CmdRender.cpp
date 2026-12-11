@@ -22,6 +22,7 @@
 #include "athenea/lod/Lod.h"
 #include "athenea/lod/Athc.h"
 #include "athenea/lod/Athz.h"
+#include "athenea/render/Framing.h"
 #include "athenea/render/GaussianRayTracer.h"
 #include "athenea/render/PointRasterizer.h"
 #include "athenea/render/ReferenceRenderer.h"
@@ -35,6 +36,10 @@ struct RenderOptions {
     std::vector<std::string> splats;
     std::vector<std::string> points;
     float                    lod = 0.0F;   ///< px a merged cell may span; 0 draws the splats
+    float                    lodDissolve = 1.0F;   ///< the cut staggered: each cell at lod * this^(h - 1/2)
+    float                    lodMorph = 0.0F;      ///< the cut morphed: toward the parent within this many thresholds
+    float                    lodThin = 0.0F;       ///< the splats thinned within this many thresholds (a budgeted cut's)
+    uint32_t                 lodBudget = 0;        ///< the most gaussians a frame's cut draws (0: no limit)
     uint64_t                 streamBudget = 0;   ///< .athc: splats on the device at once; 0 reads it whole
     std::string              technique = "raster";    ///< raster | rt | rt-hw | rt-bvh | reference | reference-rt
     std::string              pointRoute = "raster";   ///< raster | discs
@@ -210,16 +215,60 @@ int run(const RenderOptions& options, bool bench) {
     }
 
     const auto d = [](float v) { return static_cast<double>(v); };
-    const render::Vec3 centre{(d(all.min[0]) + d(all.max[0])) * 0.5, (d(all.min[1]) + d(all.max[1])) * 0.5,
-                              (d(all.min[2]) + d(all.max[2])) * 0.5};
-    const double extent = std::max({d(all.max[0]) - d(all.min[0]), d(all.max[1]) - d(all.min[1]),
-                                    d(all.max[2]) - d(all.min[2])});
+    // FRAMED BY THE CLOUDS' CORE WHERE OUTLIERS RULE THE BOX: the box of
+    // their central 96% on each axis (render::coreBounds, on the device),
+    // where the whole box is over four times its size -- a capture's few
+    // splats thousands of units out made the scene a dot (botanics.sog).
+    // Otherwise the whole box, as before: the core of a garden crops it. A
+    // .athc and points frame by their whole box.
+    scene::Bounds framed = all;
+    if (!clouds.empty() && athcClouds.empty() && pools.empty() && pointClouds.empty()) {
+        scene::Bounds core;
+        bool first = true;
+        for (const auto& cloud : clouds) {
+            auto one = render::coreBounds(library, *cloud);
+            if (!one) {
+                return cli::report(one.error());
+            }
+            for (size_t k = 0; k < 3; ++k) {
+                core.min[k] = first ? one->min[k] : std::min(core.min[k], one->min[k]);
+                core.max[k] = first ? one->max[k] : std::max(core.max[k], one->max[k]);
+            }
+            first = false;
+        }
+        const auto largest = [&](const scene::Bounds& b) {
+            return std::max({d(b.max[0]) - d(b.min[0]), d(b.max[1]) - d(b.min[1]), d(b.max[2]) - d(b.min[2])});
+        };
+        if (largest(all) > 4.0 * largest(core)) {
+            framed = core;
+        }
+    }
+    const render::Vec3 centre{(d(framed.min[0]) + d(framed.max[0])) * 0.5, (d(framed.min[1]) + d(framed.max[1])) * 0.5,
+                              (d(framed.min[2]) + d(framed.max[2])) * 0.5};
+    const double extent = std::max({d(framed.max[0]) - d(framed.min[0]), d(framed.max[1]) - d(framed.min[1]),
+                                    d(framed.max[2]) - d(framed.min[2])});
     const render::Vec3 target = vec(options.target, model.point(centre));
     const render::Vec3 eye =
         vec(options.eye, target + render::Vec3{0.0, 0.0, std::max(extent, 1e-3) * 1.2});
     render::Camera camera = render::Camera::lookingAt(eye, target, vec(options.up, {0, 1, 0}));
     camera.lens.focal = options.focal;
     camera.lens.nearZ = options.nearZ;
+    // The far plane past the whole cloud from wherever the eye is: a capture
+    // with a few splats thousands of units out (a .sog's sky) put the framed
+    // eye beyond the fixed 10000 and drew nothing at all.
+    {
+        const render::Vec3 lo = model.point({d(all.min[0]), d(all.min[1]), d(all.min[2])});
+        const render::Vec3 hi = model.point({d(all.max[0]), d(all.max[1]), d(all.max[2])});
+        const double across = std::sqrt((hi.x - lo.x) * (hi.x - lo.x) + (hi.y - lo.y) * (hi.y - lo.y) +
+                                        (hi.z - lo.z) * (hi.z - lo.z));
+        const render::Vec3 middle = model.point({(d(all.min[0]) + d(all.max[0])) * 0.5,
+                                                 (d(all.min[1]) + d(all.max[1])) * 0.5,
+                                                 (d(all.min[2]) + d(all.max[2])) * 0.5});
+        const double toMiddle = std::sqrt((eye.x - middle.x) * (eye.x - middle.x) +
+                                          (eye.y - middle.y) * (eye.y - middle.y) +
+                                          (eye.z - middle.z) * (eye.z - middle.z));
+        camera.lens.farZ = std::max(camera.lens.farZ, toMiddle + across);
+    }
 
     auto rasterizer = render::TileRasterizer::create(library);
     if (!rasterizer) {
@@ -337,14 +386,14 @@ int run(const RenderOptions& options, bool bench) {
         std::printf("levels of detail built in %.1f ms\n",
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         for (size_t k = 0; k < lodClouds.size(); ++k) {
-            lodInstances.push_back({&lodClouds[k], model, {}, std::nullopt});
+            lodInstances.push_back({&lodClouds[k], model, {}, std::nullopt, options.lodDissolve, options.lodMorph, options.lodThin});
         }
         for (const auto& cloud : athcClouds) {
-            lodInstances.push_back({cloud.get(), model, {}, std::nullopt});
+            lodInstances.push_back({cloud.get(), model, {}, std::nullopt, options.lodDissolve, options.lodMorph, options.lodThin});
         }
         poolOf.assign(lodInstances.size(), nullptr);
         for (const auto& pool : pools) {
-            lodInstances.push_back({&pool->cloud(), model, {}, std::nullopt});
+            lodInstances.push_back({&pool->cloud(), model, {}, std::nullopt, options.lodDissolve, options.lodMorph, options.lodThin});
             poolOf.push_back(pool.get());
         }
     }
@@ -368,6 +417,7 @@ int run(const RenderOptions& options, bool bench) {
         const auto start = std::chrono::steady_clock::now();
         for (int round = 0;; ++round) {
             std::vector<lod::CutStats> cutStats;
+            cutter->setBudget(options.lodBudget);
             auto selected = cutter->select(render::projectionFor(camera, width, height), lodInstances, options.lod,
                                            &cutStats);
             auto placed = selected ? feed(cutStats, true) : Result<uint32_t>(selected.error());
@@ -398,6 +448,7 @@ int run(const RenderOptions& options, bool bench) {
         std::vector<lod::CutStats> cutStats;
         if (cutter) {
             const auto start = std::chrono::steady_clock::now();
+            cutter->setBudget(options.lodBudget);
             auto selected = cutter->select(render::projectionFor(camera, width, height), lodInstances, options.lod,
                                            &cutStats);
             if (!selected) {
@@ -490,6 +541,17 @@ void addOptions(CLI::App* cmd, RenderOptions& o) {
     cmd->add_option("--near", o.nearZ, "near clipping distance");
     cmd->add_option("--degree", o.degree, "harmonic degree cap 0..3");
     cmd->add_option("--lod", o.lod, "levels of detail: pixels a merged cell may span (0: off)");
+    cmd->add_option("--lod-dissolve", o.lodDissolve,
+                    "levels of detail: each merged cell switches at --lod times this to the power h - 1/2, h hashed from the cell, spreading the cut's edge over a band (1: one threshold)")
+        ->check(CLI::Range(1.0F, 16.0F));
+    cmd->add_option("--lod-morph", o.lodMorph,
+                    "levels of detail: a gaussian drawn toward its parent as the parent's cell nears its threshold, fully at it, from this many thresholds (0: no morph)")
+        ->check(CLI::Range(0.0F, 16.0F));
+    cmd->add_option("--lod-thin", o.lodThin,
+                    "levels of detail, with --lod-budget: a finest cell's splats drawn in part while it spans under this many thresholds, down to a thirty-second where it is drawn merged (0: every splat)")
+        ->check(CLI::Range(0.0F, 64.0F));
+    cmd->add_option("--lod-budget", o.lodBudget,
+                    "levels of detail: the most gaussians a frame draws; over it the cut goes coarser until it fits (0: no limit)");
     cmd->add_option("--stream-budget", o.streamBudget,
                     ".athc: splats kept on the device, loaded as the view wants them (0: read whole)");
     cmd->add_flag("--no-antialias", o.noAntialias, "no Mip-Splatting 2D filter compensation");

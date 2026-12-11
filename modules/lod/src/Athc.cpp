@@ -117,9 +117,19 @@ struct ExtraHeader {
 };
 static_assert(sizeof(ExtraHeader) == 32);
 constexpr uint64_t kExtraHeaderAt = sizeof(FileHeader);
+/// After the extra header's place, whether or not it is there: what the
+/// cloud's source said of itself that no block carries. Page 0's padding was
+/// always zeros, which is "unsaid", so every file written before reads as it
+/// did and every reader that does not know these words skips them -- no flag
+/// bit, which an older reader would refuse.
+struct SourceWords {
+    uint32_t antialiased;     // 0 unsaid, 1 fitted without the Mip-Splatting filter, 2 with it (SPZ's flag)
+    uint32_t pad[7];
+};
+static_assert(sizeof(SourceWords) == 32);
+constexpr uint64_t kSourceAt = kExtraHeaderAt + sizeof(ExtraHeader);
 /// After the extra header's place (whether or not bit 4, 5 or 6 put one
-/// there) and the 32 bytes of source words every file keeps at 136
-/// (docs/formats.md), where bit 7 is set: the solid layer's counts and where
+/// there) and the source words above, where bit 7 is set: the solid layer's counts and where
 /// it is.
 /// Blobs are 32 bytes (a float4 position and weight, then 4 words of shape),
 /// anchors 16 (common/packing.slang's packSolidBlob and packAnchor); the
@@ -135,8 +145,7 @@ struct SolidHeader {
     uint64_t anchorsAt;     // page-aligned: anchors[anchors]
 };
 static_assert(sizeof(SolidHeader) == 40);
-constexpr uint64_t kSourceWordsBytes = 32;   // at 136: what the source said of itself
-constexpr uint64_t kSolidHeaderAt = kExtraHeaderAt + sizeof(ExtraHeader) + kSourceWordsBytes;
+constexpr uint64_t kSolidHeaderAt = kSourceAt + sizeof(SourceWords);
 static_assert(kSolidHeaderAt == 168);
 static_assert(kSolidHeaderAt + sizeof(SolidHeader) <= kPage, "the solid header lies in page 0, before the level table");
 /// 2: a blob carries its normal, one packNormal word after its shape (the
@@ -199,6 +208,7 @@ struct Layout {
     FileHeader              header{};
     ExtraHeader             extra{};
     SolidHeader             solid{};   ///< zero where bit 7 is clear
+    SourceWords             source{};
     std::vector<LevelEntry> levels;
     std::vector<ChunkEntry> chunks;
 };
@@ -235,6 +245,10 @@ Result<Layout> parse(const platform::MappedFile& file, const std::filesystem::pa
             ((h.flags & kHasCurvature) != 0) != (x.curvatureWords == 1) || x.curvatureWords > 1) {
             return bad(path, "inconsistent extra header");
         }
+    }
+    std::memcpy(&layout.source, bytes.data() + kSourceAt, sizeof layout.source);
+    if (layout.source.antialiased > 2) {
+        return bad(path, "source antialiasing " + std::to_string(layout.source.antialiased) + ", this reads 0 to 2");
     }
     if ((h.flags & ~kKnownFlags) != 0) {
         std::string bits;
@@ -386,6 +400,7 @@ ChunkFormat formatOf(const Layout& layout) {
     f.normals = keepsNormals(h);
     f.emission = keepsEmission(h);
     f.linear = (h.flags & kLinear) != 0;
+    f.antialiased = layout.source.antialiased == 0 ? int8_t{-1} : int8_t(layout.source.antialiased == 2 ? 1 : 0);
     f.pbrWords = x.pbrWords;
     f.lobesWords = x.lobesWords;
     f.transferCount = x.transferCount;
@@ -419,6 +434,9 @@ scene::GpuSplats splatsLike(const ChunkFormat& f, const scene::Bounds& bounds, c
     s.restPerColour = f.restPerColour;
     s.shWords = f.shWords;
     s.linear = f.linear;
+    if (f.antialiased >= 0) {
+        s.antialiased = f.antialiased != 0;
+    }
     s.bounds = bounds;
     return s;
 }
@@ -430,11 +448,8 @@ scene::Bounds boundsOf(const FileHeader& h) {
     return b;
 }
 
-scene::GpuSplats splatsLike(const FileHeader& h, const ExtraHeader& x, const std::filesystem::path& path) {
-    Layout layout;
-    layout.header = h;
-    layout.extra = x;
-    return splatsLike(formatOf(layout), boundsOf(h), path.filename().string());
+scene::GpuSplats splatsLike(const Layout& layout, const std::filesystem::path& path) {
+    return splatsLike(formatOf(layout), boundsOf(layout.header), path.filename().string());
 }
 
 /// The cloud but its chunks: header fields, levels and starts on the device.
@@ -451,7 +466,7 @@ Result<LodCloud> cloudOf(gpu::Device& device, const platform::MappedFile& file, 
         const Block b = blockAt(base + e.offset, e.groups, h.shWords, keepsNormals(h), keepsEmission(h), layout.extra);
         LodLevel level;
         level.level = e.level;
-        level.gaussians = splatsLike(h, layout.extra, path);
+        level.gaussians = splatsLike(layout, path);
         level.gaussians.count = e.groups;
         level.gaussians.declared = e.groups;
         auto p = deviceBuffer(device, e.groups, 16, "athc.level", b.positions);
@@ -766,6 +781,12 @@ Result<void> writeAthc(gpu::Device& device, const LodCloud& cloud, const std::fi
     if ((h.flags & kExtraFlags) != 0) {
         put(&x, sizeof x);
     }
+    SourceWords source{};
+    if (cloud.splats.antialiased.has_value()) {
+        source.antialiased = *cloud.splats.antialiased ? 2u : 1u;
+    }
+    padTo(kSourceAt);
+    put(&source, sizeof source);
     if (solid.present()) {
         padTo(kSolidHeaderAt);
         put(&sh, sizeof sh);
