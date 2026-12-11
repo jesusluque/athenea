@@ -50,6 +50,10 @@ whole `ctest` has not been run on the merged tree with each backend.
   an opacity floor so they survive the cull, and each took a tenth of what
   was behind; they take their own opacity's share now (a pane before a dark
   room: 43% of the path trace's brightness to 66%).
+- **A glass sheet reflects at its own index.** In a cloud whose only glass is
+  sheets, a sheet's reflection was scaled as if its index were 1.5: a pane at
+  1.16 reflected an eighth of what it should (the same pane: 66% of the path
+  trace's brightness to 94%; `sheet_glass_draws_whole` passes).
 - **`athenea render` frames a capture by its core.** Where a cloud's few far
   outliers make its box over four times the box of its central 96 %, the
   default camera frames that core (sorted on the device): botanics.sog and

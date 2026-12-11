@@ -1064,15 +1064,22 @@ public float3 splatPolish(SplatSurface s, float nDotV) {
 /// At the sheet's own index, as the conversion gave it its opacity
 /// (m2sGlassCovers): held to 1.5 at least, a headlight's cover at 1.15 was
 /// given 0.0097 of opacity and a gain of 25 where it needs 205, and every
-/// sheet under 1.5 reflected that much too little. 1.5 only where no index
-/// was kept.
+/// sheet under 1.5 reflected that much too little.
+///
+/// THE INDEX IS THE ONE THE REFLECTION IS WORKED OUT WITH: the gaussian's own
+/// specular index (`s.lobes.specularIor`, 1.5 where the cloud carries no
+/// layers), which is what the polish, the lamps' lobe and the conversion's
+/// opacity all take. It was the cloud's index (`s.ior`), which only a SOLID
+/// glass gives a cloud (mesh2splat's `glassIor`): a cloud whose only glass is
+/// sheets has none, so its sheets took 1.5 -- a pane at 1.16 a gain of 25
+/// against a polish of 0.0053, an eighth of its reflection, where the
+/// Corvette's windshield, in a cloud with solid glass beside it, was right
+/// (`sheet_glass_draws_whole`).
 public float thinWallGain(SplatSurface s) {
     if (!s.thinWalled) {
         return 1.0;
     }
-    const float index = s.ior > 1.0 ? s.ior : 1.5;
-    const float r = (index - 1.0) / (index + 1.0);
-    return 1.0 / max(r * r, 1.0e-3);
+    return 1.0 / max(dielectricF0(s.lobes.specularIor), 1.0e-3);
 }
 
 /// How much of the body is not a thin wall's transmission, which is the blend's.
