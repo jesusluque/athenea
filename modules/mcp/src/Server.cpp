@@ -21,6 +21,7 @@ using nlohmann::json;
 constexpr int kParseError = -32700;
 constexpr int kInvalidRequest = -32600;
 constexpr int kMethodNotFound = -32601;
+constexpr int kInvalidParams = -32602;
 
 /// Revisions this server understands. A client asking for one of these is
 /// answered in its own version; anything else is answered in ours, which the
@@ -96,9 +97,21 @@ std::optional<std::string> Server::handle(std::string_view message) {
     }
     const std::string method = methodField->get<std::string>();
     const json params = request.value("params", json::object());
+    // Every method here takes its params by name. Anything else (an array,
+    // null) is the request's failure, not the server's: a value() on it
+    // throws, and nothing above this catches it, so the process would end
+    // and take the open stage and the device with it.
+    if (!params.is_object()) {
+        return isNotification ? std::nullopt
+                              : std::optional(rpcError(id, kInvalidParams, "'params' is not an object").dump());
+    }
 
     if (method == "initialize") {
-        const std::string asked = params.value("protocolVersion", std::string(kPreferredProtocolVersion));
+        // A version that is not a string is one nobody implements: answered in ours.
+        const auto version = params.find("protocolVersion");
+        const std::string asked = version != params.end() && version->is_string()
+                                      ? version->get<std::string>()
+                                      : std::string(kPreferredProtocolVersion);
         const bool known = std::find(std::begin(kKnownProtocolVersions), std::end(kKnownProtocolVersions), asked) !=
                            std::end(kKnownProtocolVersions);
         impl_->initialised = true;
@@ -126,6 +139,9 @@ std::optional<std::string> Server::handle(std::string_view message) {
         return rpcResult(id, impl_->toolList()).dump();
     }
     if (method == "tools/call") {
+        if (params.contains("name") && !params["name"].is_string()) {
+            return rpcError(id, kInvalidParams, "'name' is not a string").dump();
+        }
         const std::string name = params.value("name", std::string{});
         const json args = params.value("arguments", json::object());
         return rpcResult(id, impl_->callTool(name, args)).dump();

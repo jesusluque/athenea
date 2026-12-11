@@ -4713,10 +4713,13 @@ in the client's version and in ours where the client asks for one nobody
 implements; a notification is answered with silence, since the first message
 a client sends is one and answering it is a violation; the listing carries a
 schema for every tool; an unknown tool is a result with `isError` while an
-unknown *method* is a JSON-RPC error; a message that is not JSON is -32700.
-With a GPU: a stage written by the test opens, renders at 96x64, and the
-answer carries a PNG (checked by its signature through the base64) and a pick
-that names `/Square`.
+unknown *method* is a JSON-RPC error; a message that is not JSON is -32700;
+params that are not an object, or a tool's name that is not a string, are
+-32602 rather than the JSON library's exception ending the process, and a
+protocol version that is not a string is answered in ours. With a GPU: a
+stage written by the test opens, renders at 96x64, and the answer carries a
+PNG (checked by its signature through the base64) and a pick that names
+`/Square`.
 
 ## A note on WebGPU
 

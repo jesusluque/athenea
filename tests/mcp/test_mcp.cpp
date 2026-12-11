@@ -107,6 +107,38 @@ TEST_CASE("the server handshakes, lists its tools and refuses what it has not", 
     CHECK(json::parse(*garbage)["error"]["code"] == -32700);
 }
 
+TEST_CASE("params of the wrong shape are the request's failure, not the server's", "[mcp]") {
+    // Each of these ended the process on the JSON library's exception, and the
+    // open stage and the device with it.
+    mcp::Server server;
+    for (const json& params : {json::array({"render"}), json(nullptr), json("render")}) {
+        const json bad = ask(server, json{{"jsonrpc", "2.0"}, {"id", 4}, {"method", "tools/call"}, {"params", params}});
+        CHECK(bad["id"] == 4);
+        CHECK(bad["error"]["code"] == -32602);
+    }
+    const json named = ask(server, json{{"jsonrpc", "2.0"},
+                                        {"id", 5},
+                                        {"method", "tools/call"},
+                                        {"params", {{"name", 5}, {"arguments", json::object()}}}});
+    CHECK(named["error"]["code"] == -32602);
+    CHECK(named["error"]["message"].get<std::string>().find("name") != std::string::npos);
+
+    // A notification with them is still answered with silence.
+    CHECK_FALSE(server.handle(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":[1]})").has_value());
+
+    // A protocol version that is not a string is one nobody implements:
+    // answered in ours, as an unknown one is.
+    const json hello = ask(server, json{{"jsonrpc", "2.0"},
+                                        {"id", 6},
+                                        {"method", "initialize"},
+                                        {"params", {{"protocolVersion", 20250618}}}});
+    CHECK(hello["result"]["protocolVersion"] == std::string(mcp::kPreferredProtocolVersion));
+
+    // And the server is still there to answer.
+    const json pong = ask(server, json{{"jsonrpc", "2.0"}, {"id", 7}, {"method", "ping"}});
+    CHECK(pong.contains("result"));
+}
+
 TEST_CASE("a tool that wants a stage says so, and says why one will not open", "[mcp]") {
     mcp::Server server;
     const json none = call(server, "render", json::object());
