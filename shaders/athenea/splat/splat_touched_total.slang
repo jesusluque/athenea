@@ -4,7 +4,7 @@
 // splat gave with an offset a splat nobody read; here a thread sums a run of
 // 64 and adds it to the total, cleared before.
 module splat_touched_total;
-import frame;
+import athenea.splat.frame;
 
 StructuredBuffer<uint>      tilesTouched;
 RWStructuredBuffer<uint>    total;

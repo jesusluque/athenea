@@ -19,7 +19,7 @@
 //   athzPageInfo    per page: the box of its positions in f16 rounded
 //                   outwards, the error of its level, the page it depends on.
 module athz_encode;
-import athz_common;
+import athenea.lod.athz_common;
 
 struct AthzParams {
     uint  shWords;

@@ -29,7 +29,7 @@ import athenea.common.packing;
 import athenea.common.sh;
 import athenea.common.color;
 import athenea.splat.frame;
-import web_list;
+import athenea.web.web_list;
 
 /// The highest degree of harmonics this pipeline evaluates: a WGSL `override`
 /// (a Metal function constant), set when the pipeline is made, so a device

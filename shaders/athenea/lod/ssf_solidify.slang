@@ -44,8 +44,8 @@
 module ssf_solidify;
 import athenea.common.packing;
 import athenea.common.morton;
-import lod_common;
-import ssf_field;
+import athenea.lod.lod_common;
+import athenea.lod.ssf_field;
 
 struct SsfSolidifyParams {
     uint  count;          ///< gaussians, or blobs

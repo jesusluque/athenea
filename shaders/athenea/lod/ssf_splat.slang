@@ -11,7 +11,7 @@
 //               that gaussian -- its position and shape too
 module ssf_splat;
 import athenea.common.packing;
-import ssf_field;
+import athenea.lod.ssf_field;
 
 struct SsfSplatParams {
     uint  count;

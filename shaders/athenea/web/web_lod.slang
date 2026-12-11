@@ -13,7 +13,7 @@
 //                  the projection walks (web_list.slang).
 module web_lod;
 import athenea.lod.lod_common;
-import web_list;
+import athenea.web.web_list;
 
 StructuredBuffer<uint>     order;
 StructuredBuffer<float4>   srcPositions;

@@ -13,7 +13,7 @@
 // lobe are the tile route's.
 module splat_quads;
 import athenea.common.color;
-import frame;
+import athenea.splat.frame;
 
 ConstantBuffer<FrameParams> params;   // count: visible splats
 

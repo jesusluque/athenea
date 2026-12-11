@@ -5,7 +5,7 @@
 // binds one buffer for its records and one for their parents -- Metal gives a
 // kernel 31 buffers.
 module athz_interleave;
-import athz_common;
+import athenea.lod.athz_common;
 
 struct InterleaveParams {
     uint shWords;

@@ -11,7 +11,7 @@
 //   ssfFieldEval   (grad F, F) at each point
 module ssf_grid;
 import athenea.common.morton;
-import ssf_field;
+import athenea.lod.ssf_field;
 
 struct SsfGridParams {
     uint  count;   ///< blobs, or points for ssfFieldEval
