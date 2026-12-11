@@ -92,6 +92,10 @@ render::Camera cameraOf(const bridge::RingRecord& r) {
 // --- the system's side ---------------------------------------------------------------
 
 TEST_CASE("handles another process fetches by a token, over Mach and over a socket", "[bridge][platform]") {
+#ifdef _WIN32
+    // Windows duplicates a handle into the other process; it has no server to ask (Platform.h).
+    SKIP("no handle server on Windows");
+#endif
     for (const platform::HandleTransport transport : {platform::HandleTransport::Native, platform::HandleTransport::Socket}) {
         auto server = platform::HandleServer::create("athenea.test", transport);
         if (!server) FAIL(server.error().toString());

@@ -1403,6 +1403,10 @@ struct Shaded {
     float3         geometricNormal;   // world, unit: the triangle's own, which a ray leaving it leaves by (leaveSurface)
 };
 
+/// A bit of Shaded::rowFlags no material row has: the vertex's lobes only
+/// reflect (reflectsOnly), found once where the vertex is shaded.
+static const uint kShadedReflectsOnly = 0x80000000u;
+
 /// A shading state copied with its stack as far as that holds lobes (copyStack).
 void copyShaded(inout Shaded to, __constref Shaded from) {
     copyStack(to.stack, from.stack);
@@ -1446,7 +1450,9 @@ void shadeSurface(uint2 pixel, __constref Surface s, bool emissionOnly, bool eye
     out.stack.emission = emission;
     out.coverage = (m.flags & (kMaterialCutout | kMaterialTransparent)) != 0;
     out.transparent = (m.flags & kMaterialTransparent) != 0;
-    out.rowFlags = m.flags;
+    // And whether its lobes only reflect (kShadedReflectsOnly), asked here
+    // once a vertex and read where a ray leaves it.
+    out.rowFlags = m.flags | (reflectsOnly(out) ? kShadedReflectsOnly : 0u);
     out.toEye = normalize(out.inputs.viewPosition - out.inputs.positionWorld);
     out.depth = s.depth;
     out.valid = true;
@@ -1897,7 +1903,7 @@ static const float kEmissiveShareMost = 0.9;
 /// Power alone gave a bulb's filament, 3.7 cm2 of a 40 m floor's stage under
 /// a sun, one choice in six hundred: the floor under it read the filament
 /// through the material's rays alone, a firefly a pixel. 0 where nothing
-/// emits or the frame has media. Every density that carries the share takes
+/// emits; by power alone where the frame has media. Every density that carries the share takes
 /// it at the point that chose, so the weights still sum to one.
 float emissiveShare(float3 p) {
     // Without MIS the material's rays gather emission at full weight, so
@@ -1915,7 +1921,12 @@ float emissiveShare(float3 p) {
     }
     // The box and the reach are the flat table's words: where the tree's
     // triangles stand with no table bound, the share is by power, as it was.
-    if (emissiveOn == 0) {
+    // And in a frame with media, where the branch that brought the box took
+    // no emitter at all and main samples them from a collision: with the
+    // box's arithmetic in it the volumes' kernel on Metal drew every medium
+    // wrong, emitters or none (a glow of 1 read 0.88, and a frame differed
+    // from itself), so there the share stays by power too.
+    if (kVolumes || emissiveOn == 0) {
         return emitted / (emitted + lit);
     }
     const float3 toBox = p - float3(emissiveWord(4), emissiveWord(5), emissiveWord(6));
@@ -2301,17 +2312,28 @@ bool reflectsOnly(__constref Shaded sh) {
 /// (a normal-mapped sphere at 2.8 where the raster and Cycles read 0.6).
 /// Such a direction carries nothing, as Cycles' reflection check has it. A
 /// bake's point is a gaussian's, with no triangle, and keeps its own rule.
-bool underTriangle(__constref Shaded sh, float3 wi) {
-    return !kBake && dot(sh.geometricNormal, sh.geometricNormal) > 0.25 && reflectsOnly(sh) &&
-           dot(sh.geometricNormal, wi) * dot(sh.geometricNormal, sh.toEye) <= 0.0;
+///
+/// `sided` is triangleSided's answer for the vertex. reflectsOnly's walk of
+/// the lobes is made once, where the vertex is shaded (kShadedReflectsOnly):
+/// inlined at each of these uses, with the medium's own code, it was more
+/// than a Metal thread held, and the volumes' kernel drew a frame that
+/// differed from itself (8 codes at p99, a tenth of the pixels).
+bool underTriangle(__constref Shaded sh, bool sided, float3 wi) {
+    return sided && dot(sh.geometricNormal, wi) * dot(sh.geometricNormal, sh.toEye) <= 0.0;
+}
+
+/// Whether the triangle's own side is the side light comes from and leaves
+/// to: a surface with a triangle (not a bake's point) that only reflects.
+bool triangleSided(__constref Shaded sh) {
+    return !kBake && (sh.rowFlags & kShadedReflectsOnly) != 0u &&
+           dot(sh.geometricNormal, sh.geometricNormal) > 0.25;
 }
 
 /// The normal a ray leaving the surface keeps clear of: the triangle's,
 /// where only it says which side is outside; the shading normal for a bake's
 /// point and for a surface light crosses.
-float3 leavingNormal(__constref Shaded sh) {
-    return !kBake && dot(sh.geometricNormal, sh.geometricNormal) > 0.25 && reflectsOnly(sh) ? sh.geometricNormal
-                                                                                             : sh.inputs.normalWorld;
+float3 leavingNormal(__constref Shaded sh, bool sided) {
+    return sided ? sh.geometricNormal : sh.inputs.normalWorld;
 }
 
 bool throughGlass(__constref Shaded sh, float3 wi) {
@@ -2406,7 +2428,11 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
         return float3(0.0);
     }
     const float3 f = stackEval(sh.stack, sh.toEye, ls.wi);
-    if (!any(f > float3(0.0)) || underTriangle(sh, ls.wi)) {
+    if (!any(f > float3(0.0))) {
+        return float3(0.0);
+    }
+    const bool sided = triangleSided(sh);
+    if (underTriangle(sh, sided, ls.wi)) {
         return float3(0.0);
     }
     // What stands between this point and the light, as the light's ShadowAPI
@@ -2418,10 +2444,10 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
     // channel at a time: lerp(full shadow, none, through).
     float3 tint = float3(1.0);
     if ((light.flags & kLightShadow) != 0) {
-        float3 through = pathShadow(sh.inputs.positionWorld, leavingNormal(sh), ls.wi, ls.distance,
+        float3 through = pathShadow(sh.inputs.positionWorld, leavingNormal(sh, sided), ls.wi, ls.distance,
                                     light.shadowCategory, mask);
         if (kSplatShadows && any(through > float3(0.0))) {
-            through *= splatVisibility(sh.inputs.positionWorld, leavingNormal(sh), ls.wi, ls.distance);
+            through *= splatVisibility(sh.inputs.positionWorld, leavingNormal(sh, sided), ls.wi, ls.distance);
         }
         tint = lerp(shadowTint(light, 0.0, ls.distance), float3(1.0), saturate(through));
         if (!any(tint > float3(0.0))) {
@@ -3428,7 +3454,8 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
                 break;
             }
             // A reflection under the triangle (underTriangle) goes nowhere.
-            if (!through && underTriangle(cur, ms.wi)) {
+            const bool sided = triangleSided(cur);
+            if (!through && underTriangle(cur, sided, ms.wi)) {
                 break;
             }
             // BELOW THE FLAT SURFACE IS THE RELIEF. A raised gaussian is
@@ -3470,7 +3497,7 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
                 // Clear of the triangle, where it says which side is out:
                 // along a tilted shading normal the origin could start on
                 // the far side of it.
-                const float3 clear = leavingNormal(cur);
+                const float3 clear = leavingNormal(cur, sided);
                 const float3 away = dot(clear, ms.wi) < 0.0 ? -clear : clear;
                 o = p + (away + ms.wi) * margin;
             }

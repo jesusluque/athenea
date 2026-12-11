@@ -31798,3 +31798,20 @@ merged `splatBlend` asks for 21 storage buffers (11 on the branch) and 21512 byt
 Dawn on the machine the merge was made on, and the `*-webgpu` presets were not built for the same reason.
 `radixBlockHistogram` keeps main's early return for an empty tile, before its barriers; Naga accepts it and
 Tint's uniformity analysis has not seen it.
+
+**The eleven branches merged, tested whole on Metal (11 Dec): two things the path tracer's kernel of a frame
+with media would not take.** Both showed as media drawn wrong on Metal with no error -- a frame that differs
+from itself between two renders, a glowing medium of 1 reading 0.88 -- in tests that pass on main and on each
+branch alone, and neither changes what `scripts/kernel-memory.py` reads of the kernel (7564 bytes either way),
+so what the device's compiler does with it is not known.
+- `flexo-glass`'s share of next event estimation by distance (`emissiveShare`: the emitters' box, the lights'
+  reach). With its arithmetic in the volumes' kernel nine media tests failed, emitters in the scene or none.
+  In a frame with media the share stays by power, as main had it; the branch itself took no emitter there.
+  Frames without media take the share by distance.
+- `lod-stagger`'s `reflectsOnly`, asked at five places of a vertex (a light's sample, its shadow, the next
+  ray). It is asked once, where the vertex is shaded, and kept as a bit of `Shaded::rowFlags`
+  (`kShadedReflectsOnly`); "a path traced frame through a medium is the same frame from two renderers" then
+  reads 0 floats differing again, where 623 497 did.
+
+`shader_imports_whole` named ten bare imports the branches brought (athz, ssf, lod-stagger, webgpu); they
+name their modules whole now. The bridge's handle-server test skips on Windows, which has no such server.
