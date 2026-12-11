@@ -804,6 +804,49 @@ and it wants the mean over 75% -- so something else still darkens the pane
 dome of radiance one gives it. The Corvette windshield's numbers are not
 measured again here.
 
+### A sheet's reflection is scaled at its own index (11 Dec)
+
+`sheet_glass_draws_whole` had never passed. What darkened the pane was not the blend: the sheet's own
+reflection was an eighth of what it should be.
+
+- **Found.** A sheet's gaussians cover `2R0/(1+R0)` and their reflection is scaled by `1/R0`
+  (`thinWallGain`), so the blend leaves the sheet's reflection whole. The gain took its index from the
+  cloud's (`primvars:athenea:splat:ior`), and each gaussian's own only where the cloud has one. mesh2splat
+  gives a cloud that index from its first SOLID glass (`glassIor`, which leaves sheets out, since a sheet
+  bends nothing): a cloud whose only glass is sheets has none, and its sheets took 1.5 -- a gain of 25. The
+  polish it multiplies is worked out at the gaussian's own specular index, as the conversion's opacity is:
+  at 1.16 a head-on reflectance of 0.0053, so gain times polish was 0.13 where it is 1. A sheet at 1.5 was
+  right by coincidence (the `[glass]` cases, `pane.usda`), and so was the Corvette's windshield, whose cloud
+  has solid glass beside it.
+- **The fix.** The gain is `1 / F0` at `s.lobes.specularIor`, the index the polish, the lamps' lobe and the
+  conversion's opacity all take (1.5 where a cloud carries no layers). One function, both routes
+  (`splat_relight.slang`). A cloud with solid glass draws as it did: its transmitting gaussians' index was
+  already their own.
+- **Measured** (M5 Pro, Metal, 128 x 128, the test's three stages drawn by `athenea stage`, the mesh path
+  traced at 512 paths in passes of 16; means over the frame):
+
+  | | frame mean | of the path trace's | relMSE against it |
+  |---|---|---|---|
+  | the mesh path traced | 0.02468 | | |
+  | the backdrop alone, raster | 0.01530 | 0.620 | 0.00926 |
+  | the sheet, before | 0.01621 | 0.657 | 0.00780 |
+  | the sheet, after | 0.02324 | 0.942 | 0.00178 |
+
+  The backdrop itself agrees between the routes (raster against the path trace without the pane: relMSE
+  1.1e-5, means 0.015296 and 0.015292), so the difference was the sheet's alone: over the middle of the pane
+  its frame read 0.0012 over the backdrop's before and 0.0103 after, where the mesh's reads 0.0117 over it. Fresnel integrated over the test's
+  camera had said as much before anything was drawn: 0.65 of the path trace's mean with the gain at 25, 0.96
+  with it at the sheet's index.
+- **The test's bounds are unchanged** (the mean within a quarter, relMSE under half the backdrop's).
+- **Not done.** What is left, 12 % under the mesh over the middle of the pane, is the polish's fit: a mirror's
+  polish is the split-sum fit between `F0` and one, which at 1.16 and 45 degrees gives 0.0060 where Fresnel
+  is 0.0087 (`ggxEnvDielectricExactAt` is what a coat takes; the polish of every smooth dielectric would
+  change with it, so it is not changed here). The Corvette's windshield was not drawn again: by the code its
+  gain is the same number. A cloud that carries thin walls but no layers and a cloud index other than 1.5
+  now takes 25, the inverse of the 0.04 its polish is worked out with; no such file was measured. The pane
+  as a MESH on the raster route shows the dome where the path trace shows the backdrop (frame mean 0.77
+  against 0.025): the raster's thin-walled mesh without screen-space refraction, not looked into.
+
 ### The splats by the device's rasteriser (`RenderSettings::quads`, `ATHENEA_SPLAT_QUADS`)
 - **Why.** On the town's flight the UE plugin draws the same cut in 6.4 to
   15.6 ms where athenea takes 43 to 66 (same RTX 3070 Laptop, D3D12, 1080p).
