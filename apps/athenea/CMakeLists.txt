@@ -11,6 +11,7 @@ add_executable(athenea
     src/CmdStage.cpp
     src/CmdAthz.cpp
     src/CmdDecimate.cpp
+    src/CmdSolidify.cpp
     src/CmdMigrate.cpp
     src/CmdAofx.cpp
     src/CmdMesh2Splat.cpp

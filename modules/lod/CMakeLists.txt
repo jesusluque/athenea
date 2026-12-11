@@ -5,6 +5,8 @@ athenea_add_module(lod
         src/Athc.cpp
         src/Athz.cpp
         src/SplatStream.cpp
+        src/SolidField.cpp
+        src/Solidify.cpp
     PUBLIC_LIBS
         athenea::core
         athenea::gpu

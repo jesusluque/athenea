@@ -194,11 +194,13 @@ Lo escriben `athenea convert` (§2.4 de `docs/operations.md`) y `writeAthc`
 
 ```
 offset 0      cabecera (104 bytes), y después la cabecera extra (32 bytes) donde está el bit 4, 5 o 6 de los flags,
-              y después las palabras de origen (32 bytes) en el 136, en todos los ficheros
+              y después las palabras de origen (32 bytes) en el 136, en todos los ficheros,
+              y después la cabecera sólida (40 bytes) en el 168 donde está el bit 7 de los flags
 página 1      la tabla de niveles, y después la tabla de chunks
 alineado      los inicios de los grupos del nivel más fino
 alineado      cada nivel, el más grueso primero: un bloque
 alineado      cada chunk, en orden: un bloque
+alineado      con el bit 7 de los flags, la capa sólida: sus blobs y, alineados, sus anchors
 ```
 
 Cada bloque, y la tabla de inicios, empieza en un límite de 4096 bytes, así
@@ -246,6 +248,7 @@ lector de la versión 1 trata `flags` como cero.
 | 4 | 16 | cada bloque lleva el material: pbr y, según la cabecera extra, capas |
 | 5 | 32 | cada bloque lleva un transfer y, según la cabecera extra, direcciones abiertas |
 | 6 | 64 | cada bloque lleva curvatura |
+| 7 | 128 | la nube lleva una capa sólida (SSF): la cabecera sólida, y su sección tras los chunks |
 
 Cualquier otro bit se rechaza.
 
@@ -270,6 +273,22 @@ lector que no las conoce se las salta; ningún bit de flags dice que están.
 |---|---|---|---|
 | 136 | u32 | antialiased | 0 sin decir, 1 ajustada sin el filtro de Mip-Splatting, 2 con él (el flag de SPZ); un lector rechaza cualquier otro valor |
 | 140 | u32 × 7 | pad | cero |
+
+**Cabecera sólida** (en el offset 168, solo donde está el bit 7): los blobs y
+los anchors de la capa sólida (`LodCloud::solid`; las palabras son
+`packSolidBlob` y `packAnchor` de `shaders/athenea/common/packing.slang`). Las
+gaussianas de los bloques son entonces los residuos de la capa.
+
+| Offset | Tipo | Campo | Restricción |
+|---|---|---|---|
+| 168 | u32 | version | 3; un lector rechaza cualquier otra (la 2 tenía la cabecera en el 136 y solo la escribió la rama que la hizo) |
+| 172 | u32 | blobs | > 0 |
+| 176 | u32 | anchors | > 0 |
+| 180 | u32 | blobBytes | 36: un float4 de posición y peso, cuatro palabras de forma, una palabra de normal |
+| 184 | u32 | anchorBytes | 16 |
+| 188 | u32 | pad | cero |
+| 192 | u64 | blobsAt | alineado a página: la posición de cada blob, después cada forma, después cada normal |
+| 200 | u64 | anchorsAt | alineado a página, tras los blobs |
 
 ### 3.3 Tablas
 

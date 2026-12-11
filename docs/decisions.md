@@ -30592,3 +30592,249 @@ the branch's `package.ps1` (a wrapper over `cpack`) and its `package-blender-add
 the per-user package is made with `cpack` itself. Not done: `cmake/InstallRuntime.cmake` copies NVRTC and
 nvJitLink but not CUDA's headers, so the `cpack` package opens a CUDA device only where a CUDA toolkit is
 installed; the `cpack` package and `install.ps1` were not built or run on the merged tree.
+## Solid splats (SSF): a solid layer beside the gaussians (phase 0, 31 Oct)
+
+The aim is to "solidify" a trained gaussian cloud after the fact, without images: the gaussians that
+describe opaque surfaces become **blobs bound to the zero set of a summed scalar field**, and the rest --
+hair, foliage, glass, background -- stays as gaussians, the residual layer. Better surfaces (depth, normal,
+edge) than free gaussians, fewer parameters a primitive (the normal is implicit, the turn has one degree of
+freedom), and a cheap conversion of the assets already there. The primitive itself is published (Fuzzy
+Metaballs, Discretized SDF, GauSDF, Gaussian Wrapping); none of those converts a trained cloud without
+training from images again (the state of the art read on 31 Oct; G²ARD-GS, 2608.05704, distils a trained
+cloud but recovers appearance photometrically and gives plain gaussians), so SSF is a system: the post-hoc
+conversion, a surface-bound codec, levels by moments.
+
+### The field
+
+`F(x) = Σ w_i k(r_i(x)) − τ`, `k(r) = (1 − r²)³` for `r < 1` and 0 past it, `r_i² = (x − μ_i)ᵀ A_i (x − μ_i)`,
+`A_i = R(θ_i) diag(1/a_i², 1/b_i², 1/c²) R(θ_i)ᵀ` in the frame (t₁, t₂, n). A compact polynomial: no `exp`, a
+bounded support, so a blob's neighbours are those whose boxes overlap; the largest `|dk/dr|` is
+`6/√5 (4/5)² ≈ 1.72` (at `r = 1/√5`), so a blob's Lipschitz bound is `1.72 w_i √λmax(A_i)`. The normal is
+`∇F/|∇F|`, analytic, and feeds the path the shading normals (`kHasNormals`) feed. Distance is Taubin's
+`F/|∇F|`, the opacity derived from it. Sharp edges by a smooth minimum whose `k` is the anchor's.
+
+### Decisions (the user's, 31 Oct)
+
+- **Mode A first.** A solid layer is drawn by converting its blobs back to flat gaussians (`ssf2splat`, phase
+  2), so the render stays 3DGS only. A one-hit solid pass (root-finding the zero set a pixel, a G-buffer
+  without a sort) is a new primitive in the render and is deferred until phase 2 has numbers.
+- **Appearance is the TX extras**, carried or derived per blob or anchor and decoded by table or codebook:
+  no network at run time. An anchor's third word is its codebook entry, `kNoAppearance` until there is one.
+- **Metal first**; nothing on the L4 without the user's word.
+
+### Phase 0: the layer in a `.athc`
+
+`lod::SolidLayer` (on `LodCloud::solid`) holds three device buffers: a float4 a blob (position, weight), four
+words a blob (f16 log of the two tangent radii, f16 base colour, θ over π as unorm16 -- a tangent ellipse is
+the same turned by π --, the anchor's index) and four words an anchor (float32 thickness `c` and smooth-min
+`k`, the appearance's entry, flags). `common/packing.slang`'s `packSolidBlob`/`unpackSolidBlob` and
+`packAnchor`/`unpackAnchor` are its only definition. Raw, 32 bytes a blob; the codec of phase 4 is another
+layout.
+
+In the file it is **bit 7** of `flags`, a solid header of forty bytes at byte 136 (after the extra header's
+place, so it never moves with bits 4 to 6) and a section after the chunks. The plan first put a solid
+section in every level and chunk; it is the cloud's as a whole instead, because nothing yet says which
+chunk a blob belongs to -- blobs get their own hierarchy by the same moments (`lod_leaf_moments`,
+`lod_merge_moments`) in phase 4, and `solidify` runs before the `LodBuilder`, whose gaussians are then the
+residuals. The header has its own version for that change. A reader from before bit 7 refuses the file as
+any unknown bit ("unknown flag bits 7"), rather than drawing the residuals alone.
+
+**Checked** (`tests/lod/test_athc_solid.cpp`, `test/ssf_check.slang`): a layer generated on the device from
+a hash of each index -- every field varied -- packs and unpacks to itself (words a repack changes: 0) and
+within the packing's step of what was generated; written into a `.athc` and read back, whole and through a
+`StreamingPool`, it is the same word for word (`countDifferent`: 0 over positions, shapes and anchors), and
+the residual gaussians are unchanged; a file without a layer has no bit 7 and reads with none; a solid header
+of version 2, with blobs past the end or under the blocks, is refused saying so (the header lies in page 0,
+asserted at compile time); bit 7 without the extras leaves the extra header's place zero; a flag bit past 7 is refused naming it.
+
+**Not done:** `solidify` and `ssf2splat` (phase 2, as AOFX bundles with subcommands, the `mesh2splat`
+pattern); the field and its checks (phase 1, neighbours from the Morton cells); the codec and levels
+(phase 4).
+
+### Phase 1: the field and its oracles
+
+`lod::SolidField` evaluates F and its analytic gradient at points on the device
+(`lod/ssf_field.slang`, `lod/ssf_grid.slang`). **Neighbours from the Morton cells**, as `lod_morton` orders a
+cloud: the blobs' centres are given 30-bit codes over the layer's bounds widened by the largest support
+radius, sorted (`RadixSort`), and the level is the finest whose cells are at least that radius wide, so a
+point's blobs are in its cell and the 26 around it, each a run of the sorted codes found by binary search.
+No hash, no lists, and nothing read back: the bounds, the radius and the level are made by kernels into
+`gridInfo`, which the evaluation reads. The compact support is what makes this exact: past every reachable
+blob, F is `-tau` to the bit.
+
+**A blob's frame needs its normal**, which the layer does not store. `build` takes it as a buffer of
+`packNormal` words, derived; where it comes from (the conversion of phase 2 has each gaussian's
+thin axis; a layer on its own would take it from its neighbours) is phase 2's to say. The tangent frame is
+Duff et al.'s basis of that normal (2017), turned by θ.
+
+**Checked** (`tests/lod/test_ssf_field.cpp`, `test/ssf_field_check.slang`), on two layers made on the device
+-- 4000 blobs on a unit sphere (Fibonacci) and 9600 on a cube's faces (40 a face's edge), tangent half-axes
+0.06, thickness 0.05, τ 0.5 -- and 32768 probes within the blobs' supports, on Metal:
+
+| Check | Sphere | Cube |
+|---|---|---|
+| (a) analytic gradient against the fourth-order central difference (step 2⁻¹¹), relative error over max(\|∇F\|, w/10c) | 0 over 1e-3 of 22823; worst 2.4e-4 | 0 of 20228; worst 3.2e-4 |
+| the grid's field against the sum over every blob | 0 of 32768; worst 0 | 0 of 32768; worst 1e-6 |
+| (d) F is -τ exactly and ∇F zero where no blob reaches (inside the closed layer, outside its bounds) | 0 of 16384 | 0 of 16384 |
+
+(b) one blob alone (a 0.08 × 0.03 × 0.02 ellipsoid, turned): on 4096 directions F is within 2e-4 w of zero
+on its ellipsoid scaled by `sqrt(1 - (τ/w)^(1/3))`, positive inside it, negative between it and the support,
+and -τ exactly past it. (c) the smooth minimum, at k 0, 0.01, 0.2 and 1 over 16384 samples each: symmetric to
+the bit, the plain minimum where |a - b| ≥ k, its derivative the differences', continuous across |a - b| = k,
+and never more than k/4 below the minimum.
+
+What was learnt: a second-order difference is no oracle here -- it truncates by h² F⁽³⁾/6, a few 1e-3 of the
+gradient at c = 0.05 for any step float32 allows -- and neither is any stencil that crosses the edge of a
+support, where k is C2 only. Probes whose stencil may cross one are set apart, by a bound (|r - 1| over the
+largest inverse half-axis): a third of them on both layers, since a probe sees some ten blobs. Of the rest,
+none is off.
+
+**On CUDA** (Windows, an RTX 3070, the release preset): the same checks pass, and the whole lod suite with
+them (21 cases). The gradient's worst is 1.3e-4 on the sphere and 3.6e-4 on the cube (of 22808 and 20228
+probes tested), the grid's 1e-6 on both; every other count is the same as on Metal.
+
+**Not done:** smooth-min between anchors in the field itself (the function and its check are here; anchors
+that meet at an edge come with phase 2).
+
+### Phase 2a: a cloud solidified, and drawn again (Mode A)
+
+The user's decisions (31 Oct): `solidify` runs **in the engine** (`lod::Solidifier`, subcommands in
+`apps/athenea` as `decimate`), not as an AOFX bundle -- a bundle sees images only, and would have had to
+carry the field, the Morton grid and the sort again without the checks of phase 1; each blob's **normal is
+stored** for now (a `packNormal` word; phase 4 measures whether it can be derived and dropped); Mode A
+carries a TX cloud's appearance by **the gaussian each blob came from** (`solidSource`) until the anchors'
+codebook exists.
+
+**The pipeline** (`lod/ssf_solidify.slang`), every count read back and nothing else:
+
+1. Each gaussian a candidate blob: its two larger scales the tangent radii (times `radiusScale`, 2), its
+   thin axis the normal (signed by the shading normal where there is one), θ the larger axis's turn in the
+   normal's frame, its DC the colour. A candidate if opaque (≥ 0.5), flat (thin ≤ 0.25 of middle) and not
+   glass (`lodKeptApart`). One anchor, its thickness half the candidates' mean middle radius.
+2. Coherence: a blob whose neighbours' normals do not agree -- weighted mean |n_i · n_j| under 0.9, or
+   fewer than two neighbours -- goes back to the residuals. In doubt, residual.
+3. Weights, ridge, normals -- see below.
+4. Of two blobs nearer than a quarter of their radius whose normals agree, one: the other stays absorbed.
+
+**The plan's "projection to the isosurface" was ill-posed, and is replaced.** A sheet of blobs centred on
+a surface has the field's maximum on the sheet, so F = 0 is two sheets at ±δ, δ = c √(1 − (τ/C)^(1/3))
+where the field on the sheet is C; at the centres the gradient vanishes and "move to the zero set" has no
+direction. And C follows the sampling's density, so δ would too: an uneven sampling would draw a bumpy
+surface. So: **each blob's weight is scaled until the field at its centre is C = 1** (a partition of unity
+over the sheet; three rounds), which puts the zero set at the same δ everywhere; **each centre moves along
+its normal to the field's ridge** (Newton on the derivative along the normal, steps at most c/2) -- what a
+noisy capture's surface scatters about; and **each normal becomes the field's gradient on the outer zero
+set**, signed as it was.
+
+**Mode A** (`lod/ssf_splat.slang`, `Solidifier::toSplats`): each blob a flat gaussian -- its tangent radii
+over `radiusScale`, a thin axis of a tenth of the smaller, its frame, its colour, its source's opacity,
+harmonics and shading normal -- then the residuals as they were, one cloud.
+
+**Checked** (`tests/lod/test_solidify.cpp`, `test/ssf_solidify_check.slang`) on 12000 flat gaussians on a
+unit sphere, 1500 round ones in a shell round it and 300 flat ones alone and turned anyhow, on Metal:
+
+| | |
+|---|---|
+| candidates / absorbed / blobs / residuals | 12300 / 12000 (87.0 % of all, 100 % of the sphere) / 12000 / 1800 |
+| blobs from the sphere; residuals not from it | 12000 of 12000; 1800 of 1800 (every round and every loose one) |
+| blobs off the sphere by more than 2e-3 (worst) | 0 (1.7e-4) |
+| normals off the radius by more than 2.6° / 10° | 22 (0.18 %) / 0: the gradient ripples a little between blobs |
+| Mode A against the cloud, two views, 320 × 240 | p99 2 and 1 of 255, max 84 and 83: the silhouette, where the thin axis differs (a tenth against the input's twentieth) |
+| time, **debug build, indicative only** (the Mac in use by other sessions, load 2.8–5.6) | solidify 37 ms for 13800; a frame at 320 × 240, median of 5: original 6.9 and 6.8 ms, Mode A 5.9 and 6.2 ms |
+| size a primitive, raw | a blob 32 B + 4 B of stored normal = 36 B (+ 4 B of source index while Mode A carries TX by it), against a gaussian's 32 B + harmonics (4 B at degree 0, as here; 96 B at 3) + its extras; on a TX cloud the transfer dominates both, which this layer does not touch yet |
+
+The release timings and sizes that count are phase 2b's, on the pawn.
+
+**The solid header is version 2**: a blob carries its normal, one `packNormal` word after its shape (36 B a
+blob in the file); version 1, which had none, was written by this branch's tests alone and is refused.
+
+**Two faces of a thin piece** (a pawn's base, a car's panel) lie nearer than a blob reaches, their normals
+apart. The weights, the ridge and the normals read the field of the blobs facing a blob's own way alone
+(`fieldFacing`), and a merge needs normals of one sign. Checked on a plate of two 60 × 60 faces a quarter of
+a blob's reach apart: all 7200 absorbed, 7200 blobs (none merged across), none off its face by a tenth of the
+gap, no normal inside the plate off its face's by 2.6°. What a field summed over both faces draws (Mode B)
+is not settled by this.
+
+### Phase 2b: the pawn
+
+`athenea solidify` on the example pawn (release build, Metal, M5 Pro, 768 × 768 from `/World/Cam`; the Mac
+in use by other sessions, load 3–7). Its clouds are cuts of merge trees at 0.25 px, every node drawn (see the
+next section: first measured as their `lodSize`-1 nodes alone, wrongly). The reference is the same nodes
+written plain by the same writer (`solidify --flat-max 0`, absorbing nothing): it draws the original stage
+to the bit (122 dB, no pixel apart), so Mode A against it is Mode A against the original.
+
+| | body | head (glass) | both |
+|---|---|---|---|
+| gaussians | 1323433 | 292056 | 1615489 |
+| candidates / absorbed | 1323432 / 1316513 (99.5 %) | 0 / 0 | 1316513 (81.5 %) |
+| blobs (after merging) / residuals | 1315385 / 6920 | 0 / 292056 | |
+| read / solidify (device, waited for) / write (USD) | 2.1 s / 0.65–3.1 s / 55–57 s | 1.3 s / 0.19 s / 16 s | |
+
+The solidify step's time varied fourfold between two runs with other sessions' jobs on the machine; the
+write -- a USD crate of 680 MB, gathered arrays read back -- is the time that counts, and is the CPU's.
+
+| Frame, median of 29 | ms |
+|---|---|
+| the original stage | 45.8 |
+| its nodes written plain | 45.0 |
+| Mode A | 43.9 |
+
+Mode A against the original: display PSNR **49.1 dB**, SSIM 0.998, relMSE 1.4e-4, 8-bit p99 3, max 70 (6226
+pixels over 2, along the body's edges and the base's rim).
+
+Sizes: the original files 698.4 + 154.0 MB; the nodes written plain 682.3 + 150.6 MB (515 B a gaussian of the
+body, TX included); Mode A 681.8 + 150.6 MB.
+
+**Against the phase's closing criterion** (≥ 70 % absorbed, ≥ 35 dB against the original, ≤ 50 % of the
+equivalent SPZ): absorbed and quality are met -- 81.5 % of all (99.5 % of the opaque body, none of the
+glass, as it must be), 49.1 dB. **Size is not, and could not be in this phase.** A raw blob is 36 B against a
+packed gaussian's 32 B of geometry, and on this TX cloud the geometry is 32 of 515 B a gaussian: the
+transfer, its open directions, the material and the harmonics are the rest, and Mode A carries them
+unchanged from each blob's source. What SSF saves is the codec of phase 4 (positions along the surface,
+radii and θ in 4–5 bits) and the appearance moved to the anchors' codebook; this phase shows that the layer
+holds the picture, not that it is smaller. The plan says to write this down before Mode B; it is.
+
+**The Corvette's grille, a cheap test** (`pieces/close/close_5120`: F_Grill, Chrome_Part_Grill and Front_Logo,
+404092 gaussians, a plain cloud converted on 12 Oct -- before the car's v8.2 rebake of the 14th, so not the
+car's current cloud), 1280 × 720 from its stage's `/CloseCam`, the same machine and load (2.8–4.1):
+
+| | |
+|---|---|
+| candidates / absorbed / blobs / residuals | 404092 / 331655 (82.1 %) / 327507 / 72437 |
+| read / solidify / write | 0.89 s / 0.34 s / 25 s |
+| frame, median of 29: original / written plain / Mode A | 18.5 / 17.4 / 14.3 ms (within this machine's noise under load) |
+| written plain against the original | 122.5 dB |
+| Mode A against the original | 46.7 dB, SSIM 0.9987, 8-bit p99 3 (the logo's metal edges and the grille's) |
+| sizes | 215.0 MB original, 214.7 written plain, 212.6 Mode A (−1.1 %) |
+
+The hood and the door, in 3–4 GB panels of whole trees, wait for a `--part` that keeps one part's gaussians
+before uploading the rest.
+
+### A cut of a merge tree is not a tree (found on the pawn, 31 Oct)
+
+`decimate --cut-*` wrote its cuts into a copy of the tree's stage, and the copy kept the tree's
+`primvars:athenea:splat:lodTree` and its arrays. In a cut, a merge stands **in place of** leaves the file
+does not hold; but `uploadParticleField` (athenea convert, solidify) saw the flag and kept the gaussians of
+`lodSize` 1 alone -- dropping the merges and leaving holes: on the example pawn's glass head 57328 of 292056
+nodes, standing for ~115 k leaves, and the body likewise (its 1.32 M nodes read as 867 k). Hydra does not
+read the flag and drew every node, so only the paths through `uploadParticleField` were wrong.
+
+- `writeDecimatedStage` makes the copy say what was written: where the gaussians are not a tree, the flag is
+  removed rather than inherited.
+- `uploadParticleField` asks whether a field marked a tree is one (`usd/tree_leaves.slang`'s `treeWhole`, three
+  counters): in a tree its roots -- a node whose parent is itself or not in the file -- stand for every leaf
+  once, so their sizes sum to the leaves, and every link goes up to a larger node. A cut's links are the
+  tree's indices: its "roots" stand for leaves it does not hold, or its links point to smaller nodes. A field
+  that is not a tree is read as it is, every node, with a warning -- not refused, so the cuts already written
+  (the example pawn's among them) still open.
+- Checked (`tests/usd/test_tree_leaves.cpp`): a linked tree is read as its 6 leaves; a cut whose links all
+  point past it, and a small cut whose links all fall inside it and are wrong, are read whole (8); a copy of
+  a tree's stage that is not a tree does not carry the flag.
+
+On the pawn the nodes written plain now draw the original stage to the bit (122 dB; 38.1 dB before).
+
+**Merged into main (11 Dec).** The solid header stood at offset 136 of a `.athc`'s page 0, right after the
+extra header's place -- where main's format (`docs/formats.md`, and the code on the `lod-stagger` branch)
+keeps the 32 bytes of source words in every file. It is at 168 now, after them, and the solid layer's
+version is 3: a file the branch wrote (version 2, the header at 136) reads zeros at 168 and is refused by
+its version, and has to be written again. `docs/formats.md` gains flag bit 7 and the header's table.

@@ -187,11 +187,13 @@ chunk by `StreamingPool` (`modules/lod/include/athenea/lod/Athc.h`).
 
 ```
 offset 0      header (104 bytes), then the extra header (32 bytes) where flag bit 4, 5 or 6 is set,
-              then the source words (32 bytes) at 136 in every file
+              then the source words (32 bytes) at 136 in every file,
+              then the solid header (40 bytes) at 168 where flag bit 7 is set
 page 1        the level table, then the chunk table
 aligned       the finest level's group starts
 aligned       each level, coarsest first: one block
 aligned       each chunk, in order: one block
+aligned       with flag bit 7, the solid layer: its blobs, then, aligned, its anchors
 ```
 
 Every block, and the start table, starts on a 4096-byte boundary, so a
@@ -239,6 +241,7 @@ of version 1 treats `flags` as zero.
 | 4 | 16 | every block carries the material: pbr and, per the extra header, lobes |
 | 5 | 32 | every block carries a transfer and, per the extra header, open directions |
 | 6 | 64 | every block carries curvature |
+| 7 | 128 | the cloud carries a solid layer (SSF): the solid header, and its section after the chunks |
 
 Any other bit is refused.
 
@@ -263,6 +266,22 @@ skips them; no flag bit says they are there.
 |---|---|---|---|
 | 136 | u32 | antialiased | 0 unsaid, 1 fitted without the Mip-Splatting filter, 2 with it (SPZ's flag); a reader refuses anything else |
 | 140 | u32 × 7 | pad | zero |
+
+**Solid header** (at offset 168, only where bit 7 is set): the solid layer's
+blobs and anchors (`LodCloud::solid`; the words are `packSolidBlob` and
+`packAnchor` of `shaders/athenea/common/packing.slang`). The blocks' gaussians
+are then the layer's residuals.
+
+| Offset | Type | Field | Constraint |
+|---|---|---|---|
+| 168 | u32 | version | 3; a reader refuses any other (2 had the header at 136 and was written only by the branch that made it) |
+| 172 | u32 | blobs | > 0 |
+| 176 | u32 | anchors | > 0 |
+| 180 | u32 | blobBytes | 36: a float4 position and weight, four words of shape, a normal word |
+| 184 | u32 | anchorBytes | 16 |
+| 188 | u32 | pad | zero |
+| 192 | u64 | blobsAt | page aligned: every blob's position, then every shape, then every normal |
+| 200 | u64 | anchorsAt | page aligned, after the blobs |
 
 ### 3.3 Tables
 
