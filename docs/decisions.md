@@ -13647,6 +13647,16 @@ The paint, the rubber and the glass balls do not move (their polish was already 
   per-pixel polish and the ramp (`SplatSlope`) the same cloud reads 0.453: 0.053 of the gap is the trim's
   highlight drawn sharp over a band wider than the trim; the other 0.036 was not attributed (the TX bake's mean
   is 4% over the first's). Mending it is the conversion's: a gaussian no wider than the tube.
+- **The whole gate after the change** (`tx_gate_corvette`, 68 min, the path traced frame the one the merged
+  tree's run left): it still fails, by two materials where it failed by three. Brushed_steel and Metal_rough
+  pass; Chrome fails as above; and **Metal_Rough_Black fails where it passed, 0.3605 to 0.6545 against the
+  first's 0.3690**. It covers 67 pixels of the frame (0.00013 of it), its mean went towards the frame's (red 0.090
+  to 0.109, the frame's 0.132) and the mesh's own raster reads 0.256 there, so the error is
+  where the light falls within those pixels, not its amount; which gaussians was not looked at. The other
+  materials that moved, all inside the gate: Corvette_Logo 0.858 to 0.909 (first 0.923, 160 pixels),
+  Glass_Tinted 0.053 to 0.068 (first 1.487), Glass_Headlight 2.136 to 2.204 (first 2.149), Callipers 0.0183
+  to 0.0192, Light 0.0122 to 0.0109, Tire_rubber 0.0068 to 0.0062; the paints, the rims, the plastics and
+  the interior do not move.
 - A lamp's bounce (`splatLightBounce`) asked the lobe's cells and the field for every polish already and still
   does, a tube's included.
 - `METAL_LEVEL_WAITS_ON_TX` in `check_sampled.py` stays set: the brass and the copper now pass the full rule
