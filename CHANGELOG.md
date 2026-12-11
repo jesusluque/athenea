@@ -40,6 +40,12 @@ whole `ctest` has not been run on the merged tree with each backend.
   before the denoiser on a flat Sponza with its lamps; on the textured one,
   32 paths, 16 to 28 dB before it and 32 to 34 after, for a twentieth more
   time at eight bounces). For 2 to 16 lights, with no light tree and no medium.
+- **A bridge to another process**: `render_subscribe` hands each frame's AOVs
+  over where they lie on the device (shared memory, Metal shared events as
+  fences), `camera_set` queues cameras with their PTP instants and frames are
+  drawn from the pose at their own instant, and live pages may come from the
+  other process's device; a steady subscription frame waits for the device 0
+  times.
 
 ## 0.5.0 — 2026-11-08
 

@@ -481,6 +481,20 @@ public:
     /// values summed (render::RenderSettings::displayBlend), rather than in
     /// linear light (`athenea:splatBlend`).
     void setSplatDisplayBlend(bool display);
+    /// `athenea:frameInFlight`: the splat rasteriser reads no count back in
+    /// the middle of a frame (render::RenderSettings::waitForCounts off): its
+    /// sorts are sized on the device. The image is the same; what a frame
+    /// says it counted is a frame or two late. Render thread.
+    void setFrameInFlight(bool inFlight) { frameInFlight_.store(inFlight); }
+    /// The last splat frame in flight's totals on the device and the pairs
+    /// its buffers held (render::TileRasterizer::frameTotals); null before
+    /// one. The render thread.
+    [[nodiscard]] const gpu::Buffer* splatFrameTotals() const noexcept {
+        return rasterizer_.has_value() && rasterizer_->frameTotals().valid() ? &rasterizer_->frameTotals() : nullptr;
+    }
+    [[nodiscard]] uint32_t splatPairCapacity() const noexcept {
+        return rasterizer_.has_value() ? rasterizer_->drawnPairCapacity() : 0;
+    }
     /// THE NEXT RASTERISED FRAME FLATTENS RATHER THAN DRAWS (`athenea
     /// flatten`, render/Flatten.h): `request` is filled with a record set a
     /// relit TX cloud, and `flattenedPrims` says whose each instance was.
@@ -946,6 +960,7 @@ private:
     };
     std::map<pxr::SdfPath, LightEntry>        lights_;
     float                                     lightSceneRadius_ = 1.0F;   ///< the scene's reach, for domes' and suns' power
+    bool                                      lightRadiusMeasured_ = false;   ///< once, before frames in flight keep it
     uint64_t                                  lightRadiusGeneration_ = ~uint64_t{0};
     uint64_t                                  lightRadiusRevision_ = ~uint64_t{0};
     std::map<pxr::SdfPath, VolumeArrays>      volumes_;
@@ -1021,6 +1036,7 @@ private:
     std::atomic<uint32_t>                     meshAntialias_{0};
     std::atomic<bool>                         transferIndirect_{true};
     std::atomic<bool>                         displayBlend_{false};
+    std::atomic<bool>                         frameInFlight_{false};
     render::SplatFlatten*                     flattenRequest_ = nullptr;
     std::vector<std::string>                  flattenedPrims_;
     /// How many times a cloud's arrays were uploaded: once a cloud, unless
