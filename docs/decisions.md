@@ -838,6 +838,8 @@ reflection was an eighth of what it should be.
   camera had said as much before anything was drawn: 0.65 of the path trace's mean with the gain at 25, 0.96
   with it at the sheet's index.
 - **The test's bounds are unchanged** (the mean within a quarter, relMSE under half the backdrop's).
+- **Tests** (Metal, release, 11 Dec): `ctest -R "sheet|glass|thin wall|lobe" -LE slow`, 73 of 73 pass,
+  `sheet_glass_draws_whole` among them and none skipped. The whole suite was not run.
 - **Not done.** What is left, 12 % under the mesh over the middle of the pane, is the polish's fit: a mirror's
   polish is the split-sum fit between `F0` and one, which at 1.16 and 45 degrees gives 0.0060 where Fresnel
   is 0.0087 (`ggxEnvDielectricExactAt` is what a coat takes; the polish of every smooth dielectric would
