@@ -615,6 +615,7 @@ athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # la es
 | `--repaint` | `discover`, `shoot` | fracción | `0` | una superficie que la escena tiene a la profundidad del frame y cuyo color se aparta del del frame en más de esta fracción del más brillante de los dos se retira y se vuelve a crear desde el frame; `0` conserva una superficie solo por su profundidad. Los colores comparados son medias sobre cinco píxeles por cinco de cada uno, para que el borde de un dibujo no sea un cambio. Para un stage que se mueve: es lo que retira el pie de algo que rodó, donde el suelo de detrás queda dentro de `--tolerance`. `0.3` queda por encima de lo que una escena descubierta se aparta de su propio frame; rehace un 8% de una vista quieta en cada frame, y algo pulido o de vidrio todo el tiempo, pues lo que esos muestran es del ojo |
 | `--refine` | `discover` | razón | `1.5` | una superficie que la escena tiene con gaussianas más de tantas veces más anchas que el disco que esta mirada crearía ahí -- encontrada de lejos, vista ahora de cerca -- se retira y se vuelve a crear, más fina; `0` conserva una superficie por gruesa que sea |
 | `--spread` | `discover` | píxeles | `1` | la desviación típica de una gaussiana, en píxeles a su propia profundidad; la mitad en el borde de una superficie. Más ancha cierra los huecos entre gaussianas, pinta más allá de las siluetas y queda más blanda desde una cámara que no tomó ninguna mirada: `1` es donde las vistas que ninguna mirada tomó quedan más cerca, `1.3` donde el propio frame de una mirada vuelve más parecido |
+| `--fall` | `discover` | coseno, de 0 a 1 | `0` | por encima de 0, un disco se estira a lo largo de la dirección en que su superficie cae respecto al ojo, uno partido por el coseno entre la normal de la superficie y el ojo y como mucho uno partido por este valor, y conserva `--spread` a lo ancho: una superficie vista de refilón queda cerrada desde el ojo de la propia mirada. `0`: un disco redondo de como mucho 1,41 veces `--spread`. `0.05` es un disco hasta veinte veces más largo que ancho |
 | `--name`, `--up-axis`, `--meters-per-unit`, `--source`, `--licence` | `discover` | | | los de la escena, como los de `add` |
 | `--threshold` | `look` | píxeles | `0.05` | cuánto da una gaussiana al frame para contar como vista: su peso de blend sumado sobre sus píxeles |
 | `--compare` | `render` | flag | off | de las dos maneras: los latentes contra los harmonics (las medidas de `athenea compare`) y el tiempo de un frame con cada uno, el menor de doce |
@@ -688,6 +689,55 @@ dice entonces `a file did not come and was asked for again`, y `a file asked for
 page to try again`, y lo dibujado sigue dibujado. `window.__player.reading()`
 lista lo que se está leyendo, para quien pregunte por qué una carga no
 avanza.
+
+### 2.3.6 `athenea panorama-frames` — una panorámica con profundidad, como los fotogramas que toma un descubrimiento
+
+Una panorámica tomada desde un punto no tiene profundidad. La toma de dos
+panorámicas dibujadas desde el mismo punto con `athenea stage --equirect`: la de
+un proxy (geometría simple ajustada a lo que muestra la imagen) donde el proxy
+explica el píxel, y la de la escena (una captura) en el resto. El resultado se
+escribe como seis fotogramas cuadrados de 90 grados con sus vistas, de los que
+`neural-scene discover --views` hace una gaussiana por píxel.
+
+```sh
+athenea stage proxy.usda --equirect 4096 --equirect-face 2048 --eye 0 0 0 --target 0 0 -1 -o proxy.exr
+athenea stage capture.usda --equirect 4096 --equirect-face 2048 --eye 0 0 0 --target 0 0 -1 -o capture.exr
+athenea panorama-frames picture.exr --srgb --proxy proxy.exr --scene capture.exr \
+    --labels labels.exr --palette palette.txt --prims prims.txt -o frames
+athenea neural-scene discover scene --views frames/views.txt --frames frames --focal 12.288 --fall 0.05 --spread 0.7
+```
+
+| Opción | Valor | Por defecto | Qué fija |
+|---|---|---|---|
+| `panorama` | ruta | obligatoria | la imagen: un EXR equirrectangular con `R`, `G` y `B`, el doble de ancho que de alto, dispuesto como lo escribe `--equirect` (longitud 0 en la columna central, mirando hacia -z, y arriba) |
+| `-o` | directorio | obligatorio | dónde se escriben los fotogramas |
+| `--srgb` | flag | desactivado | los valores de la imagen son códigos de pantalla, y se pasan a lineal |
+| `--scene` | ruta | — | la panorámica de la escena desde el mismo punto: su `Z` |
+| `--proxy` | ruta | — | la panorámica del proxy desde el mismo punto: su `Z`, su `id` y los nombres de los ids (`athenea/idManifest`). Pide `--prims` |
+| `--prims` | ruta | — | un fichero de texto, un prim por línea: `PRIMPATH exact|near LABEL...`. Las etiquetas son índices en `--palette`, contados desde 0, como mucho 32. Un prim que no figura no explica nada; uno que la panorámica no muestra se avisa y se salta |
+| `--labels` | ruta | — | las etiquetas de la imagen: un EXR del tamaño de la panorámica pintado con los colores de la paleta. Sin él un prim explica todos los píxeles que cubre |
+| `--palette` | ruta | — | los colores de las etiquetas, `R G B` por línea en los valores de la propia imagen de etiquetas; la etiqueta de un píxel es la más cercana |
+| `--tolerance` | proporción | `0.06` | la profundidad de un prim `near` se toma donde está dentro de esta proporción de la de la escena |
+| `--face` | píxeles | el ancho de la panorámica / 4 | el lado de los fotogramas |
+| `--eye` | x y z | `0 0 0` | desde dónde se tomó la panorámica, escrito en `views.txt`; la orientación es la de la propia panorámica |
+| `--also` | `NAME=IMAGE.exr`, repetible | — | los mismos seis fotogramas con los colores de esa imagen, sin cambiar, sobre la misma profundidad, en `NAME/`: un mapa de la misma panorámica (color base, roughness) hecho gaussianas píxel a píxel con las de la imagen |
+
+La profundidad de un píxel es la del proxy donde el prim que muestra ahí es
+`exact` y acepta la etiqueta del píxel, o es `near`, la acepta y está dentro de
+`--tolerance` de la escena; la de la escena en otro caso; y la del proxy de
+nuevo donde la escena no dibujó nada. `exact` es para un prim ajustado a la
+silueta de la propia imagen, que una captura puede haber aplanado; `near` para
+las superficies grandes que una captura recoge bien.
+
+El directorio contiene `laid.exr` (la panorámica: `R`, `G`, `B` lineales, `Z` la
+distancia a lo largo del rayo, `label`, y `code`: 0 nada, 1 exact, 2 near, 3 las
+profundidades separadas, 4 una etiqueta que el prim no acepta, 5 sin proxy), los
+fotogramas `front`, `right`, `back`, `left`, `up`, `down` `.exr` (`R`, `G`, `B`,
+`Z` la profundidad de vista) y `views.txt`. Imprime, una etiqueta por fila,
+cuántos píxeles tomaron cada código y la proporción que tomó la profundidad del
+proxy. La profundidad de un fotograma se interpola entre los cuatro píxeles de
+la panorámica donde están a menos de un 2% entre sí, y es la del píxel más
+cercano donde no.
 
 ### 2.4 `athenea convert` — un fichero de splats a USD, o a un `.athc` o un `.athz`
 

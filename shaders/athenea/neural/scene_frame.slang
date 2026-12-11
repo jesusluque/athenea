@@ -40,6 +40,11 @@ struct FrameParams {
     /// that this look is finer: the same place, held by coarser gaussians -- which are not gone but
     /// refined, and stay the scene's from far (scene_discover.slang's discoverCut).
     uint only;
+    /// ALONG THE FALL: over 0, a disc is stretched along the way its surface falls from the eye, by one
+    /// over the cosine between them and no more than one over this, and keeps the pixel's width across:
+    /// the surface is closed from the look's own eye however it is turned from it. 0: a round disc at
+    /// most 1.41 pixels wide, which leaves a surface seen at a grazing angle open between its rows.
+    float fall;
 };
 
 StructuredBuffer<float4>   colour;       // the frame: linear light, premultiplied
@@ -256,8 +261,26 @@ void framePack(uint3 tid: SV_DispatchThreadID) {
     // front -- gets a disc half as wide: a full one would paint what lies beyond the rim.
     const bool rim = !(zl > 0.0 && abs(zl - z) < near) || !(zr > 0.0 && abs(zr - z) < near) ||
                      !(zd > 0.0 && abs(zd - z) < near) || !(zu > 0.0 && abs(zu - z) < near);
-    const float sigma = params.spread * (rim ? 0.5 : 1.0) * pixel / sqrt(facing);
-    const float4 q = quaternionOf(turnToWorld(first), turnToWorld(second), turnToWorld(normal));
+    float sigma = params.spread * (rim ? 0.5 : 1.0) * pixel / sqrt(facing);
+    float along = sigma;
+    float3 axisAlong = first;
+    float3 axisAcross = second;
+    if (params.fall > 0.0) {
+        const float cosine = dot(normal, towardsEye);
+        const float3 fallen = towardsEye - normal * cosine;
+        if (dot(fallen, fallen) > 1.0e-12) {
+            axisAlong = normalize(fallen);
+            axisAcross = cross(normal, axisAlong);
+        }
+        sigma = params.spread * (rim ? 0.5 : 1.0) * pixel;
+        along = sigma / max(cosine, params.fall);
+    }
+    // The view's frame is x right, y up, z into the picture, the mirror of the world's: turned to the
+    // world the three axes are a left-handed frame, which no quaternion is. The third is taken square to
+    // the two in the world -- the normal or its opposite, the same disc.
+    const float3 worldAlong = turnToWorld(axisAlong);
+    const float3 worldAcross = turnToWorld(axisAcross);
+    const float4 q = quaternionOf(worldAlong, worldAcross, cross(worldAlong, worldAcross));
     const float3 world = toWorld(here);
     const float3 c = colour[at].rgb;
     const uint row = dest[at] * kFrameRecord;
@@ -272,7 +295,7 @@ void framePack(uint3 tid: SV_DispatchThreadID) {
     records[row + 7] = (encoded(c.g) - 0.5) / 0.28209479;
     records[row + 8] = (encoded(c.b) - 0.5) / 0.28209479;
     records[row + 54] = 6.0;   // an opacity's logit: all but opaque
-    records[row + 55] = log(sigma);
+    records[row + 55] = log(along);
     records[row + 56] = log(sigma);
     records[row + 57] = log(sigma * 0.1);
     records[row + 58] = q.x;

@@ -32382,3 +32382,78 @@ pictures at `--texture-size 1024`) did not fit the conversion's picture pool: th
 budget is 2 GB and pictures take half of it, so the trousers' maps onward were left out and the edges picture then
 failed. `mesh2splat --device-mb` sets that budget as `vdb2splat` already could; at 6144 the same conversion
 (`--skinned --transfer`, 3 M gaussians, 32 paths) ran in 200 s with every map, 6.1 GB resident.
+
+## A panorama laid on a proxy's depth, and its gaussians (11 Dec)
+
+A panorama taken from one point is made gaussians, one a pixel, at the depth of
+simple geometry where that geometry explains the picture and at a capture's
+depth elsewhere. Three pieces, each usable alone.
+
+**`athenea panorama-frames`** (`shaders/athenea/technique/panorama_frames.slang`,
+two kernels). `layPanorama` chooses a depth for every pixel of the panorama from
+two panoramas drawn from the same point with `stage --equirect`: the proxy's
+where the prim it shows there accepts the pixel's label and is marked `exact`,
+or is marked `near` and lies within a tolerance of the scene; the scene's
+otherwise. It counts, by label, which case each pixel was. `splitFace` hands the
+laid panorama on as six faces of 90 degrees, the frames `neural-scene discover
+--views` takes, and does the same for any other picture of the same panorama
+(`--also`), so a material map becomes gaussians pixel for pixel with the
+picture's. The names of the proxy's prims are matched to the ids of its
+panorama through the manifest `--equirect` writes; which labels a prim explains
+is a text file, so the command knows nothing of how a proxy was fitted.
+
+*The depth between pixels.* The first version took a face pixel's depth from
+the nearest panorama pixel, itself the nearest pixel of a 1024 px face. A
+plane's depth then steps from pixel to pixel, and a discovery takes a surface's
+tilt from its neighbours' depths. The panoramas are now drawn from 2048 px faces
+(`--equirect-face`) and a face's depth is interpolated between the panorama's
+four pixels where they are within 2% of each other, the nearest where not.
+
+**A disc's frame is right-handed in the world** (`scene_frame.slang`,
+`framePack`). The view's frame is x right, y up, z into the picture; turned to
+the world its three axes are a left-handed frame, and the quaternion made of it
+was of no rotation. A camera looking along the world's z came out right and any
+other did not: a look's piece drawn back through its own camera covered 0.97 of
+the frame along z, 0.92 along x and 0.61 to 0.88 along y. The third axis is now
+the cross of the first two in the world. Covered after: 0.999 on all six.
+
+**`neural-scene discover --fall`.** A round disc at most 1.41 pixels wide leaves
+a surface seen at a grazing angle open between its rows. With `--fall` a disc is
+stretched along the way its surface falls from the eye, by one over the cosine
+and at most one over the option, and keeps `--spread` across.
+
+**Measured** on a gallery's panorama (4096 x 2048, 8 bit), a capture of the
+same room of 2.19 M gaussians and a proxy of 32 meshes; M5 Pro, Metal, release.
+The panorama drawn back from the origin at 4096 against the picture
+(`athenea compare`, display):
+
+| | PSNR | SSIM | covered |
+|---|---|---|---|
+| the capture | 22.34 dB | 0.694 | 1.000 |
+| gaussians, before the frame was right-handed (`--spread 1`) | 22.21 dB | 0.717 | 0.882 |
+| `--fall 0.05 --spread 1` | 23.67 dB | 0.687 | 0.999 |
+| `--fall 0.05 --spread 0.5` | 25.24 dB | 0.809 | 0.868 |
+| `--fall 0.05 --spread 0.7` | 25.56 dB | 0.771 | 0.981 |
+
+6 288 053 gaussians from six faces of 1024 pixels; a later face finds 0.1 to
+0.5% of its pixels already held along the seams. The proxy's depth was taken at
+80.7% of the panorama's pixels (floor 99.1%, white walls 87.2%, brick 93.1%,
+vault 82.1%, paintings 96.5%, plinths 97.0%; trusses, skylights, lamps and
+sculptures are not in the proxy). The two panoramas take 25 s, the frames 47 s
+(three sets of six, 16 M pixels read and written as float EXR), the discovery
+58 to 126 s.
+
+From eyes 0.5 m and 1 m off the origin the walls, the paintings and the floor
+stay straight. Behind a sculpture there is nothing: the origin never saw it.
+The sculptures themselves, at the capture's depth, fray.
+
+**Not done.**
+- `neural-scene bake` and `export` take a render's pieces (`.athg`) only: a
+  discovered scene is handed on as its pieces' PLYs.
+- `stage --equirect` does not honour `--no-antialias`, so a scene of half-pixel
+  discs loses coverage to the 2D filter's compensation there; 0.7 is the width
+  that closes with it on.
+- The materials are parallel clouds, not values on one cloud's gaussians.
+- No test: the kernels were checked on this one scene. ctest was not run.
+- A disc's width is the pixel's at the face's view depth, not along its ray: at
+  a face's corner it is 1.7 times what the ray's own pixel is.

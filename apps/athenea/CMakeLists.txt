@@ -7,6 +7,7 @@ add_executable(athenea
     src/CmdLift.cpp
     src/CmdNeuralFit.cpp
     src/CmdWallFit.cpp
+    src/CmdPanoramaFrames.cpp
     src/CmdNeuralScene.cpp
     src/CmdStage.cpp
     src/CmdAthz.cpp

@@ -609,6 +609,7 @@ athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # the s
 | `--repaint` | `discover`, `shoot` | share | `0` | a surface the scene holds at the frame's depth whose colour is off the frame's by more than this share of the brighter of the two is taken out and made again from the frame; `0` holds a surface by its depth alone. The colours compared are means over five pixels by five of each, so that the edge of a pattern is not a change. For a stage that moves: it is what takes out the foot of a thing that rolled on, where the floor behind is within `--tolerance` of it. `0.3` is past what a found scene is off its own frame by; it makes again some 8% of a still view every frame, and a polished or glass thing all of the time, since what those show is the eye's |
 | `--refine` | `discover` | ratio | `1.5` | a surface the scene holds with gaussians more than this many times as wide as the disc this look would make there -- found from far, now seen from near -- is taken out and made again, finer; `0` holds a surface however coarse |
 | `--spread` | `discover` | pixels | `1` | a gaussian's standard deviation, in pixels at its own depth; half that at a surface's rim. Wider closes the gaps between gaussians, paints past silhouettes and is softer from a camera that took no look: `1` is where views no look took are closest, `1.3` where a look's own frame comes back closest |
+| `--fall` | `discover` | cosine, 0 to 1 | `0` | over 0, a disc is stretched along the way its surface falls from the eye, by one over the cosine between the surface's normal and the eye and at most one over this, and keeps `--spread` across: a surface seen at a grazing angle stays closed from the look's own eye. `0`: a round disc at most 1.41 times `--spread` wide. `0.05` is a disc up to twenty times as long as it is wide |
 | `--name`, `--up-axis`, `--meters-per-unit`, `--source`, `--licence` | `discover` | | | the scene's own, as `add`'s |
 | `--threshold` | `look` | pixels | `0.05` | how much a gaussian gives the frame to count as seen: its blending weight summed over its pixels |
 | `--compare` | `render` | flag | off | both ways: the latents against the harmonics (`athenea compare`'s measures) and a frame's time by each, the least of twelve |
@@ -679,6 +680,54 @@ is whole; after three failures the load ends with `the scene is
 not whole: <file> did not come in three tries (…). Reload the page to try
 again`, and what is drawn stays drawn. `window.__player.reading()` lists what
 is being read, for whoever asks why a load stands still.
+
+### 2.3.6 `athenea panorama-frames` — a panorama given a depth, as the frames a discovery takes
+
+A panorama taken from one point has no depth. It takes one from two panoramas
+drawn from the same point with `athenea stage --equirect`: a proxy's (simple
+geometry fitted to what the picture shows) where the proxy explains the pixel,
+and the scene's (a capture) elsewhere. The result is written as six square
+frames of 90 degrees with their views, which `neural-scene discover --views`
+makes a gaussian a pixel of.
+
+```sh
+athenea stage proxy.usda --equirect 4096 --equirect-face 2048 --eye 0 0 0 --target 0 0 -1 -o proxy.exr
+athenea stage capture.usda --equirect 4096 --equirect-face 2048 --eye 0 0 0 --target 0 0 -1 -o capture.exr
+athenea panorama-frames picture.exr --srgb --proxy proxy.exr --scene capture.exr \
+    --labels labels.exr --palette palette.txt --prims prims.txt -o frames
+athenea neural-scene discover scene --views frames/views.txt --frames frames --focal 12.288 --fall 0.05 --spread 0.7
+```
+
+| Option | Value | Default | What it sets |
+|---|---|---|---|
+| `panorama` | path | required | the picture: an equirectangular EXR with `R`, `G` and `B`, twice as wide as high, laid out as `--equirect` writes one (longitude 0 in the middle column, looking down -z, y up) |
+| `-o` | directory | required | where the frames are written |
+| `--srgb` | flag | off | the picture's values are display codes, and are made linear |
+| `--scene` | path | — | the scene's panorama from the same point: its `Z` |
+| `--proxy` | path | — | the proxy's panorama from the same point: its `Z`, its `id` and the ids' names (`athenea/idManifest`). Wants `--prims` |
+| `--prims` | path | — | a text file, a prim a line: `PRIMPATH exact|near LABEL...`. The labels are indices into `--palette`, counted from 0, at most 32. A prim not listed explains nothing; one the panorama does not show is reported and skipped |
+| `--labels` | path | — | the picture's labels: an EXR of the panorama's size painted with the palette's colours. Without it a prim explains every pixel it covers |
+| `--palette` | path | — | the labels' colours, `R G B` a line in the label image's own values; a pixel's label is the nearest |
+| `--tolerance` | share | `0.06` | a `near` prim's depth is taken where it is within this share of the scene's |
+| `--face` | pixels | the panorama's width / 4 | the frames' side |
+| `--eye` | x y z | `0 0 0` | where the panorama was taken from, written into `views.txt`; the orientation is the panorama's own |
+| `--also` | `NAME=IMAGE.exr`, repeatable | — | the same six frames with that picture's colours, unchanged, on the same depth, in `NAME/`: a map of the same panorama (base colour, roughness) made gaussians pixel for pixel with the picture's |
+
+A pixel's depth is the proxy's where the prim it shows there is `exact` and
+accepts the pixel's label, or is `near`, accepts it and lies within
+`--tolerance` of the scene; the scene's otherwise; and the proxy's again where
+the scene drew nothing. `exact` is for a prim fitted to the picture's own
+silhouette, which a capture may have flattened; `near` for the large surfaces a
+capture holds well.
+
+The directory holds `laid.exr` (the panorama: `R`, `G`, `B` linear, `Z` the
+distance along the ray, `label`, and `code`: 0 nothing, 1 exact, 2 near, 3 the
+depths apart, 4 a label the prim does not accept, 5 no proxy), the frames
+`front`, `right`, `back`, `left`, `up`, `down` `.exr` (`R`, `G`, `B`, `Z` the
+view depth) and `views.txt`. It prints, a label a row, how many pixels took
+each code and the share that took the proxy's depth. A frame's depth is
+interpolated between the panorama's four pixels where they are within 2% of
+each other, and is the nearest pixel's where they are not.
 
 ### 2.4 `athenea convert` — a splat file into USD, or into a `.athc` or `.athz`
 

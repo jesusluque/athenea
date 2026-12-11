@@ -150,7 +150,8 @@ public:
                                               uint32_t height, const Projection& projection,
                                               const gpu::Buffer* knownColour, const gpu::Buffer* knownDepth,
                                               float tolerance = 0.06F, float spread = 1.0F, float repaint = 0.0F,
-                                              const gpu::Buffer* knownSize = nullptr, float refine = 0.0F);
+                                              const gpu::Buffer* knownSize = nullptr, float refine = 0.0F,
+                                              float fall = 0.0F);
 
     /// GAUSSIANS MADE BY THE ENGINE'S OWN RENDER (scene_render.slang): the
     /// frame's `colour` and `depth` with the path tracer's planes `aux`

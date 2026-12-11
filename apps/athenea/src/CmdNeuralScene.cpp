@@ -97,6 +97,7 @@ struct SceneOptions {
     std::string              frame;
     float                    tolerance = 0.06F;
     float                    spread = 1.0F;
+    float                    fall = 0.0F;
     std::string              views;
     float                    repaint = 0.0F;
     std::string              framesDir;
@@ -1407,7 +1408,7 @@ int runDiscover(const SceneOptions& all) {
     auto look = discovery->fromFrame(*frameColour, *frameDepth, width, height, projection,
                                      instances.empty() ? nullptr : &known.colour,
                                      instances.empty() ? nullptr : &known.depth, o.tolerance, o.spread, o.repaint,
-                                     instances.empty() ? nullptr : &knownSize.colour, o.refine);
+                                     instances.empty() ? nullptr : &knownSize.colour, o.refine, o.fall);
     if (!look) return report(look.error());
     out("%s through %s at %g: %u of its %zu pixels hold a surface; the scene already held %u of them (%.1f%%); %u "
         "gaussians made\n",
@@ -4723,6 +4724,11 @@ void addNeuralScene(CLI::App& app) {
     discover->add_option("--refine", o.refine, "a surface the scene holds with gaussians more than this many times as wide as this look's is taken out and made again, finer (0: held however coarse)");
     discover->add_option("--repaint", o.repaint, "a surface the scene holds whose colour is off the frame's by more than this share is taken out and made again (0: held by its depth alone)");
     discover->add_option("--spread", o.spread, "a gaussian's standard deviation, in pixels at its depth");
+    discover->add_option("--fall", o.fall,
+                         "a disc is stretched along the way its surface falls from the eye, by one over the cosine "
+                         "between them and at most one over this: a surface seen at a grazing angle stays closed "
+                         "(0: a round disc)")
+        ->check(CLI::Range(0.0, 1.0));
     discover->add_option("-o,--output", o.output, "the scene after the look through that camera, an EXR");
     run(discover, options, runDiscover);
 

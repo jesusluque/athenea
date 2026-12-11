@@ -203,7 +203,7 @@ Result<uint32_t> Discovery::known(const gpu::Buffer& seen, uint32_t count, uint3
 Result<FrameLook> Discovery::fromFrame(const gpu::Buffer& colour, const gpu::Buffer& depth, uint32_t width,
                                        uint32_t height, const Projection& projection, const gpu::Buffer* knownColour,
                                        const gpu::Buffer* knownDepth, float tolerance, float spread, float repaint,
-                                       const gpu::Buffer* knownSize, float refine) {
+                                       const gpu::Buffer* knownSize, float refine, float fall) {
     gpu::Device& device = library_->device();
     const uint32_t pixels = width * height;
     auto valid = words(device, pixels, 4, "frame.valid");
@@ -243,6 +243,7 @@ Result<FrameLook> Discovery::fromFrame(const gpu::Buffer& colour, const gpu::Buf
             p[kRows[k]].setData(static_cast<float>(viewToWorld.at(k / 4, k % 4)));
         }
         p["hasKnown"].setData(uint32_t{hasKnown ? 1u : 0u});
+        p["fall"].setData(fall);
         p["repaint"].setData(repaint);
         p["refine"].setData(hasKnown && knownSize != nullptr ? refine : 0.0F);
     };
