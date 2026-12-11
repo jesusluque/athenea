@@ -721,6 +721,12 @@ decimate: carries primvars:athenea:splat:cryptoObject (1 a gaussian)
 decimate: carries primvars:skel:jointIndices (4 a gaussian)
 ```
 
+Where on its source each gaussian stands (`primvars:athenea:splat:source*`,
+§4.3) is not merged: a merge takes the coordinates and the id of the member
+that weighs most in it, and the result is laid out in the order of the
+surface again, as `athenea mesh2splat` lays a cloud out (a merge tree written
+with `--tree` keeps the tree's order).
+
 How each merges is what it is: `skel:jointIndices` with `skel:jointWeights`
 as a rig (each joint's weight summed, the four heaviest kept); an array whose
 name ends in `shadowBits` bit by bit; any other int -- an id, a part, a sheet
@@ -967,6 +973,11 @@ decoder takes loses nothing. The file is a `.athv` (§8.2).
 | `--check` | flag | off | each picture decoded again by the hardware decoder, turned back into splats on the device and measured against its source. Needs a hardware decoder (VideoToolbox, NVDEC): where there is none (no NVIDIA driver on Linux or Windows) it is refused, saying so -- check there with `--units` |
 | `--units` | `.athv` | none | the video's units from this file -- another machine's encoder, the same frames and the same options -- instead of this machine's encoder; with `--check`, that encoder's stream through this machine's decoder against the same source. A file whose pictures are laid otherwise (bits, colours, tiles) is refused |
 | `--each-a-frame` | flag | off | the splat files given are a sequence, each file one frame in the order given; without it they are the pages of one frame |
+| `--layout` | `morton` or `uv` | `morton` | each plane a tile of the frame's order (`--order` says which), or a texture: each gaussian at the pixel its source's `st` points at, a rectangle a mesh, the same pixel every frame (below; implies `--order stable`, refuses `--gaussians`, `--cells` and `--slots`) |
+| `--sources` | path | — | with `--layout uv`: the mesh2splat cloud the frames were flattened from (`flatten --range --keep-order`), whose `sourceMesh` and `sourceUv` place frame gaussian i; the frames must list its gaussians in its order (the first of a frame's count) |
+| `--uv-fill` | 0.05 to 1 | `0.5` | with `--layout uv`: gaussians a pixel of a mesh's rectangle, at most; lower is a larger, sparser picture where fewer gaussians are moved off their pixel |
+| `--uv-reach` | pixels, 0 to 64 | `48` | with `--layout uv`: how far a gaussian may be moved from its pixel where another took it, before it takes any free one |
+| `--uv-picture` | path | none | with `--layout uv`: the atlas's base colours as a PNG (512 wide, a pixel no gaussian took black): what a colour plane looks like |
 
 **Sizes.** A picture is at most 8192 x 8192 in area and 16384 a side (the
 hardware encoder refused 10240 x 9600). A frame whose planes need more is cut
@@ -988,6 +999,21 @@ the mean error in steps of its own quantisation (a position's of the 16 or 20
 bit one), whether every position high part came back exact, and the hardware
 decode and the planes -> gaussians kernel in ms (medians, the kernel
 submitted and waited for).
+
+**Laid out as a texture** (`--layout uv`). The first frame's gaussians are
+placed once, on the device (`shaders/athenea/scene/video_uv.slang`), and kept
+for every frame: each mesh a rectangle of its gaussian count over `--uv-fill`
+pixels shaped as its `st` box, the rectangles packed in shelves 512 wide (one
+plane tile); a gaussian takes the pixel its `st` falls on (v up), the lowest
+index where several want one, and otherwise the nearest free pixel within
+`--uv-reach` (a spiral, a round a step), then any free one in slot order. A mesh without `st` fills its
+rectangle row by row in its order. Each pixel is a slot of the tile's usual
+order (bands of 64 rows, blocks of 64 columns, Z order inside), so the codec,
+the container and every decoder are unchanged: a frame becomes 512 x the
+atlas's height splats, a pixel no gaussian took holding a neighbour's copy
+with no opacity, which draws nothing. The log says how many gaussians landed
+on their own pixel, how many within `--uv-reach` and how many anywhere. The file says
+`stableOrder`: index i is one pixel, and the gaussian on it, in every frame.
 
 **Where it encodes.** macOS: VideoToolbox. Linux and Windows: NVENC, through
 the NVIDIA driver's own library (`libnvidia-encode.so.1`, `nvEncodeAPI64.dll`)
@@ -1131,6 +1157,20 @@ A mesh whose GeomSubsets (`materialBind` family) bind materials of their own
 is converted a subset at a time, each with its material, and the faces no
 subset claims with the mesh's; the log names each subset's prim. Their
 gaussians keep the mesh's Cryptomatte id.
+
+**The order is the surface's.** Every gaussian carries where on its source it
+stands -- its mesh's rank among the stage's meshes by prim path, the mesh's
+triangle, the cell of that triangle's walk, the `st` of its point where the
+mesh has one, and a 64-bit id (§4.3) -- and the cloud is written in the order
+those give: by mesh, then along a Hilbert curve over `st` at 2^16 steps a
+unit (a mesh without `st`: by triangle, then the Morton index of the cell),
+the slots that hold no gaussian last. Index i is the same point of the surface
+in every run, in every frame of a skinned cloud and of `flatten --range
+--keep-order`, and a coarser conversion (a lower `--resolution`, a level of
+`--lod-levels`) is ordered as the finer one restricted to it. The id is the
+same in every run at one resolution; across resolutions the cells differ, and
+what relates a coarse gaussian to the fine ones is its `st` (or its triangle).
+There is no option: the order is not a choice.
 
 A material input that a constant or a plain map cannot carry -- one a graph
 computes (a mix, a noise, a hexagonal tiling), a `tiledimage` tiled or
@@ -2659,6 +2699,19 @@ device). The levels of detail and a `.athc` carry them with the material
 |---|---|---|
 | `primvars:athenea:splat:cryptoObject` | int[] | one id a gaussian |
 | `primvars:athenea:splat:cryptoManifest` | string | `{"<path>":"<eight hex digits>", ...}` |
+
+**Source coordinates** — where on its source each gaussian stands, written by
+`athenea mesh2splat` (no schema: primvars of the field, vertex but the last two).
+
+| Attribute | Type | Note |
+|---|---|---|
+| `primvars:athenea:splat:sourceMesh` | int[] | its mesh's index in `sourceMeshes` |
+| `primvars:athenea:splat:sourceTriangle` | int[] | the mesh's own triangle (`HdMeshUtil`'s triangulation; a GeomSubset's in the mesh's numbering) |
+| `primvars:athenea:splat:sourceCell` | int2[] | the cell (i, j) its point falls in, counted from the first cell of the triangle's walk in the triangle's projection plane |
+| `primvars:athenea:splat:sourceUv` | texCoord2f[] | the mesh's `st` (or `st0`, `uv`, `UVMap`) at its point; NaN for a mesh without; absent where no mesh has one |
+| `primvars:athenea:splat:sourceId` | int2[] | 64 bits, low word first: the mesh's path hashed with the triangle, the cell and its rank among the triangle's gaussians; the same in every run at one resolution |
+| `primvars:athenea:splat:sourceMeshes` | string[] | the meshes' prim paths, sorted |
+| `primvars:athenea:splat:sourceOrder` | token | `meshRank-stHilbert`: the cloud's order is the source key's (`shaders/athenea/common/source_order.slang`) |
 
 **`AtheneaSplatEditAPI`** — a non-destructive edit over the clouds at and below a
 prim: keep what is inside a volume, remove it, or grade it.

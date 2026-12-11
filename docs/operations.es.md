@@ -732,6 +732,12 @@ decimate: carries primvars:athenea:splat:cryptoObject (1 a gaussian)
 decimate: carries primvars:skel:jointIndices (4 a gaussian)
 ```
 
+En qué punto de su origen está cada gaussiana (`primvars:athenea:splat:source*`,
+§4.3) no se funde: una fusión toma las coordenadas y el id del miembro que más
+pesa en ella, y el resultado se ordena otra vez según la superficie, como
+ordena una nube `athenea mesh2splat` (un árbol de fusiones escrito con `--tree`
+conserva el orden del árbol).
+
 Cómo se funde cada uno depende de lo que es: `skel:jointIndices` con
 `skel:jointWeights` como un rig (el peso de cada articulación sumado, las cuatro
 más pesadas conservadas); un array cuyo nombre acaba en `shadowBits` bit a bit;
@@ -985,6 +991,11 @@ exacta, la baja por el códec. La croma se queda en gris medio, así que el
 | `--check` | flag | no | cada imagen se decodifica otra vez con el decodificador hardware, vuelve a gaussianas en el dispositivo y se mide contra su fuente. Necesita un decodificador hardware (VideoToolbox, NVDEC): donde no lo hay (sin driver de NVIDIA en Linux o Windows) se rechaza diciéndolo; allí se comprueba con `--units` |
 | `--units` | `.athv` | ninguno | las unidades del vídeo tomadas de este fichero -- el codificador de otra máquina, los mismos frames y las mismas opciones -- en lugar del codificador de esta máquina; con `--check`, el flujo de ese codificador por el decodificador de esta máquina contra la misma fuente. Un fichero cuyas imágenes se disponen de otro modo (bits, colores, tiles) se rechaza |
 | `--each-a-frame` | flag | no | los ficheros de splats dados son una secuencia, cada fichero un frame en el orden dado; sin él son las páginas de un frame |
+| `--layout` | `morton` o `uv` | `morton` | cada plano una tesela del orden del frame (`--order` dice cuál), o una textura: cada gaussiana en el píxel al que apunta el `st` de su origen, un rectángulo por malla, el mismo píxel en cada frame (abajo; implica `--order stable`, rechaza `--gaussians`, `--cells` y `--slots`) |
+| `--sources` | ruta | — | con `--layout uv`: la nube de mesh2splat de la que se aplanaron los frames (`flatten --range --keep-order`), cuyos `sourceMesh` y `sourceUv` colocan la gaussiana i del frame; los frames deben listar sus gaussianas en su orden (las primeras del recuento de un frame) |
+| `--uv-fill` | 0.05 a 1 | `0.5` | con `--layout uv`: gaussianas por píxel del rectángulo de una malla, como mucho; más bajo es una imagen mayor y más dispersa en la que se mueven menos gaussianas de su píxel |
+| `--uv-reach` | píxeles, 0 a 64 | `48` | con `--layout uv`: cuánto se puede mover una gaussiana de su píxel cuando otra lo tomó, antes de tomar cualquiera libre |
+| `--uv-picture` | ruta | ninguna | con `--layout uv`: los colores base del atlas como PNG (512 de ancho, en negro un píxel que no tomó ninguna gaussiana): cómo se ve un plano de color |
 
 **Tamaños.** Una imagen tiene como mucho 8192 x 8192 de área y 16384 de lado
 (el codificador hardware rechazó 10240 x 9600). Un frame cuyos planos
@@ -1007,6 +1018,24 @@ resto) el error mayor y el medio en pasos de su propia cuantización (los de
 una posición, de la de 16 o 20 bits), si todas las partes altas de la
 posición volvieron exactas, y la decodificación hardware y el kernel de
 planos -> gaussianas en ms (medianas, el kernel enviado y esperado).
+
+**Dispuesto como una textura** (`--layout uv`). Las gaussianas del primer frame
+se colocan una vez, en el dispositivo (`shaders/athenea/scene/video_uv.slang`),
+y se mantienen en cada frame: cada malla un rectángulo de su número de
+gaussianas entre `--uv-fill` píxeles con la forma de su caja de `st`, los
+rectángulos empaquetados en estantes de 512 de ancho (una tesela de plano); una
+gaussiana toma el píxel en el que cae su `st` (v hacia arriba), el índice más
+bajo donde varias quieren uno, y si no el píxel libre más cercano dentro de
+`--uv-reach` (una espiral, una ronda por paso), y después cualquiera libre en
+el orden de los slots. Una malla sin
+`st` llena su rectángulo fila a fila en su orden. Cada píxel es un slot del
+orden habitual de la tesela (bandas de 64 filas, bloques de 64 columnas, orden Z
+dentro), así que el códec, el contenedor y cada decodificador no cambian: un
+frame pasa a ser 512 x la altura del atlas splats, y un píxel que no tomó
+ninguna gaussiana lleva una copia de la de un vecino sin opacidad, que no
+dibuja nada. El log dice cuántas gaussianas cayeron en su propio píxel, cuántas
+dentro de `--uv-reach` y cuántas en cualquiera. El fichero dice `stableOrder`: el índice i
+es un píxel, y la gaussiana que está en él, en cada frame.
 
 **Dónde codifica.** macOS: VideoToolbox. Linux y Windows: NVENC, mediante la
 biblioteca propia del driver de NVIDIA (`libnvidia-encode.so.1`,
@@ -1152,6 +1181,21 @@ Una malla cuyos GeomSubsets (familia `materialBind`) enlazan materiales
 propios se convierte un subset cada vez, cada uno con su material, y las caras
 que no reclama ningún subset con el de la malla; el log nombra el prim de cada
 subset. Sus gaussianas conservan el id Cryptomatte de la malla.
+
+**El orden es el de la superficie.** Cada gaussiana lleva en qué punto de su
+origen está -- el rango de su malla entre las de la escena por ruta de prim, el
+triángulo de la malla, la celda del recorrido de ese triángulo, el `st` de su
+punto donde la malla tiene, y un id de 64 bits (§4.3) -- y la nube se escribe en
+el orden que dan: por malla, y luego a lo largo de una curva de Hilbert sobre
+`st` a 2^16 pasos por unidad (una malla sin `st`: por triángulo, y luego el
+índice de Morton de la celda), con los slots que no tienen gaussiana al final.
+El índice i es el mismo punto de la superficie en cada ejecución, en cada frame
+de una nube con esqueleto y de `flatten --range --keep-order`, y una
+conversión más gruesa (un `--resolution` más bajo, un nivel de `--lod-levels`)
+se ordena como la más fina restringida a ella. El id es el mismo en cada
+ejecución a una resolución; entre resoluciones las celdas cambian, y lo que
+relaciona una gaussiana gruesa con las finas es su `st` (o su triángulo). No
+hay opción: el orden no es una elección.
 
 Una entrada del material que no cabe en una constante ni en un mapa simple --
 una que calcula un grafo (un mix, un ruido, un teselado hexagonal), un
@@ -2742,6 +2786,20 @@ por partes.
 |---|---|---|
 | `primvars:athenea:splat:cryptoObject` | int[] | un id por gaussiana |
 | `primvars:athenea:splat:cryptoManifest` | string | `{"<ruta>":"<ocho dígitos hex>", ...}` |
+
+**Coordenadas de origen** — en qué punto de su origen está cada gaussiana, las
+escribe `athenea mesh2splat` (sin schema: primvars del campo, vertex salvo los
+dos últimos).
+
+| Atributo | Tipo | Nota |
+|---|---|---|
+| `primvars:athenea:splat:sourceMesh` | int[] | el índice de su malla en `sourceMeshes` |
+| `primvars:athenea:splat:sourceTriangle` | int[] | el triángulo de la propia malla (la triangulación de `HdMeshUtil`; el de un GeomSubset en la numeración de la malla) |
+| `primvars:athenea:splat:sourceCell` | int2[] | la celda (i, j) en la que cae su punto, contada desde la primera celda del recorrido del triángulo en su plano de proyección |
+| `primvars:athenea:splat:sourceUv` | texCoord2f[] | el `st` de la malla (o `st0`, `uv`, `UVMap`) en su punto; NaN para una malla sin él; ausente donde ninguna malla lo tiene |
+| `primvars:athenea:splat:sourceId` | int2[] | 64 bits, la palabra baja primero: el hash de la ruta de la malla con el triángulo, la celda y su rango entre las gaussianas del triángulo; el mismo en cada ejecución a una resolución |
+| `primvars:athenea:splat:sourceMeshes` | string[] | las rutas de prim de las mallas, ordenadas |
+| `primvars:athenea:splat:sourceOrder` | token | `meshRank-stHilbert`: el orden de la nube es el de la clave de origen (`shaders/athenea/common/source_order.slang`) |
 
 **`AtheneaSplatEditAPI`** — una edición no destructiva sobre las nubes que cuelgan
 de un prim: conservar lo que está dentro de un volumen, quitarlo, o graduarlo.
