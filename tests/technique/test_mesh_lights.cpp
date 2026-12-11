@@ -249,7 +249,7 @@ TEST_CASE("mesh lights carry the power EmissiveTable weighs, and a moved emitter
     REQUIRE(rig.table->words().read(*gpu->device, 3 * 4, 4, &meshTotal));
     auto emissive = technique::EmissiveTable::create(*gpu->library);
     REQUIRE(emissive);
-    REQUIRE(emissive->build(rig.frame, 2));
+    REQUIRE(emissive->build(rig.frame, 2, 1.0F));
     std::printf("  %u clusters; their power %.6f, EmissiveTable's %.6f\n", rig.lights->clusters(), double(meshTotal),
                 double(emissive->totalPower()));
     CHECK(std::abs(meshTotal - emissive->totalPower()) <= 1.0e-4F * emissive->totalPower());
