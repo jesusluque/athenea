@@ -904,8 +904,13 @@ Result<std::vector<render::SplatInstance>> CutSelector::select(const render::Pro
                                             frame.needs.rhi(), 0, w.chunks * sizeof(uint32_t));
             }
         }
-        batch.markDirty();
-        ATHENEA_TRY(batch.submit(true));
+        // Nothing recorded, nothing waited for: a frame of live streams
+        // alone (no level to cut to) is copied below and must not stop here
+        // -- the bridge's steady frame waits for the device 0 times.
+        if (!works.empty()) {
+            batch.markDirty();
+            ATHENEA_TRY(batch.submit(true));
+        }
     }
     std::vector<uint32_t> counts(countWords, 0);
     if (countWords > 0) {

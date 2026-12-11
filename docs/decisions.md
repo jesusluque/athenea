@@ -29855,6 +29855,13 @@ sleeps wake late):
 - **Pages a producer's device wrote** are decoded from float records copied (on the device) to where the decode
   reads; SPZ-packed or quantised records written by a device are not taken.
 - A frame drawn short is said so (its state), not drawn again.
+
+**Merged into main (11 Dec).** Main's cut selector had since been rewritten to record every instance's cut in
+one batch and wait for it once (`CutSelector::select`, "a steady cut does not wait"); with nothing to cut --
+a frame of live streams alone, which have no level -- it still submitted that empty batch and waited, so the
+bridge's end-to-end case counted one wait in 42 of 74 steady frames (`hostWaitsSteadyMax` 1). The batch is
+now submitted only where a cut was recorded.
+
 ## A gaussian's place on its source, and the order that is its identity (25 Oct)
 
 Every gaussian `athenea mesh2splat` makes now says where on its source mesh it stands, and the cloud is written in the
