@@ -3,6 +3,7 @@
 // `athenea convert` and `athenea render --stage`: USD in and out.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -178,6 +179,7 @@ void addStage(CLI::App& app) {
         double focal = 35.0, nearZ = 0.0, farZ = 100000.0;
         double fStop = 0.0, focus = 0.0;
         uint32_t frames = 1;
+        uint32_t equirect = 0, equirectFace = 0;
         bool noReadback = false;
         double drift = 0.0;
         uint32_t pathSamples = 1, pathBounces = 1, pathTotal = 1, motionBuckets = 4, refine = 0;
@@ -315,6 +317,10 @@ void addStage(CLI::App& app) {
                     "NAME=PRIMPATH (repeatable): beside each image written, the matte of the prims at or under "
                     "PRIMPATH from the frame's Cryptomatte -- what they cover of each pixel, in every channel -- as "
                     "<image>_matte_NAME.exr");
+    cmd->add_option("--equirect", o->equirect,
+                    "a panorama WIDTH pixels wide (height WIDTH/2) from the camera's position and orientation");
+    cmd->add_option("--equirect-face", o->equirectFace,
+                    "the cube faces a panorama is gathered from, pixels a side (0: WIDTH/4)");
     cmd->add_option("--render-settings", o->renderSettings,
                     "a UsdRenderSettings prim: render its products, each var a layer of its EXR, and stop");
     cmd->add_option("--frames", o->frames,
@@ -692,6 +698,58 @@ void addStage(CLI::App& app) {
                 std::printf("%zu views: first %.1f s; then median %.2f s, fastest %.2f s\n", took.size(),
                             took.front() / 1000.0, steady[steady.size() / 2] / 1000.0, steady.front() / 1000.0);
             }
+            return;
+        }
+        // A panorama, asked for or said by the camera (athenea:projection).
+        if (o->equirect > 0 || (!own && (*renderer)->cameraProjection(o->camera) == "equirectangular")) {
+            const uint32_t across = o->equirect > 0 ? o->equirect : width;
+            render::Camera centre;
+            if (own) {
+                centre = *own;
+            } else {
+                auto read = (*renderer)->stageCamera(o->camera, o->time);
+                if (!read) {
+                    cli::fail(read.error());
+                }
+                centre = *read;
+            }
+            const auto start = std::chrono::steady_clock::now();
+            auto pano = (*renderer)->renderEquirect(centre, o->time, across, o->technique, o->equirectFace);
+            if (!pano) {
+                cli::fail(pano.error());
+            }
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            const size_t pixels = size_t{pano->width} * pano->height;
+            std::array<std::vector<uint32_t>, 5> planes;
+            for (auto& plane : planes) plane.resize(pixels);
+            for (size_t k = 0; k < pixels; ++k) {
+                for (size_t c = 0; c < 4; ++c) planes[c][k] = std::bit_cast<uint32_t>(pano->rgba[k * 4 + c]);
+                planes[4][k] = std::bit_cast<uint32_t>(pano->distance[k]);
+            }
+            const std::array<io::ExrChannel, 6> channels{{
+                {"R", io::ExrChannelType::Half, planes[0]},
+                {"G", io::ExrChannelType::Half, planes[1]},
+                {"B", io::ExrChannelType::Half, planes[2]},
+                {"A", io::ExrChannelType::Half, planes[3]},
+                {"Z", io::ExrChannelType::Float, planes[4]},
+                {"id", io::ExrChannelType::Uint, pano->ids},
+            }};
+            // The ids' names travel in the file, as JSON: {"/World/Sofa": 1234, ...}.
+            std::string manifest = "{";
+            for (const auto& [name, id] : pano->manifest) {
+                if (manifest.size() > 1) manifest += ",";
+                manifest += "\"" + name + "\":" + std::to_string(id);
+            }
+            manifest += "}";
+            const std::array<io::ExrAttribute, 2> attributes{
+                io::ExrAttribute::text("athenea/projection", "equirectangular"),
+                io::ExrAttribute::text("athenea/idManifest", manifest)};
+            if (auto written = io::writeExrChannels(o->output, pano->width, pano->height, channels, attributes);
+                !written) {
+                cli::fail(written.error());
+            }
+            std::printf("wrote %s (%ux%u panorama from %u px faces, %.1f ms)\n", o->output.c_str(), pano->width,
+                        pano->height, pano->face, ms);
             return;
         }
         Result<usd::StageImage> image = Error(ErrorCode::InvalidArgument, "no image");

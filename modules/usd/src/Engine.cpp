@@ -746,6 +746,10 @@ void Engine::setSplatShadows(bool shadows) {
     }
 }
 
+void Engine::setCryptoWholeClouds(bool whole) {
+    cryptoWholeClouds_.store(whole);
+}
+
 void Engine::setCloudShadows(bool shadows) {
     cloudShadows_.store(shadows);
 }
@@ -1621,6 +1625,21 @@ Result<size_t> Engine::commit() {
         // What this cloud's ids are called, as its primvar holds them: read
         // with the arrays, since a manifest is the cloud's, not a frame's.
         entry.cryptoManifest = core::parseCryptomatteManifest(entry.pending->cryptoManifest);
+        // A capture named by its prim, where asked: one id for all of it.
+        // The array is that id repeated, bookkeeping as a count is.
+        if (cryptoWholeClouds_.load() && entry.pending->cryptoObject.IsEmpty()) {
+            size_t count = 0;
+            if (entry.pending->positions.IsArrayValued()) {
+                count = entry.pending->positions.GetArraySize();
+            }
+            if (count > 0) {
+                const std::string name = id.GetString();
+                const uint32_t named = core::cryptomatteId(name);
+                entry.pending->cryptoObject =
+                    pxr::VtValue(pxr::VtIntArray(count, static_cast<int>(named)));
+                entry.cryptoManifest = {{name, named}};
+            }
+        }
         entry.lodGroup = entry.pending->lodGroup;
         entry.lodCell = entry.pending->lodCell;
         entry.lodThreshold = entry.pending->lodThreshold;

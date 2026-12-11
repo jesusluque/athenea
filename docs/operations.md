@@ -779,6 +779,8 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--eye` | 3 numbers | none | a camera of its own, instead of one on the stage |
 | `--target` | 3 numbers | none | where that camera looks |
 | `--up` | 3 numbers | `0 1 0` | |
+| `--equirect` | integer | `0` (off) | a panorama this many pixels wide (even; the height is half), from the camera's position and orientation: longitude across, 0 in the middle column and growing to the camera's right, latitude up the rows. Drawn as six square 90 degree faces gathered on the device, in one EXR: `R`, `G`, `B`, `A` (half), `Z` (float, the distance along the pixel's ray, 0 where nothing was drawn) and `id` (uint, the Cryptomatte id of what the pixel sees most of, 0 for nothing), the ids' names as JSON in the header attribute `athenea/idManifest`. A cloud with no ids of its own is named by its prim (`athenea:cryptoWholeClouds`). A stage camera whose `athenea:projection` is `"equirectangular"` draws the same way without the option, `--size`'s width as the panorama's |
+| `--equirect-face` | integer | `0`: the width / 4 | the faces' size, pixels a side; the default is at least one face pixel for every panorama pixel |
 | `--frame-all` | flag | off, and implied when the stage has no camera | frame everything: meshes, clouds, points and volumes (a volume's box is its grid's leaves', in either technique); the box and the time it took are logged (`framed (...) - (...) in N ms`) |
 | `--focal` | number | `35` | mm, 24.576 mm aperture |
 | `--fstop` | number | `0` | 0 is a pinhole |
@@ -2413,6 +2415,7 @@ found and does not.
 | `athenea:splatReflections` | bool | `false` | rt: a gaussian reflects the cloud it belongs to, one ray each |
 | `athenea:splatShadows` | bool | `false` | rt: a relit cloud shadows itself |
 | `athenea:cloudShadows` | bool | `true` | a cloud's transmittance map at each light |
+| `athenea:cryptoWholeClouds` | bool | `false` | a cloud with no `athenea:splat:cryptoObject` is named in the Cryptomatte by its prim, one id for all its gaussians; read when the cloud is uploaded. `athenea stage --equirect` sets it |
 | `athenea:domePrefiltered` | bool | `true` | raster: a dome lights a mesh prefiltered, no sample and no ray |
 | `athenea:skyOcclusion` | bool | `false` | raster: a prefiltered dome's diffuse light is occluded by four rays a half-resolution texel, and a ray that hits brings the light of what it met; a glossy lobe of GGX alpha under 0.7 sends one ray a pixel in a direction drawn from the lobe; a ray passes clear glass, tinted; needs hardware ray tracing and `athenea:domePrefiltered` |
 | `athenea:cloudShadowResolution` | int | `1024` | texels a side, per light |

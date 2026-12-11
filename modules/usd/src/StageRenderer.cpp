@@ -327,6 +327,68 @@ std::vector<std::string> StageRenderer::cameras() const {
     return out;
 }
 
+Result<render::Camera> StageRenderer::stageCamera(const std::string& camera, double time) const {
+    std::string path = camera;
+    if (path.empty()) {
+        const auto all = cameras();
+        if (all.empty()) {
+            return Error(ErrorCode::NotFound, "the stage has no camera");
+        }
+        path = all.front();
+    }
+    const UsdPrim prim = impl_->stage->GetPrimAtPath(SdfPath(path));
+    if (!prim.IsA<UsdGeomCamera>()) {
+        return Error::make(ErrorCode::NotFound, "no camera at '{}'", path);
+    }
+    const GfCamera lens = UsdGeomCamera(prim).GetCamera(UsdTimeCode(time));
+    GfMatrix4d toWorld = lens.GetTransform();
+    toWorld.Orthonormalize(false);
+    render::Camera out;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out.cameraToWorld.at(r, c) = toWorld[c][r];   // row-vector matrices are the transpose
+        }
+    }
+    out.lens.focal = lens.GetFocalLength();
+    out.lens.haperture = lens.GetHorizontalAperture();
+    out.lens.vaperture = lens.GetVerticalAperture();
+    out.lens.nearZ = lens.GetClippingRange().GetMin();
+    out.lens.farZ = lens.GetClippingRange().GetMax();
+    out.lens.fStop = lens.GetFStop();
+    out.lens.focusDistance = lens.GetFocusDistance();
+    out.lens.metersPerUnit = UsdGeomGetStageMetersPerUnit(impl_->stage);
+    if (lens.GetProjection() == GfCamera::Orthographic) {
+        out.lens.projection = render::Lens::Projection::Orthographic;
+    }
+    return out;
+}
+
+std::string StageRenderer::cameraProjection(const std::string& camera) const {
+    std::string path = camera;
+    if (path.empty()) {
+        const auto all = cameras();
+        if (all.empty()) {
+            return {};
+        }
+        path = all.front();
+    }
+    const UsdPrim prim = impl_->stage->GetPrimAtPath(SdfPath(path));
+    if (!prim.IsA<UsdGeomCamera>()) {
+        return {};
+    }
+    // The engine's own word first: UsdGeomCamera's `projection` allows only
+    // perspective and orthographic.
+    if (const UsdAttribute said = prim.GetAttribute(TfToken("athenea:projection")); said && said.HasAuthoredValue()) {
+        VtValue value;
+        said.Get(&value);
+        if (value.IsHolding<TfToken>()) return value.UncheckedGet<TfToken>().GetString();
+        if (value.IsHolding<std::string>()) return value.UncheckedGet<std::string>();
+    }
+    TfToken projection;
+    UsdGeomCamera(prim).GetProjectionAttr().Get(&projection);
+    return projection.GetString();
+}
+
 std::vector<StageVariantSet> StageRenderer::variantSets() const {
     std::vector<StageVariantSet> out;
     // Traverse() stops at instance boundaries and unloaded payloads, which is
@@ -1323,6 +1385,10 @@ void StageRenderer::setChooseLights(bool choose) {
 void StageRenderer::setLightChoice(const std::string& choice) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:lightChoice"), VtValue(choice));
 }
+void StageRenderer::setCryptoWholeClouds(bool whole) {
+    impl_->delegate->SetRenderSetting(TfToken("athenea:cryptoWholeClouds"), VtValue(whole));
+}
+
 void StageRenderer::setCloudShadows(bool shadows) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:cloudShadows"), VtValue(shadows));
 }

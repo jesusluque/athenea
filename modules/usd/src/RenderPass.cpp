@@ -52,6 +52,11 @@ void HdAtheneaRenderPass::_Execute(HdRenderPassStateSharedPtr const& state, TfTo
         athenea::log::warn("hdAthenea: {}; trying again with {}", error.toString(), did);
         return true;
     };
+    // Read as a cloud is uploaded, so said before the commit uploads it.
+    if (_delegate != nullptr) {
+        _engine->setCryptoWholeClouds(
+            _delegate->GetRenderSetting(TfToken("athenea:cryptoWholeClouds")).GetWithDefault<bool>(false));
+    }
     if (auto uploaded = _engine->commit(); !uploaded) {
         athenea::Error error = std::move(uploaded).error();
         bool recovered = false;

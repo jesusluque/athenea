@@ -515,6 +515,13 @@ public:
     /// cloud is lit as if the cloud were not there, which is what every
     /// raster frame did before.
     void setCloudShadows(bool shadows);
+    /// Whether a cloud with no ids of its own (a capture: no
+    /// `athenea:splat:cryptoObject`) is named in the Cryptomatte by its prim
+    /// (`athenea:cryptoWholeClouds`), every gaussian of it the prim's id. Off
+    /// by default, where such a cloud is left out of the matte; on, a
+    /// panorama can say which placed object each pixel sees. Read when a
+    /// cloud is uploaded, so it is set before the first frame.
+    void setCryptoWholeClouds(bool whole);
     /// Whether the raster route reads a dome prefiltered on a mesh
     /// (`athenea:domePrefiltered`): the harmonics' irradiance and the sky's
     /// mip chain, shadowed by the cloud map's dome directions, with no sample
@@ -981,6 +988,7 @@ private:
     std::atomic<int>                          lightChoice_{2};
     std::atomic<bool>                         splatShadows_{false};
     std::atomic<bool>                         cloudShadows_{true};
+    std::atomic<bool>                         cryptoWholeClouds_{false};
     std::atomic<bool>                         domePrefiltered_{true};
     std::atomic<uint32_t>                     cloudShadowTexels_{1024};
     std::atomic<uint32_t>                     cloudShadowTerms_{0};

@@ -793,6 +793,8 @@ athenea decimate car_tx.usdc car_tx_fewer.usdc --drop-hidden --hidden-below -10 
 | `--eye` | 3 números | ninguno | una cámara propia, en vez de una de la escena |
 | `--target` | 3 números | ninguno | adónde mira esa cámara |
 | `--up` | 3 números | `0 1 0` | |
+| `--equirect` | entero | `0` (apagado) | una panorámica de este ancho en píxeles (par; el alto es la mitad), desde la posición y la orientación de la cámara: longitud a lo ancho, 0 en la columna central y creciendo hacia la derecha de la cámara, latitud hacia arriba por las filas. Se dibuja como seis caras cuadradas de 90 grados reunidas en el dispositivo, en un solo EXR: `R`, `G`, `B`, `A` (half), `Z` (float, la distancia a lo largo del rayo del píxel, 0 donde no se dibujó nada) e `id` (uint, el id Cryptomatte de lo que el píxel ve en mayor parte, 0 si nada), con los nombres de los ids en JSON en el atributo de cabecera `athenea/idManifest`. Una nube sin ids propios se nombra por su prim (`athenea:cryptoWholeClouds`). Una cámara de la escena cuyo `athenea:projection` sea `"equirectangular"` se dibuja igual sin la opción, con el ancho de `--size` como el de la panorámica |
+| `--equirect-face` | entero | `0`: el ancho / 4 | el tamaño de las caras, en píxeles de lado; el valor por defecto da al menos un píxel de cara por cada píxel de la panorámica |
 | `--frame-all` | flag | apagado, e implícito si la escena no tiene cámara | encuadra todo: mallas, nubes, puntos y volúmenes (la caja de un volumen es la de las hojas de su grid, con cualquier técnica); se registran la caja y el tiempo que llevó (`framed (...) - (...) in N ms`) |
 | `--focal` | número | `35` | mm, apertura 24.576 mm |
 | `--fstop` | número | `0` | 0 es estenopeica |
@@ -2482,6 +2484,7 @@ en un panel; el segundo se lee donde se encuentre y no sale.
 | `athenea:splatReflections` | bool | `false` | rt: una gaussiana refleja la nube a la que pertenece, un rayo cada una |
 | `athenea:splatShadows` | bool | `false` | rt: una nube relit se sombrea a sí misma |
 | `athenea:cloudShadows` | bool | `true` | el mapa de transmitancia de una nube en cada luz |
+| `athenea:cryptoWholeClouds` | bool | `false` | una nube sin `athenea:splat:cryptoObject` se nombra en el Cryptomatte por su prim, un id para todas sus gaussianas; se lee al subir la nube. `athenea stage --equirect` lo activa |
 | `athenea:domePrefiltered` | bool | `true` | raster: un domo ilumina una malla prefiltrado, sin muestra ni rayo |
 | `athenea:skyOcclusion` | bool | `false` | raster: la luz difusa de un domo prefiltrado se ocluye con cuatro rayos por texel a media resolución, y el rayo que choca trae la luz de lo que encontró; un lóbulo glossy con alpha GGX menor que 0.7 lanza un rayo por píxel en una dirección muestreada del lóbulo; un rayo atraviesa el vidrio claro, teñido; requiere ray tracing por hardware y `athenea:domePrefiltered` |
 | `athenea:cloudShadowResolution` | int | `1024` | texels por lado, por luz |

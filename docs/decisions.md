@@ -29431,3 +29431,36 @@ for 0.11 dB and 0.006; 64 denoised is three times the time for 0.25 dB and 0.002
 **Not done.** One scene. A build without Open Image Denoise gets 16 paths as they gathered, which is under
 what it had: the manual says to ask for 64 there, and `shoot` does not look for the denoiser to choose.
 `--no-denoise` is new with this; nothing else of `shoot` changes.
+## A panorama from one point: six faces gathered on the device (1 Dec)
+
+`athenea stage --equirect W` (or a stage camera whose `athenea:projection` is `"equirectangular"`) draws an
+equirectangular image W x W/2 from the camera's position and orientation: longitude across, 0 in the middle
+column and growing to the camera's right, latitude up the rows. Asked for to check a scene of placed clouds
+against the 360 photograph it was built from, from the photograph's own point.
+
+**How.** The rasteriser projects gaussians in perspective only, so a sphere is drawn as what a cube map of the
+point holds: six square faces of 90 degrees, each drawn as `render` draws (`drawImage`, so a path traced face is
+gathered to its total) and, as soon as it is drawn, gathered into the panorama by a kernel
+(`shaders/athenea/usd/equirect_gather.slang`) that walks every panorama pixel and fills those whose direction
+the face owns -- its axis the largest component. Colour is bilinear; depth and ids are the nearest face pixel's,
+since a blend of two ids or of a near and a far depth names nothing that is there. Depth leaves as the distance
+along the pixel's ray (a face's view z over the cosine to its axis). Nothing is read back until the panorama is
+whole. Faces are W/4 a side by default, which is at least one face pixel for every panorama pixel (at a face's
+edge an equirectangular pixel covers two).
+
+**Ids.** The `id` channel is the Cryptomatte id of the nearest rank of layer 0, and the manifest travels in the
+EXR header (`athenea/idManifest`, JSON). A capture carries no per-gaussian ids and was left out of the matte; a
+panorama has to say which placed object each pixel sees, so `athenea:cryptoWholeClouds` (off by default, set by
+`--equirect`) names such a cloud by its prim, one id for all of it. It is read as the cloud is uploaded, so the
+render pass now says it before the commit.
+
+**Measured** (M5 Pro, release, the speakeasy case: a room and seven placed clouds; through
+the thermal guard). Six `athenea stage` processes of 512 x 512, one a face, as the check was done before:
+40.3 s. One `--equirect 2048`: 6.7 s a process (the median of three), of which the panorama itself is
+1.0 s and the rest is opening the stage and uploading the clouds once instead of six times. The panorama
+matches the six faces stitched elsewhere in geometry and orientation; the ids name the room's parts and every
+placed object with no seam between faces.
+
+**Not done.** Rays cast along the panorama's directions in the ray traced and path traced techniques (no faces,
+no resampling); a face's gaussians are still projected by the perspective EWA, which spreads them near a face's
+corners as any 90 degree frame does.

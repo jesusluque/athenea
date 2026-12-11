@@ -43,6 +43,24 @@ struct StageImage {
     std::vector<float> depth;   ///< view z (distance along the view axis; 0 where nothing was drawn), bottom row first
 };
 
+/// A panorama: equirectangular, width twice its height, bottom row first.
+/// Column c is the longitude -180 + (c + 0.5) * 360 / width degrees (0 in the
+/// middle, growing to the camera's right), row r the latitude
+/// -90 + (r + 0.5) * 180 / height. The direction of a pixel, in the camera's
+/// frame (x right, y up, looking down -z): cos(lat) sin(lon) right +
+/// sin(lat) up + cos(lat) cos(lon) forward.
+struct EquirectImage {
+    uint32_t              width = 0;
+    uint32_t              height = 0;
+    std::vector<float>    rgba;       ///< linear, premultiplied
+    std::vector<float>    distance;   ///< along the ray from the camera; 0 where nothing was drawn
+    /// The Cryptomatte id of what the pixel sees most of (meshes and clouds
+    /// alike), 0 for nothing; `manifest` names them.
+    std::vector<uint32_t> ids;
+    std::map<std::string, uint32_t> manifest;
+    uint32_t              face = 0;   ///< the cube faces' size it was gathered from
+};
+
 /// A prim of the stage, for a tree view.
 struct StagePrim {
     std::string path;
@@ -336,6 +354,23 @@ public:
     /// opens on a stage: a small frame commits the scene (raster, whatever
     /// `technique` is), the bounds of what it drew place an orbit camera of
     /// `focal` mm. For a stage without cameras.
+    /// A panorama from `camera`'s position and orientation (its lens is not
+    /// used beyond its clipping range): six square faces of 90 degrees drawn
+    /// as `render` draws, `face` pixels a side (0: width / 4, which is at
+    /// least a face pixel for every panorama pixel), each gathered on the
+    /// device into the panorama as it is drawn. `width` is even; the height
+    /// is half of it.
+    [[nodiscard]] Result<EquirectImage> renderEquirect(const render::Camera& camera, double time,
+                                                       uint32_t width, const std::string& technique = "raster",
+                                                       uint32_t face = 0);
+
+    /// A stage camera as the engine's own: its world transform at `time`
+    /// (scale removed) and its clipping range, focal length and apertures.
+    [[nodiscard]] Result<render::Camera> stageCamera(const std::string& camera, double time) const;
+    /// What `athenea:projection` says on a stage camera ("equirectangular"), or
+    /// UsdGeomCamera's own `projection` where it does not.
+    [[nodiscard]] std::string cameraProjection(const std::string& camera) const;
+
     [[nodiscard]] Result<render::Camera> framingCamera(double time, double focal = 35.0,
                                                        const std::string& technique = "raster");
 
@@ -504,6 +539,9 @@ public:
     /// `athenea:cloudShadows`: the frame's clouds shadow its meshes, measured
     /// from each light into a map and read with no ray. On by default.
     void setCloudShadows(bool shadows);
+    /// `athenea:cryptoWholeClouds`: a cloud with no ids of its own is named
+    /// in the Cryptomatte by its prim. Before the first frame.
+    void setCryptoWholeClouds(bool whole);
     /// `athenea:domePrefiltered`: the raster route lights a mesh by a dome
     /// prefiltered, with no sample and no ray. On by default.
     void setDomePrefiltered(bool prefiltered);
