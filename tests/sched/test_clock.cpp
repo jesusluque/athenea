@@ -2,6 +2,7 @@
 //
 // The frame clock: timecodes counted as SMPTE 12M counts them, frames waited
 // for on this machine's clock, and on a PTP master's over loopback.
+#include "athenea/core/Platform.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -95,6 +96,9 @@ TEST_CASE("a frame's timecode is its UTC time of day", "[sched]") {
 }
 
 TEST_CASE("running free, frames are waited for to within a millisecond", "[sched][timing]") {
+    // What is measured is the clock's wait, not the priority the test was
+    // started at: at background priority macOS wakes a sleep 180 ms late.
+    (void)platform::leaveBackground();
     auto clock = sched::FrameClock::create({});
     REQUIRE(clock);
     int64_t worst = 0;
@@ -120,6 +124,7 @@ TEST_CASE("following a PTP master on loopback, the clock reads the master's time
     settings.port = master.boundPort();
     auto clock = sched::FrameClock::create(settings);
     if (!clock) FAIL(clock.error().toString());
+    (void)platform::leaveBackground();
     REQUIRE((*clock)->following());
     REQUIRE((*clock)->waitForLock(std::chrono::seconds(5)));
     // Let the filter see a few more cycles than the first.

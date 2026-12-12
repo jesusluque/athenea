@@ -38,6 +38,7 @@
 #include <objc/runtime.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <sys/resource.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
@@ -309,6 +310,19 @@ size_t removeStaleSharedMemory(const std::string& prefix) noexcept {
 #else
     (void)prefix;
     return 0;
+#endif
+}
+
+bool leaveBackground() noexcept {
+#if defined(__APPLE__)
+    errno = 0;
+    const int was = ::getpriority(PRIO_DARWIN_PROCESS, 0);
+    if (was != 1 || errno != 0) {
+        return false;
+    }
+    return ::setpriority(PRIO_DARWIN_PROCESS, 0, 0) == 0;
+#else
+    return false;
 #endif
 }
 

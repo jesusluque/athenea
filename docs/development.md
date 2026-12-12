@@ -497,6 +497,31 @@ and the flat Sponza with glass five minutes of compiling where 50 s. The
 shader cache knows nothing of it, so it wants an empty `ATHENEA_SHADER_CACHE`.
 And Vulkan and CUDA have no such net: a kernel has to be right without it.
 
+**A stage with media has every kernel compiled with its locals defined.**
+From the first volume a stage hands the engine, its `ShaderLibrary` links
+every kernel with `-ftrivial-auto-var-init=zero` on Metal
+(`ShaderLibrary::defineLocals`, asked by `Engine::setVolume`), and the
+materials' dispatch module is named apart, so the kernels named after it are
+made again. A kernel so linked is composed with a module of one export
+(`athenea_locals_defined`) and is another program to the shader cache than
+the one linked without. That is the switch above, kept to the stages whose
+frames need it: the kernel with media alone compiled so
+(`loadSource`'s `definedLocals`) still parted between two loads, and so did
+it with the materials' kernels beside it; `[repeat]`'s frame through a fog
+is bit for bit with every kernel of the stage so compiled
+(`docs/decisions.md`, "A stage with media has every kernel compiled with its
+locals defined", which has what it costs). A stage with no media compiles
+what it did. A kernel its owner made before the first volume came stays as
+it was linked.
+
+**A test that measures time leaves the background.** A test started by a
+job that runs in the background (`taskpolicy -b`, as the GPU queue's jobs
+are) has its timers held back by tens of milliseconds, and one that asks a
+wake within a millisecond fails for that alone. `platform::leaveBackground()`
+returns the process to the foreground band where it was put in the
+background, and does nothing elsewhere; the frame clock's tests call it
+first.
+
 **`Result<T>` and `ATHENEA_TRY`, no exceptions.** A renderer that throws through a
 command buffer leaves the device in a state nobody can describe. Where a
 dependency throws — OpenUSD does — the exception is caught at that module's
