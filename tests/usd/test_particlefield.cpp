@@ -348,14 +348,16 @@ io::RawSplats pbrCloud(uint32_t count) {
     return raw;
 }
 
-/// A lit shot over the field at `cloudFile`'s /World/Splats: a relit cloud
-/// shows what it is made of only under a light.
-fs::path litShotOf(const std::string& name, const std::string& cloudFile) {
+/// A lit shot over the whole stage at `cloudFile`, sublayered: a relit cloud
+/// shows what it is made of only under a light, and its field stays at
+/// /World/Splats with a material beside it at /World/Looks still bound, which
+/// a reference to the field alone would leave behind.
+fs::path litStageShotOf(const std::string& name, const std::string& cloudFile) {
     const fs::path shot = scratch(name);
     std::ofstream out(shot);
-    out << "#usda 1.0\n(\n    defaultPrim = \"World\"\n    upAxis = \"Y\"\n)\n"
-           "def Xform \"World\"\n{\n"
-           "    def \"Cloud\" ( references = @./" << cloudFile << "@</World/Splats> )\n    {\n    }\n"
+    out << "#usda 1.0\n(\n    defaultPrim = \"World\"\n    upAxis = \"Y\"\n"
+           "    subLayers = [@./" << cloudFile << "@]\n)\n"
+           "over \"World\"\n{\n"
            "    def DistantLight \"Sun\"\n    {\n"
            "        float inputs:intensity = 2\n        float inputs:angle = 1\n"
            "        float3 xformOp:rotateXYZ = (-40, 30, 0)\n"
@@ -565,9 +567,9 @@ TEST_CASE("a bound material's base colour stands for the DC, as a value for all 
     copyEdited(written, scratch("base-primvar.usdc"), [&](UsdPrim prim) { bindBaseColour(prim, colour, true); });
     constexpr uint32_t w = 240;
     constexpr uint32_t h = 180;
-    const gpu::Buffer own = frameOf(gpu, litShotOf("base-own-shot.usda", "base-own.usdc"), w, h);
-    const gpu::Buffer value = frameOf(gpu, litShotOf("base-value-shot.usda", "base-value.usdc"), w, h);
-    const gpu::Buffer primvar = frameOf(gpu, litShotOf("base-primvar-shot.usda", "base-primvar.usdc"), w, h);
+    const gpu::Buffer own = frameOf(gpu, litStageShotOf("base-own-shot.usda", "base-own.usdc"), w, h);
+    const gpu::Buffer value = frameOf(gpu, litStageShotOf("base-value-shot.usda", "base-value.usdc"), w, h);
+    const gpu::Buffer primvar = frameOf(gpu, litStageShotOf("base-primvar-shot.usda", "base-primvar.usdc"), w, h);
     auto same = render::compareImages(*gpu->library, value, primvar, w, h);
     auto other = render::compareImages(*gpu->library, own, value, w, h);
     REQUIRE(same);
@@ -610,9 +612,9 @@ TEST_CASE("a ParticleField with a bound material draws as the same cloud with At
     });
     constexpr uint32_t w = 240;
     constexpr uint32_t h = 180;
-    const gpu::Buffer athenea = frameOf(gpu, litShotOf("pbr-athenea-shot.usda", "pbr-athenea.usdc"), w, h);
-    const gpu::Buffer material = frameOf(gpu, litShotOf("pbr-material-shot.usda", "pbr-material.usdc"), w, h);
-    const gpu::Buffer control = frameOf(gpu, litShotOf("pbr-control-shot.usda", "pbr-control.usdc"), w, h);
+    const gpu::Buffer athenea = frameOf(gpu, litStageShotOf("pbr-athenea-shot.usda", "pbr-athenea.usdc"), w, h);
+    const gpu::Buffer material = frameOf(gpu, litStageShotOf("pbr-material-shot.usda", "pbr-material.usdc"), w, h);
+    const gpu::Buffer control = frameOf(gpu, litStageShotOf("pbr-control-shot.usda", "pbr-control.usdc"), w, h);
     auto same = render::compareImages(*gpu->library, athenea, material, w, h);
     auto other = render::compareImages(*gpu->library, athenea, control, w, h);
     REQUIRE(same);

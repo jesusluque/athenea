@@ -359,6 +359,14 @@ void HdAtheneaParticleField::Sync(HdSceneDelegate* delegate, HdRenderParam* rend
     // same value is the same array and nothing is uploaded again). Which
     // array is which is all that is decided here; the values go to the
     // device as they are. True where it said anything.
+    // What became of the bound material, said when it changes and not every
+    // time the arrays are read.
+    const auto say = [&](std::string line) {
+        if (line != _materialSaid) {
+            athenea::log::info("hdAthenea: {}: {}", id.GetString(), line);
+            _materialSaid = std::move(line);
+        }
+    };
     const auto applyMaterial = [&](athenea::usd::ParticleFieldArrays& arrays) {
         const SdfPath material = GetMaterialId();
         if (material.IsEmpty()) {
@@ -366,11 +374,14 @@ void HdAtheneaParticleField::Sync(HdSceneDelegate* delegate, HdRenderParam* rend
         }
         const VtValue resource = delegate->GetMaterialResource(material);
         if (!resource.IsHolding<HdMaterialNetworkMap>()) {
+            say("its bound material " + material.GetString() + " has no network; not read");
             return false;
         }
         const athenea::usd::SplatMaterialChannels channels = athenea::usd::splatMaterialChannels(
             HdConvertToHdMaterialNetwork2(resource.UncheckedGet<HdMaterialNetworkMap>()));
         if (channels.surface.empty()) {
+            say("the surface of its bound material " + material.GetString() +
+                " is not one a gaussian is read from; not read");
             return false;
         }
         size_t particles = 0;
@@ -436,6 +447,8 @@ void HdAtheneaParticleField::Sync(HdSceneDelegate* delegate, HdRenderParam* rend
                 primvarColourSpace(delegate, id, TfToken(channels.baseColour.primvar)));
             arrays.baseColourSrgb = linear.has_value() && !*linear;
         }
+        say("its bound material " + material.GetString() + " (" + channels.surface + ") " +
+            (said ? "says what its gaussians are made of" : "says nothing a gaussian is made of"));
         return said;
     };
     // A BOUND MATERIAL: what the field says a gaussian is made of, in the

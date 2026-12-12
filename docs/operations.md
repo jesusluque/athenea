@@ -3178,7 +3178,11 @@ than the particles is warned of and the AtheneaSplat one stands. A field with
 a material that says anything is relit unless it authors
 `primvars:athenea:splat:relight` itself; a material that says nothing a
 gaussian uses (a surface of another kind, every input a texture) changes
-nothing. The base colour is in the space USD resolves for its primvar (a
+nothing. What became of a bound material is logged once a field:
+`hdAthenea: <prim>: its bound material <material> (<surface>) says what its
+gaussians are made of`, `... says nothing a gaussian is made of`, or `the
+surface of its bound material <material> is not one a gaussian is read from;
+not read`. The base colour is in the space USD resolves for its primvar (a
 colour primvar carries one; none is linear Rec.709); where that is not the
 harmonics' space the cloud takes the colour's and the rest of the harmonics
 are dropped. A normal is read as a direction in the field's own space, not

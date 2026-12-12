@@ -3285,7 +3285,12 @@ primvar que nombra el material y es más corto que las partículas se avisa y
 queda el de AtheneaSplat. Un field con un material que dice algo se reilumina
 salvo que él mismo escriba `primvars:athenea:splat:relight`; un material que
 no dice nada que use una gaussiana (una superficie de otro tipo, todas las
-entradas texturas) no cambia nada. El color base está en el espacio que USD
+entradas texturas) no cambia nada. Lo que ha sido de un material ligado se
+registra una vez por field:
+`hdAthenea: <prim>: its bound material <material> (<surface>) says what its
+gaussians are made of`, `... says nothing a gaussian is made of`, o `the
+surface of its bound material <material> is not one a gaussian is read from;
+not read`. El color base está en el espacio que USD
 resuelve para su primvar (un primvar de color lleva uno; ninguno es Rec.709
 lineal); donde no es el espacio de los armónicos, la nube toma el del color y
 el resto de los armónicos se descarta. Una normal se lee como una dirección
