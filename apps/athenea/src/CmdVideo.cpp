@@ -2164,12 +2164,15 @@ void addVideo(CLI::App& app) {
             std::map<std::string, std::pair<double, double>> groups;   // max, mean
             uint64_t farSplats = 0;
             for (size_t a = 0; a < worst.size(); ++a) {
-                auto& g = groups[groupOf(static_cast<uint32_t>(a))];
+                auto& g = groups[layout.occlusion && a == layout.occlusionAttribute()
+                                     ? "occlusion"
+                                     : groupOf(static_cast<uint32_t>(a))];
                 g.first = std::max(g.first, worst[a].maxSteps);
                 g.second = std::max(g.second, meanSum[a] / static_cast<double>(checked));
                 if (a < 3) farSplats += worst[a].farSplats;
             }
-            for (const char* name : {"position", "opacity", "log scale", "rotation", "base colour", "rest"}) {
+            for (const char* name : {"position", "opacity", "log scale", "rotation", "base colour", "rest",
+                                     "occlusion"}) {
                 const auto it = groups.find(name);
                 if (it == groups.end()) continue;
                 cli::out("video-encode: %-12s max %.2f steps, mean %.3f%s\n", name, it->second.first,

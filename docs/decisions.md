@@ -19396,7 +19396,8 @@ not the relighting's).
   occlusion plane goes with the planes' own geometry and with the exact geometry layer, as measured above, and
   is refused with geometry in the video (`--geometry-video`), whose plane order it was not laid out or measured
   for. The figures above are the branch's, of 30 Oct, not measured again; `athenea_video_tests` holds the
-  layout and the round trip of the plane.
+  layout and the round trip of the plane. `video-encode --check` prints the plane's error as its own row,
+  `occlusion`.
 
 ## Geometry in the video: everything in the HEVC picture (30 Oct)
 
