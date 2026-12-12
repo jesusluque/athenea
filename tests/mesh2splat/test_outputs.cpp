@@ -156,6 +156,70 @@ TEST_CASE("a budget shared between meshes leaves none of their triangles out", "
     CHECK(there * 100 >= kBudget * 85);
 }
 
+// A BUDGET UNDER THE SUB-CELL TRIANGLES THINS A PART ACROSS ITSELF. The same
+// two cards with --max-splats 24: sixty-four triangles, and a triangle no
+// cell centre falls in is one gaussian at any cell, so no cell fits and the
+// conversion's cut kept the first triangles in mesh order and none after
+// them (`--budget-in-order` still does). Thinned by a hash of
+// the triangle (the effect's `floorKeep`), what is kept is spread over the
+// card: its upper half holds gaussians too, and the cloud is no more than the
+// budget.
+TEST_CASE("a budget under the sub-cell triangles thins each part across itself", "[mesh2splat][gpu]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    constexpr uint32_t kBudget = 24;
+    constexpr uint32_t kRows = 16;
+    auto check = gpu::ComputeKernel::create(*gpu->library, "athenea/test/mesh2splat_output_check", "m2sStripCounts");
+    if (!check) FAIL(check.error().toString());
+    struct Halves {
+        uint32_t there = 0;
+        uint32_t upper[2] = {0, 0};   ///< gaussians on each card's strips 8 to 15
+    };
+    const auto halvesOf = [&](const char* name) {
+        const fs::path stage = output(name);
+        REQUIRE(fs::exists(stage));
+        auto raw = usd::readParticleFieldRecords(stage);
+        if (!raw) FAIL(raw.error().toString());
+        REQUIRE(raw->count > 0);
+        auto records = gpu::Buffer::fromSpan<float>(*gpu->device, raw->records, "test.records");
+        REQUIRE(records);
+        gpu::Buffer counts = test::uintBuffer(*gpu->device, 2 * kRows, "counts");
+        gpu::CommandBatch batch(*gpu->device);
+        check->dispatch(batch, {raw->count, 1, 1}, [&](rhi::ShaderCursor cursor) {
+            cursor["records"].setBinding(records->rhi());
+            cursor["counts"].setBinding(counts.rhi());
+            cursor["params"]["count"].setData(raw->count);
+            cursor["params"]["stride"].setData(raw->encoding.floatsPerRecord);
+            cursor["params"]["opacity"].setData(raw->encoding.opacity);
+            cursor["strips"]["x"].setData(raw->encoding.x);
+            cursor["strips"]["y"].setData(raw->encoding.y);
+            cursor["strips"]["rows"].setData(kRows);
+            cursor["strips"]["split"].setData(1.25F);
+        });
+        REQUIRE(batch.submit(true));
+        uint32_t perStrip[2 * kRows] = {};
+        REQUIRE(counts.read(*gpu->device, 0, sizeof(perStrip), perStrip));
+        Halves halves;
+        for (uint32_t s = 0; s < 2 * kRows; ++s) {
+            halves.there += perStrip[s];
+            halves.upper[s / kRows] += s % kRows >= kRows / 2 ? perStrip[s] : 0;
+        }
+        return halves;
+    };
+    const Halves thinned = halvesOf("budget_floor.usda");
+    const Halves inOrder = halvesOf("budget_floor_in_order.usda");
+    std::printf("  budget %u: thinned %u gaussians, %u and %u on the cards' upper halves; in order %u, %u and %u\n",
+                kBudget, thinned.there, thinned.upper[0], thinned.upper[1], inOrder.there, inOrder.upper[0],
+                inOrder.upper[1]);
+    CHECK(thinned.there <= kBudget);
+    CHECK(thinned.there * 2 >= kBudget);
+    CHECK(thinned.upper[0] > 0);
+    CHECK(thinned.upper[1] > 0);
+    // The cut in mesh order, kept behind its flag: the budget is spent on
+    // the first triangles met, and the second card's upper strips hold none.
+    CHECK(inOrder.there <= kBudget);
+    CHECK(inOrder.upper[1] == 0);
+}
+
 // A CAMERA'S PIXEL DECIDES EACH MESH'S CELL (`--cell-from-camera`, Mesh2GS).
 // The red card stands three units from the lens and the blue one about seven:
 // a pixel covers 2.3 times as much at the blue card, so its cell is that much

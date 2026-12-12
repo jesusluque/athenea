@@ -613,9 +613,9 @@ de TX bajo un sol compacto: cada canal sobre el verde a menos de un 5 % del
 GT en dos ventanas fijas de la bola (el lado del cuerpo que mira al cielo y
 el núcleo del hueco; las medias son las del efecto Measure), y la regla de
 1,25 de la media donde cada canal es al menos 0,70 del GT -- por debajo se
-lista como pendiente del nivel de TX y no falla. La ventana del cuerpo queda
-pendiente igual donde su propio nivel está por debajo de 0,70 del GT (un sol
-duro, donde el tono se mueve con el nivel); la del hueco siempre cuenta.
+lista como pendiente del nivel de TX y no falla. Una ventana queda pendiente
+igual donde su propio nivel está por debajo de 0,90 del GT (el tono se mueve
+con el nivel ahí) y cuenta en otro caso.
 `METAL_LEVEL_WAITS_ON_TX` devuelve los metales a la regla completa cuando
 llegue el arreglo de TX.
 `compare_matx.py --write-baseline` reescribe la referencia a partir de un
@@ -1381,6 +1381,21 @@ relieve, `m/4` plana), así que `w > 0.5` sigue diciendo relieve; `bakeBody`
 la lee (`bakeMetalness`) y conserva un lóbulo Schlick como el metal que es
 siempre que el material sea metal en algo y no esté escrito con un conductor,
 sea cual sea su reflectividad.
+
+**Fibras** (`mesh2splat --fibres`, propuesta 106). `usd::MeshStage` lee unas
+`BasisCurves` lineales como un `StageMesh` con `fibres` activado: cada segmento
+un triángulo (a, b, b), el `UVMap` de la curva como `st`, sus `widths` como
+`st2` (ancho, 0) -- solo contabilidad. El modo `fibre` del efecto
+(`m2sFibreEmit`) cuenta y escribe `fibrePerSegment` gaussianas por segmento en
+forma cerrada, con el primer eje en la tangente y sigma transversal
+`w / (o √(2π))`, y pone el radio de la hebra en la w de los tamaños del
+registro. El gather lee esa w como marca: la tercera entrada del rayo pasa a
+ser la tangente con w igual a menos el radio, y el bake del trazador
+(`bakeFibre`, `bakeFacingOf`) gira la normal de cada muestra alrededor de la
+tangente entre ocho estratos y baja sobre la hebra desde ese lado, así que la
+transferencia de una fibra es el promedio azimutal de un Lambert (el difuso de
+Kajiya-Kay). Una pieza de fibras nunca es `closed`, y lo que cuenta es su
+propio presupuesto.
 
 **Joints y pesos**, con `--skinned`: cuatro de cada por gaussiana, mezclados
 desde las esquinas del triángulo, para que la nube se deforme con el esqueleto

@@ -589,9 +589,9 @@ compact sun: each channel over green within 5% of the GT's in two fixed
 windows of the ball (the body's sky-facing side, the hollow's core; the
 means are the Measure effect's), and the mean's 1.25 rule where every
 channel is at least 0.70 of the GT's -- below that it is listed as pending
-TX's level and does not fail. The body's window is pending in the same way
-where its own level is under 0.70 of the GT's (a hard sun, where the hue
-moves with the level); the hollow's always holds. `METAL_LEVEL_WAITS_ON_TX`
+TX's level and does not fail. A window is pending in the same way where its
+own level is under 0.90 of the GT's (the hue moves with the level there) and
+holds otherwise. `METAL_LEVEL_WAITS_ON_TX`
 returns metals to the full rule once TX's fix lands.
 `compare_matx.py --write-baseline` rewrites the baseline from a sweep; it
 changes in the commit whose effect it records. `MATX_MX_RESOURCES`,
@@ -1315,6 +1315,20 @@ metalness into the w of its third ray entry (`1 + m/4` raised, `m/4` flat), so
 `w > 0.5` still says raised; `bakeBody` reads it (`bakeMetalness`) and keeps a
 Schlick lobe as the metal it is wherever the material is metal at all and was
 not written with a conductor, whatever its reflectivity.
+
+**Fibres** (`mesh2splat --fibres`, proposal 106). `usd::MeshStage` reads a
+linear `BasisCurves` as a `StageMesh` with `fibres` set: each segment a
+triangle (a, b, b), the curve's `UVMap` as `st`, its `widths` as `st2`
+(width, 0) -- bookkeeping only. The effect's `fibre` mode
+(`m2sFibreEmit`) counts and writes `fibrePerSegment` gaussians a segment in
+closed form, first axis on the tangent, sigma across `w / (o √(2π))`, and
+puts the strand's radius in the w of the record's sizes. The gather reads that
+w as the flag: the third ray entry becomes the tangent with w minus the
+radius, and the tracer's bake (`bakeFibre`, `bakeFacingOf`) turns each
+sample's normal about the tangent among eight strata and comes down onto the
+strand from that side, so a fibre's transfer is the azimuthal average of a
+Lambert (Kajiya-Kay's diffuse). A fibre piece is never `closed`, and its
+count is its own budget.
 
 **Joints and weights**, with `--skinned`: four of each a gaussian, blended
 from the triangle's corners, so the cloud deforms with the skeleton that

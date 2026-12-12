@@ -6559,6 +6559,71 @@ vertices have more) is a separate error, of position and not of frame, and is
 not measured here. A coarse LOD level's larger gaussians linearise more of the
 blend's curvature; GradRig's resampling criterion would act there.
 
+**The gradients' reach.** The elastic term is a linearisation: it says how
+the weights change across the gaussian from their gradient at its centre.
+That holds while the weights change over a distance larger than the
+gaussian. Where they change over less -- a hair tube a tenth of a millimetre
+across under a gaussian of two, or a weight that switches joints from one
+vertex to the next -- the gradient taken over the gaussian's whole extent says
+the weights leave [0, 1], and two joints a few centimetres apart stretch a
+millimetre gaussian into a spike tens of centimetres long. Einar (Blender
+Studio's rig, converted `--skinned --transfer`, 3 M gaussians) showed it:
+with the arms hanging, 90 degrees from the T-pose they were bound in, long dark
+spikes stood off both shoulders (robot-arm hoses blending the shoulder guard
+with a bolt of the other shoulder's tyre, 0.2 cm gaussians posed 12-36 cm
+long; hair tubes 0.01-0.2 cm posed 1.6-36 cm), while the blend's own part
+moved no gaussian past 1.1 cm. The kernel now holds the term to what the
+weights can do: on each rest axis, `size * sum_k |d w_k|` -- the weights'
+total change across one size -- at most a half (`kWeightReach`), one weight
+going from nothing to all and another back over the four sizes a gaussian is
+seen across. Past that the term is scaled down on that axis; below it, which
+is a ramp wider than the gaussian, nothing changes. The posed size is then
+bounded by about a quarter of the joints' disagreement rather than by the
+gradient.
+
+Measured (`tests/scene/test_loading.cpp`, the strip): a sixth case bends the
+strip over a ramp 1 cm wide under gaussians of 2 cm; 32 of 4096 are held, and
+all 4096 match the held Jacobian within 3 %; the five wide-ramp cases hold
+none and are unchanged. The sparrow's skinned TX cloud (`sparrow_skin_tx`,
+300 862 gaussians; 1 046 reach past a half) rasterised at frames 5 and 31 with
+the kernel before and after: 68 and 75 of 786 432 pixels differ by more than
+2 levels, PSNR 75 dB -- the same bird.
+
+On Einar the conversion's input was also at fault (the exporter's weights, not
+the engine): a per-vertex "best single joint" chosen over the whole skeleton at
+three frames of the wave picked joints that happened to move alike there -- a
+shoulder bolt, a knee, the satchel's chain for hair at the nape -- and they
+parted at the frames the arms hang. The exporter now chooses on nine frames
+(1 to 92), among the joints its candidates use and those within 20 cm, and
+averages the weights over the mesh's edges twice. The two changes together,
+frames 1, 4, 49 and 92 against the meshes path traced:
+
+| frame, view | PSNR dB before / after | SSIM before / after | pixels much darker than the GT, upper body (before / after) | gaussians posed > 4x their bind size and > 1 cm (before / after) | largest posed size, cm |
+|---|---|---|---|---|---|
+| 1, front | 26.76 / 27.80 | 0.897 / 0.905 | 21 020 / 13 546 | 4 205 / 27 | 35.9 / 1.7 |
+| 1, three-quarter | 27.30 / 28.56 | 0.914 / 0.921 | 16 063 / 10 344 | | |
+| 4, front | 26.83 / 27.73 | 0.896 / 0.903 | 20 135 / 13 662 | 3 911 / 28 | 32.5 / 1.7 |
+| 4, three-quarter | 27.37 / 28.42 | 0.912 / 0.918 | 15 995 / 10 942 | | |
+| 49, front | 27.66 / 27.89 | 0.899 / 0.901 | 13 591 / 12 154 | 2 220 / 55 | 9.9 / 1.7 |
+| 49, three-quarter | 28.34 / 28.47 | 0.914 / 0.915 | 10 817 / 10 167 | | |
+| 92, front | 27.02 / 27.80 | 0.896 / 0.903 | 18 788 / 13 368 | 3 652 / 28 | 28.9 / 1.6 |
+| 92, three-quarter | 27.57 / 28.42 | 0.913 / 0.918 | 15 301 / 10 984 | | |
+
+The reference is the new export's meshes path traced (512 paths, denoised,
+1024x1536) for both columns; "much darker" is `Y(GT) - 2 Y(raster) > 0.05`
+in the top 850 rows, which also counts the beard's known darkness (about 10 000
+pixels on any frame). Each change alone: the reach on the old weights takes
+the frame-1 front to 27.03 dB (the hoses' spikes stay: their two joints part by
+half a metre); the new weights on the old kernel give the same images as both
+(27.80 dB) but not the same cloud -- their smoothed weights vary across hair
+tubes fast enough that the stored gradients reach half's largest value, and
+75 gaussians at frame 49 pose past 2 cm, one to 4.9 m (a thin line across the
+frame). With the reach no gaussian poses past 1.7 cm on any of the four
+frames. Raster time is unchanged (41-43 ms a frame, median of 8, both).
+
+The Spark WebGPU player's skinner (`athenea_adapter/skin.slang`) restates this
+kernel and takes the same limit.
+
 ## The file carries the rig, not the frames
 
 `AtheneaSplatSkinningAPI` (`modules/usd/schemas/generatedSchema.usda`) is what a
@@ -10479,6 +10544,16 @@ root) x (instance transform, prototype root's own transform included) x
 buffers are counted references. Nested instancers are expanded at the
 innermost level only.
 
+USD's own instancing went the same way later. `Traverse()` stops at an
+`instanceable` prim -- what is under it lives in a prototype -- so a mesh
+there was not read at all while Hydra drew it: found by the analysis of the
+Corvette conversion against upstream mesh2splat, though the Corvette has no
+instances. The read now walks `Traverse(UsdTraverseInstanceProxies())`, and
+each instance proxy is a mesh of its own, at its proxy path and with its
+instance's transform. `athenea_usd_tests "a mesh under instanceable prims*"`:
+a class referenced instanceable at x = -3 and x = 3
+reads as two meshes, `/Car/Left/Tyre` and `/Car/Right/Tyre`, at those places.
+
 Not fixed: a light bake of the chess set under the default lights leaves 80
 pixels of infinity in a 960x540 frame, on metallic rims and crowns, whose
 coefficients overflow half precision. The rest of the bake is right; a clamp
@@ -11957,6 +12032,136 @@ no share and is skipped): `ctest -R "mesh2splat|platform|emissive|emission|
 covers what|opacity is read"` 20 of 20, `athenea_coverage_tests` and
 `athenea_render_tests` all pass, no case skipped. A `.athc` does not carry the
 emission either.
+## Finer where the surface asks (task d1)
+
+The cell a piece walks was one number for the whole piece: its box over
+`--resolution`, or a camera's pixel where the piece is nearest, coarsened
+alike for the budget. Nothing about the surface entered it, so the Corvette's
+chrome trim, badges and lamp reflectors got the paint's cell. Measured on the
+s65 car (14 705 297 gaussians, the gate camera): logos, emblems and chrome
+trim are 1.0 to 1.8 gaussians a triangle -- the floor of one a triangle, since
+their triangles are finer than the cell -- and a TX gaussian's stored
+roughness on them is widened by the specular filter (Toksvig) by 0.08 on
+chrome and 0.6 on the logos, because the normal turns across the gaussian.
+The user asked for more detail on small, chrome and reflective parts, the
+paint and the rough metal left as they are, decided by the conversion.
+
+**What the surface asks is measured where the piece is counted.** The
+Mesh2Splat effect has a fifth kernel, `m2sMeasure`, run by the count's run
+when the host asks (`measure`, additive): one thread a triangle, weighed by
+its area in sixteenths of a cell (one at least, 1024 at most, so a piece's
+sums stay inside a word), it adds to two histograms of 24 half-octave bins in
+the counters past the eighth word:
+
+- how far the normal turns across one cell -- the larger principal curvature
+  of the shape operator TX already writes (`m2sShape`), times the cell;
+- where the material has an albedo map, how big a texel is against the cell
+  (the triangle's area over its area in texels), counted only where the map
+  moves across that cell: four by four samples of the albedo over one cell
+  at the triangle's middle, their spread in perceived brightness (the root of
+  the luminance) past 0.02. A brushed metal's grain moves by a few
+  thousandths, a decal's letters by tenths (the Corvette's
+  `Brushed_steel_baseColor` and `Corvette_logo_Diffuse`, measured on the
+  processor for the calibration only).
+
+The fifty numbers are attached as `measures`; the host relays them, with four
+numbers of each piece's material, to `mesh2splat_cells`, which decides.
+
+**Two rules, each at most four times finer.**
+
+- *A sharp reflector* -- metallic or a specular weight at least a half, base
+  roughness under 0.2, no transmission; the coat is not asked, so a lacquered
+  paint is not one -- walks a cell over which three quarters of its area turn
+  the normal by at most four lobes, a lobe being roughness² (at least 0.02).
+- *A busy albedo* -- at least a tenth of the area moving across a cell --
+  walks a cell of two texels (the median texel of what moves).
+
+A piece both rules leave alone keeps its cell to the bit: the cell is only
+divided where the factor is over one. The finer cell is held to the user's
+`--cell-min`; the budget's factor applies after, as before. Without a camera
+the factor multiplies the resolution and divides the bounds. The pieces made
+finer are counted again before the budget is shared, so the shares are of
+what they will want. Each piece's log line says what it got and why.
+`--refine-metal` and `--refine-texture` take `auto` (four), `off`, or the
+most as a number. All three rules (the glass rule below is the third) are
+`off` unless asked for: the Corvette's per-material gate measured below gives
+Chrome 1.66 against 0.53 with the rules on, so a conversion that names none of
+them is unchanged, to the bit.
+
+**Calibrated on the Corvette, on the processor, from the s65 cloud** (each
+gaussian's curvature and size; a gaussian smaller than its cell standing for
+its triangle's area). Four lobes a cell and a cap of four:
+
+| constants | added gaussians |
+|---|---|
+| 1 lobe, alpha at least 0.01 | +3.91 M (+27 %) |
+| 2 lobes, 0.02 | +2.58 M (+18 %) |
+| **4 lobes, 0.02** | **+1.93 M (+13 %)** |
+
+Almost every sharp piece reaches the cap: the grille's chrome bar (turn 0.39
+radians a cell over a quarter of its area), the headlight housings (Chrome_Dark
+0.1, 0.1 to 0.4), the rear reflectors, the badges (5 to 25 radians: their
+slivers' normals turn by tens of degrees over a tenth of a millimetre). The
+paint (0.34, coated), the rims (Rim_Paint 0.34), Metal_rough (0.22) and
+Metal_Rough_Black (0.20) are outside the rule, so the gate's paint, rim and
+rough metal clouds are the same clouds. The texture rule finds two maps on
+the car: the logos' (a texel 0.15 to 0.47 of a cell; most of their triangles
+are still finer than the finer cell, so they gain little) and the brake
+rotors' brushed steel (a texel 0.007 of a cell, but its spread under the
+floor, so not refined). The estimate does not see that a badge's triangles
+stay at one gaussian each past a cell of their size; the counts the
+conversion logs are the measure.
+
+**Glass is specular too (a third rule, `--refine-glass`).** The headlight
+close-up barely moved under the first two (relMSE 0.355 to 0.350 against the
+2048-path frame): its cover and lenses are clear glass (Glass_Headlight,
+Glass_Clear: transmission 1, roughness 0), outside the reflector rule, and
+what they reflect and bend is what the frame lost. A clear glass -- any
+transmission, base roughness under 0.2 -- now walks the cell the reflector
+rule would give it for the same turn, four lobes of roughness² (0.02 at
+least) over three quarters of its area, at most four times finer. A frosted
+glass (Glass_Red_Blured, 0.4) and Glass_Orange_Bump (0.2) keep their cell.
+The log says `a sharp glass` where this rule decided. Measured on the headlights alone (the rest of the car hidden from the conversion, the bake still tracing it): only Main_Lens is refined (x1.31); the cover bends too gently for a 2 mm cell, and the close-up stays at 0.350. What the headlight lacks is not density but the sharpness of what the cover reflects and shows through it. Tested by the same strip
+as a clear glass (refined) and as a frosted one (kept), `mesh2splat_refine_glass`
+and `_keeps`.
+
+**Levels of detail from a camera were all the first.** `--lod-levels` halves
+`--resolution` a level, and a camera's cell never read the resolution, so
+every level was the same cloud. A level's camera cell is now the pixel 2^level
+wide (`coarsen`, set by the levels' loop), and the log says so.
+
+Tests (`tests/data/density/refine.usda`: a half-cylinder strip of radius 1 cm
+as chrome, as a rough metal, as a coated paint and as a clear and a frosted
+glass, a flat chrome card, a card
+with a fine checker and one with plain grey): the chrome strip and the
+checker are refined, nothing else is (`mesh2splat_refine_chrome`, `_decal`,
+`_keeps`), nothing is with both rules off (`_off`), and levels of detail from
+a camera say their wider pixel (`mesh2splat_lod_from_camera`).
+
+**Measured** (the metal and texture rules, `~/luc/athenea-gpu/gpu_d1.sh`): the
+car before and after at four close-up cameras against 2048-path frames at
+1024 px, relMSE and the mean of the frame's middle against the trace's:
+
+| close-up | relMSE before | after | middle before | after | traced |
+|---|---|---|---|---|---|
+| front logo | 1.005 | 0.240 | 0.146 | 0.080 | 0.059 |
+| headlight | 0.355 | 0.350 | 0.130 | 0.130 | 0.136 |
+| front-left wheel | 0.0182 | 0.0163 | 0.0112 | 0.0107 | 0.0111 |
+| chrome bar | 0.168 | 0.065 | 0.025 | 0.0185 | 0.0185 |
+
+14 705 297 gaussians became 14 977 717 (+1.9 %, not the estimate's +13 %:
+most refined triangles stay one gaussian each): chrome x2.12, logos x1.28,
+headlights x1.29; paint, rims and Metal_rough the same clouds. The TX
+balls' gate gives s95's numbers to the digit; the Corvette's per-material gate
+does not: Chrome 0.53 to 1.66 (first 0.55 to 1.44), the rest identical. 82 % of
+that error is some twenty pixels of the side emblem's flagpole, drawn 3 to 4.5
+where the trace has 0.05 to 0.1: its sliver triangles, each finer than the
+cell, become discs as wide as their longest edge, and refining makes more of
+them. The rules are off by default for that. **Not done:** a sub-cell triangle's gaussian
+is still a disc as wide as its longest edge, and the specular filter still
+multiplies the fastest turn by the wider size; on slivers both blur what a
+finer cell cannot reach (the analysis's R1 and R2).
+
 ## A posed cloud refits its ray tracing structure
 
 A skinned cloud is posed into the same two buffers every frame, and
@@ -16260,6 +16465,16 @@ pending, not failing, wherever its own level in the window is under 0.70 of
 the GT's -- generic, not by sky; a test red for a cause someone else owns
 would hide this branch's own regressions -- and the hollow's always holds.
 `METAL_LEVEL_WAITS_ON_TX` goes false with that fix, and both pendings go.
+
+**m3, rebased onto 6a232e8** (the GTs traced again: every GT under an image
+dome since 2ef1ca1 had been too bright): the four non-metals keep their
+colour under both skies; copper and the brass under goegap are pending; the
+brass's hollow under the shop read b/g 0.345 against 0.324, 6.5% off. Its
+level there is 0.83, and a metal at 0.80 of its light under a coat at all of
+its own predicts b/g 0.347: the hollow is metal seen in metal, TX's concave
+metal item, and the mixture moves the hue with the level as on the body
+under a sun. So every window is pending on hue where its own level is under
+0.90 of the GT's (`WINDOW_LEVEL`), and holds at or above it.
 
 ### Not done
 
@@ -32093,3 +32308,168 @@ conflicts from the trunk. **Not done**, and that branch had: the denoiser's and 
 progress, the counts in the delegate's `GetRenderStats` for a host (usdview, Blender's bar), the line in the
 viewer, a rate that leaves the stage's load out, and a held image not being traced a pass past its total.
 
+## Hair from curves: a chain of fibre gaussians a strand (proposal 106, 1 Nov)
+
+**The budget first.** Einar (Blender Studio, CC-BY) at 2.4 M gaussians lost its beard and brows. The log said
+"the budget is exhausted: 1273410 splats did not fit", which read as the brows getting nothing; they got 34 859
+of the 117 040 they counted at the coarsened cell. Every part got its share -- the cut was inside each part. A
+triangle smaller than a cell is written as one gaussian at its middle (the Buick's grille), so it does not shrink
+when the budget coarsens the cell, and a hair tube is three faces 0.16 mm across: the beard's 922 740 triangles
+counted 973 847 at the coarse cell for a share of 364 712, and a run with a budget under its count keeps the
+first gaussians in the mesh's order. The beard was the first 37 % of its strands, whole, and nothing of the rest
+(the v2 front view shows half a beard). Now a part over its share is counted twice more at its own cell -- as it
+is, and with none of its sub-cell triangles -- and keeps the share of those that its share leaves, chosen by a
+hash of the triangle in the effect (`floorKeep`, `m2sFloorKept`): the same total, spread over the whole part.
+`--budget-in-order` keeps the old cut. Surfaces lose little: at 2.4 M the head counted 4 % over its share at the
+coarse cell, all of it sub-cell triangles in dense places its cells already cover.
+
+**On the shared budget that counts again (12 Dec).** The thinning above was written on a base without "A shared
+budget leaves no triangle out" (26 Oct), which counts every piece again at its coarser cell and scales the shares
+alike until the counts fit, so that no mesh loses a triangle. The two are joined with that rule first: the search
+for a factor runs as it did, and a part whose sub-cell triangles keep its count up takes them all while the other
+parts walk a coarser cell. Only where no factor fits -- the sub-cell triangles alone are over the budget, the case
+that kept the first triangles in mesh order -- are the parts over their proportional share thinned by `floorKeep`
+as above, and the search run again over the thinned counts. `--budget-in-order` leaves that case its cut. The
+effect's `floorKeep` is additive (1: every sub-cell triangle keeps its gaussian). The table below is the branch's:
+"step 0" there thinned the beard to its proportional share at 2.4 M, which this rule does not do while a factor
+fits; Einar was not converted again on it. Test: `mesh2splat_output_budget_floor` and `athenea_mesh2splat_tests
+"a budget under the sub-cell triangles*"`.
+
+**The fibre.** `--fibres` reads linear `BasisCurves` (`MeshStage`, a segment a triangle (a, b, b), widths in the
+second texture set -- bookkeeping), and the effect writes `--fibre-per-segment` gaussians a segment in closed
+form: centre on the segment, first axis on the tangent, sigma along `--fibre-axial` of the spacing (0.5 for one,
+0.75 for two), sigma across `w / (o sqrt(2 pi))` at peak opacity `o`, so the integral of alpha across the strand
+is its width; the raster's Mip-Splatting compensation then draws a strand of three quarters of a pixel as a
+line of a pixel at that coverage. The colour is the material's map at the curve's UV (the root's surface UV).
+The second axis is the strand's normal turned away from the middle of the model's box. The strands count on their
+own budget: they do not depend on the cell, and the surfaces share what is left.
+
+**The fibre's transfer.** A strand has no one normal. The gather marks a fibre's bake ray (third entry: the
+tangent, w minus the radius), and the tracer's bake turns each sample's normal about the tangent among eight
+strata and comes down onto the strand from that side (`bakeFibre`, `bakeFacingOf`): the projection over the
+samples is the azimuthal average of a Lambert, `sin(theta) / pi` from the tangent (Kajiya-Kay's diffuse). That
+is what the path traced tubes look like from further than their width.
+
+**The stage it bakes against.** The engine's path tracer drew the curves grey (its curve tubes did not read
+the hair's map; not looked into), so the stage holds the groom twice: the tubes, which the bake traces as the
+ground truth does and `--skip` leaves out of the cloud, and the curves with purpose `guide`, which no renderer draws
+and `--fibres` reads. Baked either way, the first fibres still came out grey: their albedo was right (dark, by
+`--splat-view 1`) and their sky visibility about 0.5, but every fibre of the chain faced the same way, out of the
+model, and the polish reflected the dome as one mirror -- the whole beard caught one highlight. A strand's normals
+turn round it, so each segment's normal is now turned about the tangent by a hash of it, within the half that
+faces out of the model. That darkened the chin by a tenth (0.096 to 0.090 in red) and no more: the
+grey is not that one mirror (below).
+
+**Measured** (Einar, 2.4 M gaussians, TX 32 paths, the v2 command; 1024 px against the mesh path traced; the mask is
+where the mesh rasterised with and without beard, moustache and brows differs: 48 749 pixels in CamFront; ms is the
+median of 19 frames, Release, M5 Pro):
+
+| | CamFront full | mask relMSE / PSNR / SSIM | CamThreeQuarter full | mask | CamSide full | mask | CamBrim full | mask | ms (Front) |
+|---|---|---|---|---|---|---|---|---|---|
+| v2 (cut in order) | 0.0113, 30.53 dB | 0.142 / 20.6 / 0.640 | 0.0154, 30.02 | 0.264 / 18.9 / 0.628 | 0.0068, 32.45 | 0.071 / 22.6 / 0.685 | 0.0279, 28.14 | 0.434 / 17.7 / 0.584 | 40.6 |
+| step 0 (thinned) | 0.0067, 31.64 dB | 0.046 / 23.2 / 0.653 | 0.0066, 31.71 | 0.059 / 22.5 / 0.641 | 0.0063, 32.48 | 0.066 / 22.5 / 0.664 | 0.0121, 29.68 | 0.121 / 21.1 / 0.610 | 40.0 |
+| A: fibres, 1 a segment (253 k) | 0.0122, 29.46 dB | 0.157 / 18.7 / 0.412 | 0.0114, 29.66 | 0.166 / 18.4 / 0.390 | 0.0082, 31.02 | 0.137 / 18.7 / 0.416 | 0.0154, 28.48 | 0.180 / 18.6 / 0.333 | 44.5 |
+| B: 2 a segment (506 k) | 0.0136, 29.17 dB | 0.183 / 18.3 / 0.352 | 0.0126, 29.38 | 0.187 / 18.1 / 0.333 | 0.0089, 30.75 | 0.154 / 18.4 / 0.355 | 0.0173, 28.19 | 0.209 / 18.3 / 0.279 | 46.2 |
+| C: as B, opacity 0.8 | 0.0136, 29.18 dB | 0.182 / 18.3 / 0.353 | 0.0126, 29.38 | 0.187 / 18.1 / 0.334 | 0.0089, 30.76 | 0.154 / 18.4 / 0.357 | 0.0172, 28.20 | 0.207 / 18.3 / 0.285 | 46.5 |
+
+Step 0 is the result: the mask's relMSE falls by two thirds to four fifths in the front views and the whole frame
+gains 1.1-1.7 dB, at the same count and the same speed. The fibres draw the beard's shape and coverage close to the
+ground truth -- full, symmetric, the strands at the contour -- but the strands come out grey where the path traced
+ones are near black: in a window on the chin the fibres average 0.09 / 0.08 / 0.07 linear against the ground
+truth's 0.05 / 0.035 / 0.03 (step 0: 0.07 / 0.036 / 0.026). Their albedo is right (`--splat-view 1`), and baking them
+as plain surfaces (`--fibre-plain-bake`, variant D) changes nothing (CamFront mask 0.1575 against 0.1574), so the
+excess is in how the frame shades them, not in the transfer; the neutral colour points at the polish, which a
+sub-pixel strand with one normal reflects more than a cylinder does. Two a segment is worse than one (more of the
+same grey), and the opacity at the same integral (C) is B to the third decimal: what decides is the integral, as
+the proposal said. The bar (mask 30 % under step 0, full frame not under v2, CamFront within 44.8 ms) is not met by
+any fibre variant; A is 44.5 ms. Conversion 200-215 s each, clouds 1.29-1.30 GB.
+
+Tests (12 Dec, `tests/data/fibres.usda`: two linear curves of four segments on a card): `mesh2splat_fibres_count`
+(sixteen gaussians at two a segment, counted apart from the card) and `mesh2splat_fibres_transfer` (a transfer
+bakes them). Neither measures an image.
+
+Not done: the fibres' shading (the polish of a strand, the R/TT/TRT lobes the bake leaves out), their skin weights
+(a strand is carried by nothing yet), the LOD of chains, and the engine's own curve tubes reading the hair map.
+
+### A whole character's maps and the picture pool (1 Nov)
+
+Einar whole (215 meshes, 3.98 M triangles, every material baked into its own maps: 792 maps, 0.93 GB as float
+pictures at `--texture-size 1024`) did not fit the conversion's picture pool: the process context's default device
+budget is 2 GB and pictures take half of it, so the trousers' maps onward were left out and the edges picture then
+failed. `mesh2splat --device-mb` sets that budget as `vdb2splat` already could; at 6144 the same conversion
+(`--skinned --transfer`, 3 M gaussians, 32 paths) ran in 200 s with every map, 6.1 GB resident.
+
+## A panorama laid on a proxy's depth, and its gaussians (11 Dec)
+
+A panorama taken from one point is made gaussians, one a pixel, at the depth of
+simple geometry where that geometry explains the picture and at a capture's
+depth elsewhere. Three pieces, each usable alone.
+
+**`athenea panorama-frames`** (`shaders/athenea/technique/panorama_frames.slang`,
+two kernels). `layPanorama` chooses a depth for every pixel of the panorama from
+two panoramas drawn from the same point with `stage --equirect`: the proxy's
+where the prim it shows there accepts the pixel's label and is marked `exact`,
+or is marked `near` and lies within a tolerance of the scene; the scene's
+otherwise. It counts, by label, which case each pixel was. `splitFace` hands the
+laid panorama on as six faces of 90 degrees, the frames `neural-scene discover
+--views` takes, and does the same for any other picture of the same panorama
+(`--also`), so a material map becomes gaussians pixel for pixel with the
+picture's. The names of the proxy's prims are matched to the ids of its
+panorama through the manifest `--equirect` writes; which labels a prim explains
+is a text file, so the command knows nothing of how a proxy was fitted.
+
+*The depth between pixels.* The first version took a face pixel's depth from
+the nearest panorama pixel, itself the nearest pixel of a 1024 px face. A
+plane's depth then steps from pixel to pixel, and a discovery takes a surface's
+tilt from its neighbours' depths. The panoramas are now drawn from 2048 px faces
+(`--equirect-face`) and a face's depth is interpolated between the panorama's
+four pixels where they are within 2% of each other, the nearest where not.
+
+**A disc's frame is right-handed in the world** (`scene_frame.slang`,
+`framePack`). The view's frame is x right, y up, z into the picture; turned to
+the world its three axes are a left-handed frame, and the quaternion made of it
+was of no rotation. A camera looking along the world's z came out right and any
+other did not: a look's piece drawn back through its own camera covered 0.97 of
+the frame along z, 0.92 along x and 0.61 to 0.88 along y. The third axis is now
+the cross of the first two in the world. Covered after: 0.999 on all six.
+
+**`neural-scene discover --fall`.** A round disc at most 1.41 pixels wide leaves
+a surface seen at a grazing angle open between its rows. With `--fall` a disc is
+stretched along the way its surface falls from the eye, by one over the cosine
+and at most one over the option, and keeps `--spread` across.
+
+**Measured** on a gallery's panorama (4096 x 2048, 8 bit), a capture of the
+same room of 2.19 M gaussians and a proxy of 32 meshes; M5 Pro, Metal, release.
+The panorama drawn back from the origin at 4096 against the picture
+(`athenea compare`, display):
+
+| | PSNR | SSIM | covered |
+|---|---|---|---|
+| the capture | 22.34 dB | 0.694 | 1.000 |
+| gaussians, before the frame was right-handed (`--spread 1`) | 22.21 dB | 0.717 | 0.882 |
+| `--fall 0.05 --spread 1` | 23.67 dB | 0.687 | 0.999 |
+| `--fall 0.05 --spread 0.5` | 25.24 dB | 0.809 | 0.868 |
+| `--fall 0.05 --spread 0.7` | 25.56 dB | 0.771 | 0.981 |
+
+6 288 053 gaussians from six faces of 1024 pixels; a later face finds 0.1 to
+0.5% of its pixels already held along the seams. The proxy's depth was taken at
+80.7% of the panorama's pixels (floor 99.1%, white walls 87.2%, brick 93.1%,
+vault 82.1%, paintings 96.5%, plinths 97.0%; trusses, skylights, lamps and
+sculptures are not in the proxy). The two panoramas take 25 s, the frames 47 s
+(three sets of six, 16 M pixels read and written as float EXR), the discovery
+58 to 126 s.
+
+From eyes 0.5 m and 1 m off the origin the walls, the paintings and the floor
+stay straight. Behind a sculpture there is nothing: the origin never saw it.
+The sculptures themselves, at the capture's depth, fray.
+
+**Not done.**
+- `neural-scene bake` and `export` take a render's pieces (`.athg`) only: a
+  discovered scene is handed on as its pieces' PLYs.
+- `stage --equirect` does not honour `--no-antialias`, so a scene of half-pixel
+  discs loses coverage to the 2D filter's compensation there; 0.7 is the width
+  that closes with it on.
+- The materials are parallel clouds, not values on one cloud's gaussians.
+- No test: the kernels were checked on this one scene. ctest was not run.
+- A disc's width is the pixel's at the face's view depth, not along its ray: at
+  a face's corner it is 1.7 times what the ray's own pixel is.

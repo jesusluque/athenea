@@ -609,6 +609,7 @@ athenea neural-scene render hall.aths --camera door --at 0 -o then.png   # the s
 | `--repaint` | `discover`, `shoot` | share | `0` | a surface the scene holds at the frame's depth whose colour is off the frame's by more than this share of the brighter of the two is taken out and made again from the frame; `0` holds a surface by its depth alone. The colours compared are means over five pixels by five of each, so that the edge of a pattern is not a change. For a stage that moves: it is what takes out the foot of a thing that rolled on, where the floor behind is within `--tolerance` of it. `0.3` is past what a found scene is off its own frame by; it makes again some 8% of a still view every frame, and a polished or glass thing all of the time, since what those show is the eye's |
 | `--refine` | `discover` | ratio | `1.5` | a surface the scene holds with gaussians more than this many times as wide as the disc this look would make there -- found from far, now seen from near -- is taken out and made again, finer; `0` holds a surface however coarse |
 | `--spread` | `discover` | pixels | `1` | a gaussian's standard deviation, in pixels at its own depth; half that at a surface's rim. Wider closes the gaps between gaussians, paints past silhouettes and is softer from a camera that took no look: `1` is where views no look took are closest, `1.3` where a look's own frame comes back closest |
+| `--fall` | `discover` | cosine, 0 to 1 | `0` | over 0, a disc is stretched along the way its surface falls from the eye, by one over the cosine between the surface's normal and the eye and at most one over this, and keeps `--spread` across: a surface seen at a grazing angle stays closed from the look's own eye. `0`: a round disc at most 1.41 times `--spread` wide. `0.05` is a disc up to twenty times as long as it is wide |
 | `--name`, `--up-axis`, `--meters-per-unit`, `--source`, `--licence` | `discover` | | | the scene's own, as `add`'s |
 | `--threshold` | `look` | pixels | `0.05` | how much a gaussian gives the frame to count as seen: its blending weight summed over its pixels |
 | `--compare` | `render` | flag | off | both ways: the latents against the harmonics (`athenea compare`'s measures) and a frame's time by each, the least of twelve |
@@ -679,6 +680,54 @@ is whole; after three failures the load ends with `the scene is
 not whole: <file> did not come in three tries (…). Reload the page to try
 again`, and what is drawn stays drawn. `window.__player.reading()` lists what
 is being read, for whoever asks why a load stands still.
+
+### 2.3.6 `athenea panorama-frames` — a panorama given a depth, as the frames a discovery takes
+
+A panorama taken from one point has no depth. It takes one from two panoramas
+drawn from the same point with `athenea stage --equirect`: a proxy's (simple
+geometry fitted to what the picture shows) where the proxy explains the pixel,
+and the scene's (a capture) elsewhere. The result is written as six square
+frames of 90 degrees with their views, which `neural-scene discover --views`
+makes a gaussian a pixel of.
+
+```sh
+athenea stage proxy.usda --equirect 4096 --equirect-face 2048 --eye 0 0 0 --target 0 0 -1 -o proxy.exr
+athenea stage capture.usda --equirect 4096 --equirect-face 2048 --eye 0 0 0 --target 0 0 -1 -o capture.exr
+athenea panorama-frames picture.exr --srgb --proxy proxy.exr --scene capture.exr \
+    --labels labels.exr --palette palette.txt --prims prims.txt -o frames
+athenea neural-scene discover scene --views frames/views.txt --frames frames --focal 12.288 --fall 0.05 --spread 0.7
+```
+
+| Option | Value | Default | What it sets |
+|---|---|---|---|
+| `panorama` | path | required | the picture: an equirectangular EXR with `R`, `G` and `B`, twice as wide as high, laid out as `--equirect` writes one (longitude 0 in the middle column, looking down -z, y up) |
+| `-o` | directory | required | where the frames are written |
+| `--srgb` | flag | off | the picture's values are display codes, and are made linear |
+| `--scene` | path | — | the scene's panorama from the same point: its `Z` |
+| `--proxy` | path | — | the proxy's panorama from the same point: its `Z`, its `id` and the ids' names (`athenea/idManifest`). Wants `--prims` |
+| `--prims` | path | — | a text file, a prim a line: `PRIMPATH exact|near LABEL...`. The labels are indices into `--palette`, counted from 0, at most 32. A prim not listed explains nothing; one the panorama does not show is reported and skipped |
+| `--labels` | path | — | the picture's labels: an EXR of the panorama's size painted with the palette's colours. Without it a prim explains every pixel it covers |
+| `--palette` | path | — | the labels' colours, `R G B` a line in the label image's own values; a pixel's label is the nearest |
+| `--tolerance` | share | `0.06` | a `near` prim's depth is taken where it is within this share of the scene's |
+| `--face` | pixels | the panorama's width / 4 | the frames' side |
+| `--eye` | x y z | `0 0 0` | where the panorama was taken from, written into `views.txt`; the orientation is the panorama's own |
+| `--also` | `NAME=IMAGE.exr`, repeatable | — | the same six frames with that picture's colours, unchanged, on the same depth, in `NAME/`: a map of the same panorama (base colour, roughness) made gaussians pixel for pixel with the picture's |
+
+A pixel's depth is the proxy's where the prim it shows there is `exact` and
+accepts the pixel's label, or is `near`, accepts it and lies within
+`--tolerance` of the scene; the scene's otherwise; and the proxy's again where
+the scene drew nothing. `exact` is for a prim fitted to the picture's own
+silhouette, which a capture may have flattened; `near` for the large surfaces a
+capture holds well.
+
+The directory holds `laid.exr` (the panorama: `R`, `G`, `B` linear, `Z` the
+distance along the ray, `label`, and `code`: 0 nothing, 1 exact, 2 near, 3 the
+depths apart, 4 a label the prim does not accept, 5 no proxy), the frames
+`front`, `right`, `back`, `left`, `up`, `down` `.exr` (`R`, `G`, `B`, `Z` the
+view depth) and `views.txt`. It prints, a label a row, how many pixels took
+each code and the share that took the proxy's depth. A frame's depth is
+interpolated between the panorama's four pixels where they are within 2% of
+each other, and is the nearest pixel's where they are not.
 
 ### 2.4 `athenea convert` — a splat file into USD, or into a `.athc` or `.athz`
 
@@ -992,6 +1041,7 @@ athenea solidify clouds/M_Pawn_Body_W.usdc ssf/M_Pawn_Body_W.usdc
 | `--splat-reflections` | flag | off | rt: a gaussian reflects the cloud it belongs to rather than only the sky |
 | `--splat-shadows` | flag | off | rt: a relit cloud shadows itself, one ray a splat |
 | `--no-antialias` | flag | antialias on | |
+| `--splat-view` | integer 0 to 15 | `0` | a parameter of the gaussians drawn in place of their light (`athenea:splatView`, numbered as in §4.2: 1 albedo, 6 normal, 7 opacity, 9 sky visibility, 10 bounce, …); 0 draws the light |
 | `--no-cloud-shadows` | flag | cloud shadows on | |
 | `--no-dome-prefilter` | flag | prefiltered | raster: a dome lights a mesh by one sample a pixel and a shadow ray |
 | `--sky-occlusion` | flag | off | raster: `athenea:skyOcclusion` |
@@ -1296,13 +1346,16 @@ recipe is §3.1 below.
 | `--thin-glass` | material path or name, repeatable | none | an override: a transmitting material read as thin-walled though neither it nor its mesh says so. A glass is already read thin-walled where its material says so or where its mesh is a sheet or a slab -- over a two-hundredth of its edges open, or any shared by more than two, or twice its volume over its area under four cells or a fiftieth of its size, which the conversion measures on the device and prints per mesh; this names one the mesh does not show. A solid glass covers `--glass-opacity` of what stands behind it; a thin wall covers what it reflects head on (under a tenth), so the cabin shows through |
 | `--solid-glass` | material path or name, repeatable | none | the override the other way: a transmitting material kept solid whatever its mesh measures |
 | `--resolution` | integer | `512` | cells across the longest side of the box the density is measured over |
-| `--lod-levels` | integer | `1` | levels of detail: the conversion again at half the resolution each time; `-o` becomes the stage that draws them as one cloud, each level a `<name>_lod<n>.usdc` beside it |
+| `--lod-levels` | integer | `1` | levels of detail: the conversion again at half the resolution each time (with `--cell-from-camera`, at a camera pixel twice as wide each time); `-o` becomes the stage that draws them as one cloud, each level a `<name>_lod<n>.usdc` beside it |
 | `--density` | `per-model` \| `per-mesh` | `per-model` | which box that is |
 | `--cell-min` | number | `0`, derived | world units; per-mesh, the finest a cell may be |
 | `--cell-max` | number | `0`, derived | world units; per-mesh, the coarsest |
 | `--max-splats` | integer | `2000000` | the budget, over the whole stage, shared between the meshes in proportion to what each wants |
 | `--cell-from-camera` | camera prim path | none | each mesh's cell is what one pixel of that camera covers where the mesh's box is nearest to it (held to the near plane), at `--time`; replaces `--density`. `--cell-min`/`--cell-max` bound it, given; nothing is derived |
 | `--camera-pixels` | integer, 1 to 65536 | `1920` | with `--cell-from-camera`: pixels across the camera's horizontal aperture |
+| `--refine-metal` | `auto` \| `off` \| number, 1 to 16 | `off` | the most a sharp reflector's cell is made finer where its normal turns under it: metallic or specular weight at least 0.5, base roughness under 0.2, no transmission; the cell is made finer until three quarters of the piece's area turns by at most four lobes (roughness², at least 0.02) a cell. A number is the most; `off` keeps every cell; `auto` is 4 |
+| `--refine-glass` | `auto` \| `off` \| number, 1 to 16 | `off` | the same as `--refine-metal`, for a clear glass: transmission over 0, base roughness under 0.2 (a headlight's cover, a lens); a frosted glass keeps its cell; `auto` is 4 |
+| `--refine-texture` | `auto` \| `off` \| number, 1 to 16 | `off` | the most a piece's cell is made finer where its albedo map moves across a cell (its brightness, the root of its luminance, spreading by over 0.02 on at least a tenth of the area): down to two texels of the map; `auto` is 4 |
 | `--sigma` | number | `1.0` | gaussian width in cells; mesh2splat's own is 0.65 |
 | `--flatness` | number | `0.1` | the third size as a fraction of the smaller of the other two; `0` makes every gaussian a surfel -- the disc of the other two, one scale exactly 0, drawn by the ray through each pixel (2D gaussian splatting) -- and marks the cloud `primvars:athenea:splat:surfel` |
 | `--opacity` | number, 0 to 1 | `1.0` | coverage: how much of what stands behind it the converted surface covers, multiplied into the material's own opacity. Every opacity is coverage -- this, the material's constant, a map's value, what a glass keeps -- and each gaussian takes what one of the several over a point needs for it, so 0.5 covers half at any size |
@@ -1313,6 +1366,12 @@ recipe is §3.1 below.
 | `--no-textures` | flag | off | ignore the maps; materials keep their constant values |
 | `--normal-map-turns` | flag | off | the normal map turns the gaussian, not only its shading. The shading normal is written either way (`primvars:athenea:splat:normal`) |
 | `--edge-reach` | number, 0 to 8 | `1.5` | how far a gaussian may reach across an edge where its surface stops (an open edge) or folds (two triangles turning by more than 40°), in its own sizes: its size square to that edge is held to its distance from it over this. Keeps a flange folded into a panel gap from standing out over the paint as a dark line, and paint from reaching over into the gap. `0` holds nothing |
+| `--fibres` | flag | off | read linear `BasisCurves` as strands (proposal 106): each segment of a curve becomes a chain of `--fibre-per-segment` gaussians along it, first axis on the tangent, colour from the material at the curve's `st`/`UVMap` (the root's surface UV, one per point). `widths` per point (or one) are required. The strands have a budget of their own: what they count is theirs, and the surfaces share what `--max-splats` leaves. Other curve bases are left out, said in the log. A strand is not skinned yet |
+| `--fibre-per-segment` | integer 1 to 8 | `2` | gaussians a segment, evenly spaced along it |
+| `--fibre-axial` | number 0.05 to 4 | `0.5` for one a segment, `0.75` for more | a fibre gaussian's deviation along the strand, over the spacing between them. At 0.75 two neighbours of opacity 1 add up to 0.96 halfway; at 0.5 to 0.85 |
+| `--fibre-opacity` | number 0.01 to 1 | `1` | a fibre gaussian's peak opacity `o`. Its deviation across is `width / (o √(2π))`, so the integral of its alpha across the strand is the strand's width whatever `o` is: lower is wider and fainter, the same coverage |
+| `--fibre-plain-bake` | flag | off | `--fibres`: bake each fibre as a surface facing its own normal, from the strand's side that normal faces, instead of turning the normal about the tangent among eight strata. For comparison: on Einar the two came out within 0.001 of relMSE |
+| `--budget-in-order` | flag | off | where no cell fits the budget (the triangles smaller than a cell alone are over it), a part keeps its first gaussians in mesh order, rather than thinning its sub-cell triangles across the whole part (see the budget below) |
 | `--no-displacement` | flag | off | ignore the materials' displacement: every gaussian stands on the flat mesh |
 | `--displace-refine` | integer, 1 to 64 | `8` | where the relief stretches a cell, split it into at most this many gaussians along each of its two axes |
 | `--simplify` | number, 0 to 1 | `0` (off) | a block of cells whose colour, metallic, roughness, emission, cut-out and normals move by no more than this -- over the block and a block past each side, all inside one triangle -- becomes one gaussian of its size. Colours and cut-out are 0 to 1; emission is compared in its own units, so a bright one merges less; normals are compared as the length of their difference, about the angle in radians |
@@ -1330,7 +1389,8 @@ recipe is §3.1 below.
 | `--bake-filter-indirect-only` | flag | off | filter the indirect light alone and leave the direct as traced |
 | `--bake-bounces` | integer | `3` | after the first hit |
 | `--bake-degree` | 0..3 | `2` | harmonics fitted; 0 is a colour |
-| `--skip` | prim path ‹repeatable› | none | not converted, with everything beneath it; unlike `--hide` the prim stays in the stage the bake traces, so what it reflects, shadows and bounces is still in the others' light |
+| `--device-mb` | integer, MB | `2048` | the device pool's ceiling on unified memory (a discrete card takes three quarters of what is free when that is more); the maps, decoded as float pictures (16 bytes a texel, held to `--texture-size`), and the conversion's other pictures share half of it. A stage of some 700 maps (a whole character, 0.9 GB at 1024) does not fit the default: the maps past it are left out, said, and the conversion fails |
+| `--skip` | prim path ‹repeatable› | none | not converted, with everything beneath it; unlike `--hide` the prim stays in the stage the bake traces, so what it reflects, shadows and bounces is still in the others' light. For a groom held twice: the tubes the bake should see, and the same strands as curves of purpose `guide` (which no renderer draws) that `--fibres` converts |
 | `--detail` | `PRIM=FACTOR` ‹repeatable› | none | where the budget is shared, the meshes at or under `PRIM` take FACTOR² times their proportional part, so their cell comes out FACTOR times finer than the rest's; never more than they want, and what they cannot take goes back to the others |
 | `--bake-toward` | 3 numbers, world units | none | bake what a camera standing there sees, reflections included, as one colour a gaussian (degree 0): for a camera that only turns about that point. A gaussian facing away bakes its body over its hemisphere |
 | `--bake-toward-radius` | world units | `0.15` | `--bake-toward`: the ball about the point the camera may stand in; each path looks from a point of it |
@@ -1903,7 +1963,8 @@ writes it as a `UsdVolParticleField3DGaussianSplat`. The defaults convert and
 bake the light in; the decisions below are the ones worth making by hand.
 What is converted is what the renderer draws: an invisible mesh, or one
 under an invisible prim, makes no gaussians, and a PointInstancer's
-prototype is converted once per instance, where each instance stands.
+prototype is converted once per instance, where each instance stands. So is
+a mesh under an `instanceable` prim: once an instance, at the instance's path.
 
 **How many gaussians, and where.** `--resolution` is cells across the longest
 side of a box, and `--density` says which box: `per-model` measures everything
@@ -1959,6 +2020,17 @@ under. The warning says how many were wanted, a line `at their coarser cells
 the pieces want N splats, P% of --max-splats` what the shares came to, and each
 mesh's log line how much coarser it walked. The counts cost one short run a
 mesh a round.
+Where no factor fits -- a triangle smaller than a cell is still one
+gaussian at its middle, so a stage made of them (a hair tube is three faces
+0.16 mm across) counts nearly as much at any cell, and those alone can be over
+the budget -- each mesh over its proportional share is counted once more
+without its sub-cell triangles, and the share of those it keeps is what its
+share leaves, chosen by a hash of the triangle: the thinning is spread over
+the whole part (the log says `N of them are sub-cell triangles, P% of those
+kept`), and the search runs again over the thinned counts. `--budget-in-order`
+leaves such a stage its first gaussians in mesh order instead. With `--fibres`
+the strands are counted apart and keep what they count; the surfaces share the
+rest.
 
 **From a camera.** `--cell-from-camera` sizes each mesh's cell by the camera
 that will look at it (Mesh2GS's rule): `z × (aperture / pixels) / focal`,
@@ -1966,7 +2038,26 @@ that will look at it (Mesh2GS's rule): `z × (aperture / pixels) / focal`,
 near clip at least, and zero inside the box), so one cell covers about one
 pixel where the mesh is nearest. Every triangle of the mesh walks exactly
 that cell. A free camera that is not in the stage is not known to the
-conversion, so this is an option and not the default.
+conversion, so this is an option and not the default. With `--lod-levels`,
+level *n* walks a pixel 2^*n* wide.
+
+**Finer where the surface asks.** Three rules make a piece's cell finer, each
+at most four times (`--refine-metal`, `--refine-glass`, `--refine-texture`),
+with or without a camera. Each is off unless asked for (`auto` is four
+times). A sharp reflector -- metallic or specular,
+base roughness under 0.2, not glass, the coat not asked -- whose normal turns
+under a cell gets a cell over which three quarters of its area turns by at
+most four lobes, a lobe being roughness² (0.02 at least): chrome trim, a
+badge, a lamp's reflector. A clear glass -- transmitting, base roughness
+under 0.2 -- is specular too and gets the same cell for the same turn: a
+headlight's cover, a lens; a frosted glass does not. An albedo map that moves across a cell -- its
+brightness spreading by more than 0.02 on a tenth of the piece at least --
+gets a cell of two texels: a decal's letters, not a brushed metal's grain.
+A paint, a rough metal, a plain map keep their cell exactly. The finer cell
+still respects `--cell-min`, and the budget coarsens it like any other. Each
+piece's log line says what it got and why (`refined x4.00 for its curvature:
+...`); with none of the three given, or `off` for all three, the conversion
+is as it was.
 
 **Textures.** Each map travels to the device as float4, sixteen bytes a texel,
 so a 4k map is 268 MB and a car with fifteen of them does not fit. The
@@ -4536,6 +4627,7 @@ A script's own header says what it needs and where it puts things.
 | `colour: no colour space '<name>' in <config>; read as the file says` | a texture names a colour space neither the config nor the studio config knows | correct the name (`athenea info` says whether OpenColorIO is built in); the texture is read as if no colour space were given |
 | `no Measure bundle on the AOFX search path` | `athenea compare` found no `rt.sparrow.aofx.measure` | build the `athenea_aofx_measure` target, or give its directory with `--path` |
 | `measure: an empty window` | `athenea compare --window` (or the effect's `window`) holds no pixel | give X0 < X1 and Y0 < Y1 inside the image |
+| `--fibres needs widths per point or one` | a linear BasisCurves read by `mesh2splat --fibres` has no `widths`, or a number of them that is neither one nor one a point | author `widths` per point (vertex interpolation) or one constant |
 | a shader compile error naming a path | the shaders on disk do not match the binary | rebuild, or point `ATHENEA_SHADER_DIR` at this build's `shaders` |
 | `this build reads no .spz` | zstd was missing when this binary was built | rebuild with zstd, or convert the capture elsewhere |
 | `video: the stream's SPS says video range (16-235); video planes are full range` | an HEVC stream whose VUI does not set full range was given to the planes decoder | encode with `athenea video-encode` (full range, '420f'), or re-encode the stream full range |

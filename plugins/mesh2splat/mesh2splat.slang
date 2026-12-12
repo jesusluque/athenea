@@ -183,7 +183,28 @@ struct M2sParams {
     float edgeReach;
     // WHERE ON THE MESH IT STANDS (m2sWrite): 0 not written; else the entry.
     uint  sourceEntry;
-    uint  edgePad0;
+    float floorKeep;         // the share of sub-cell triangles that keep their one gaussian (m2sFloorKept)
+
+    // WHAT THE SURFACE ASKS OF THE DENSITY (m2sMeasure): with `measure` set,
+    // a run that counts also writes, into the counters past the eighth, how
+    // its triangles turn under a cell and how fine and how busy its albedo
+    // is there. The host hands those to `mesh2splat_cells`, which decides
+    // whether the piece walks a finer cell.
+    uint  measure;           // 1: m2sMeasure runs after the count
+    float detailFloor;       // the albedo's spread across a cell (sqrt luminance) that counts as detail
+    uint  measurePad0;
+    uint  measurePad1;
+
+    // FIBRES (m2sFibreEmit): the mesh is curve segments, (a, b, b) a triangle,
+    // with the widths in the second set of coordinates.
+    uint  fibre;             // 1: the triangles are a curve's segments
+    uint  fibrePerSegment;   // gaussians a segment, spaced evenly along it
+    float fibreAxial;        // sigma along the fibre, over that spacing
+    float fibreOpacity;      // each one's peak; sigma across is width / (this sqrt(2 pi))
+    float fibreScale;        // the widths' unit in the world
+    uint  fibrePad0;
+    uint  fibrePad1;
+    uint  fibrePad2;
 };
 
 StructuredBuffer<float4>   mesh;        // per triangle: (position, u) and (normal, v), three corners
@@ -192,7 +213,8 @@ StructuredBuffer<float4>   normalMap;
 StructuredBuffer<float4>   metallicRoughness;
 StructuredBuffer<float4>   opacityMask; // a cut-out, read on one channel
 StructuredBuffer<float4>   influences;  // 2 entries a corner: (joint, weight) twice
-RWStructuredBuffer<uint>   counters;    // [wanted, written, degenerate, dropped, done: first triangle the budget cut]
+RWStructuredBuffer<uint>   counters;    // [wanted, written, degenerate, dropped, done: first triangle the budget cut,
+                                        //  capped, -, -, then the measures: m2sMeasure]
 RWStructuredBuffer<uint>   cellCounts;  // a triangle's covered cells, then where they start
 RWStructuredBuffer<float4> records;     // the output plane
 StructuredBuffer<float4>   texcoord2;   // the mesh picture's shape: (u2, v2) a corner, where there is a second set
@@ -203,6 +225,16 @@ StructuredBuffer<float4>   layerMap1;
 StructuredBuffer<float4>   layerMap2;
 StructuredBuffer<float4>   edgeFlags;   // the mesh picture's shape: a triangle's hard edges, in its first entry
 ConstantBuffer<M2sParams>  params;
+
+/// HOW MANY WORDS THE COUNTERS ARE, and where the measures lie in them
+/// (m2sMeasure): two histograms of kMeasureBins half-octave bins each, then
+/// two sums. Must match Mesh2Splat.cpp.
+static const uint kCounterWords = 64;
+static const uint kMeasureBins = 24;
+static const uint kCurvatureAt = 8;    // the normal's turn across a cell, by area
+static const uint kTexelAt = 32;       // the albedo's texel against the cell, where the albedo is busy, by area
+static const uint kWeightAt = 56;      // every triangle measured, by area
+static const uint kDetailAt = 57;      // those whose albedo moves across a cell, by area
 
 /// The counters start a render, and a buffer the host handed over holds
 /// whatever it held before. Cleared in a dispatch of its own so that no thread
@@ -219,6 +251,9 @@ void m2sClear(uint3 tid: SV_DispatchThreadID) {
     counters[3] = 0;
     counters[4] = params.triangles;
     counters[5] = 0;   // cells the relief would have split finer than displaceRefine allows   // every triangle fits until the scan says which did not
+    for (uint k = 6; k < kCounterWords; ++k) {
+        counters[k] = 0;   // the measures (m2sMeasure), and what is unused
+    }
 }
 
 /// Where one component of a record lands. A record is several entries long
@@ -486,6 +521,7 @@ struct M2sTriangle {
     float2 edge1, edge2;
     float  inverseTwice;
     float  cell;
+    float  cellWorld;      ///< the cell, in the world's units
     int2   first;
     uint2  span;
     uint   cells;          ///< walked, after the per-triangle bound
@@ -500,6 +536,7 @@ M2sTriangle m2sTriangleOf(uint triangle) {
     t.span = uint2(1, 1);
     t.first = int2(0, 0);
     t.cell = 1.0;
+    t.cellWorld = 1.0;
     t.oa = float2(0.0);
     t.edge1 = float2(0.0);
     t.edge2 = float2(0.0);
@@ -626,6 +663,7 @@ M2sTriangle m2sTriangleOf(uint triangle) {
     const float2 lowest = min(t.oa, min(ob, oc));
     const float2 highest = max(t.oa, max(ob, oc));
     t.cell = perCell;
+    t.cellWorld = perCell * range;
     t.first = int2(floor(lowest / t.cell));
     const int2 last = int2(floor(highest / t.cell));
     t.span = uint2(max(last.x - t.first.x + 1, 1), max(last.y - t.first.y + 1, 1));
@@ -952,6 +990,161 @@ uint2 m2sSplit(const M2sTriangle t, float2 centre, out bool capped) {
 }
 
 /// How many gaussians this triangle stands, one thread a triangle.
+/// A CURVE'S SEGMENT AS A CHAIN OF GAUSSIANS (proposal 106, option a).
+///
+/// The triangle is (a, b, b): the segment's two ends, the widths at each in
+/// the second set of coordinates, the strand's root UV as its texture
+/// coordinate. `fibrePerSegment` gaussians stand evenly along it, each with
+/// its first axis on the tangent:
+///
+/// - sigma along it is `fibreAxial` of the spacing (0.5 for one a segment,
+///   0.75 for two, where neighbours at opacity 1 meet at 0.96);
+/// - sigma across is w / (o sqrt(2 pi)) at the peak opacity o, so the
+///   integral of its alpha across the strand, o sigma sqrt(2 pi), is the
+///   strand's width: what a thread of three quarters of a pixel covers. The
+///   raster's Mip-Splatting filter then widens it to a pixel and lowers its
+///   peak in proportion, which is sub-pixel coverage for nothing.
+///
+/// Its other two axes are a normal square to the tangent, turned away from
+/// the middle of the model's box (the bake's facing, before the fibre bake
+/// turns it about the tangent), and their cross product. Record 1's w holds
+/// the strand's radius, which is what says to the gather that it is a fibre.
+bool m2sFibreSegment(uint triangle, out float3 a, out float3 b, out float2 widths, out float2 uv) {
+    const uint base = triangle * 6;
+    const float4 p0 = meshEntry(base + 0);
+    const float4 n0 = meshEntry(base + 1);
+    const float4 p1 = meshEntry(base + 2);
+    a = p0.xyz;
+    b = p1.xyz;
+    uv = float2(p0.w, n0.w);
+    widths = params.hasUv2 != 0 ? float2(texcoord2Entry(base + 0).x, texcoord2Entry(base + 2).x) * params.fibreScale
+                                : float2(0.0);
+    const float3 d = b - a;
+    return dot(d, d) > 1.0e-24 && max(widths.x, widths.y) > 0.0;
+}
+
+uint m2sFibreCount(uint triangle) {
+    float3 a, b;
+    float2 widths, uv;
+    return m2sFibreSegment(triangle, a, b, widths, uv) ? max(params.fibrePerSegment, 1u) : 0u;
+}
+
+void m2sFibreEmit(uint triangle, uint slot, uint end) {
+    float3 a, b;
+    float2 widths, uv;
+    if (!m2sFibreSegment(triangle, a, b, widths, uv)) {
+        return;
+    }
+    const uint k = max(params.fibrePerSegment, 1u);
+    const float3 d = b - a;
+    const float segment = sqrt(dot(d, d));
+    const float3 tangent = d / segment;
+    const float3 middle = params.boundsMin.xyz + 0.5 * params.boundsExtent.xyz;
+    float3 away = 0.5 * (a + b) - middle;
+    away -= tangent * dot(away, tangent);
+    if (!(dot(away, away) > 1.0e-20)) {
+        away = abs(tangent.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+        away -= tangent * dot(away, tangent);
+    }
+    // A STRAND HAS NO ONE NORMAL, and a chain whose gaussians all faced the
+    // same way reflected the dome as one mirror: the whole beard caught the
+    // same highlight, grey where the path traced tubes -- each of whose
+    // normals turns round it -- are dark with a glint here and there. So each
+    // segment's normal is turned about the tangent by a hash of it, within
+    // the half that faces away from the model: the population is the
+    // cylinder's front half, which is what an eye outside sees of it.
+    const float3 outward = normalize(away);
+    const float3 sideways = cross(tangent, outward);
+    uint h = triangle * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    const float turn = (float(h >> 8) * (1.0 / 16777216.0) - 0.5) * 3.14159265;
+    const float3 normal = outward * cos(turn) + sideways * sin(turn);
+    const float3 side = cross(normal, tangent);
+    const float4 rotation = quaternionOfFrame(tangent, side, normal);
+
+    float3 colour = params.materialColour.xyz;
+    if (params.hasAlbedo != 0) {
+        colour *= sampleWrapped(albedo, params.albedoWidth, params.albedoHeight, params.albedoStride, uv).xyz;
+    }
+    float metallic = params.metallic;
+    float roughness = params.roughness;
+    if (params.hasMetallicRoughness != 0) {
+        const float4 texel = sampleWrapped(metallicRoughness, params.mrWidth, params.mrHeight, params.mrStride, uv);
+        metallic *= texel.z;
+        roughness *= texel.y;
+    }
+    const float peak = clamp(params.fibreOpacity, 1.0e-3, 1.0);
+    const float spacing = segment / float(k);
+    const uint own = params.recordPixels - (params.displaceRefine != 0 ? 3u : 0u) -
+                     (params.emissionEntry != 0 ? 1u : 0u) - (params.lobesEntry != 0 ? 4u : 0u) -
+                     (params.curvatureEntry != 0 ? 1u : 0u) - (params.sourceEntry != 0 ? 1u : 0u);
+    for (uint j = 0; j < k && slot < end; ++j, ++slot) {
+        const float f = (float(j) + 0.5) / float(k);
+        const float3 centre = a + d * f;
+        const float width = lerp(widths.x, widths.y, f);
+        const float across = width / (peak * 2.5066282746);
+        const float along = max(params.fibreAxial * spacing, across);
+        records[recordAt(slot, 0)] = float4(centre, peak * params.materialOpacity);
+        records[recordAt(slot, 1)] = float4(along, across, across, 0.5 * width);
+        records[recordAt(slot, 2)] = rotation;
+        records[recordAt(slot, 3)] = float4(colour, 0.0);
+        if (own >= 6) {
+            records[recordAt(slot, 4)] = float4(normal, metallic);
+            records[recordAt(slot, 5)] = float4(roughness, params.transmission, uv.x, uv.y);
+        }
+        if (own >= 9) {
+            // Carried by nothing (the strand's root weights are not read yet).
+            records[recordAt(slot, 6)] = float4(0.0);
+            records[recordAt(slot, 7)] = float4(0.0);
+            records[recordAt(slot, 8)] = float4(0.0);
+        }
+        if (params.displaceRefine != 0) {
+            records[recordAt(slot, own)] = float4(centre, 0.0);
+            records[recordAt(slot, own + 1)] = float4(normal, 0.0);
+            records[recordAt(slot, own + 2)] = float4(normal, 0.0);
+        }
+        if (params.emissionEntry != 0) {
+            records[recordAt(slot, params.emissionEntry)] = float4(0.0);
+        }
+        if (params.lobesEntry != 0) {
+            records[recordAt(slot, params.lobesEntry)] = params.specular;
+            records[recordAt(slot, params.lobesEntry + 1)] = params.coat;
+            records[recordAt(slot, params.lobesEntry + 2)] = params.sheen;
+            records[recordAt(slot, params.lobesEntry + 3)] = float4(params.coatDarkening, 0.0, 0.0, 0.0);
+        }
+        if (params.curvatureEntry != 0) {
+            records[recordAt(slot, params.curvatureEntry)] = float4(0.0);
+        }
+        if (params.sourceEntry != 0) {
+            // Where on the curve it stands: its segment, its place along it
+            // as the cell, and that again as its rank among the segment's.
+            records[recordAt(slot, params.sourceEntry)] = float4(asfloat(triangle), asfloat(j), asfloat(0u), asfloat(j));
+        }
+    }
+}
+
+/// WHETHER A TRIANGLE SMALLER THAN A CELL KEEPS ITS ONE GAUSSIAN.
+///
+/// That gaussian is the least a triangle is worth, and so it does not shrink
+/// when the budget coarsens the cell: a hair tube of 0.16 mm is three faces
+/// of sub-cell triangles at any cell, and Einar's beard wanted 0.97 M at the
+/// coarsened cell for a share of 0.36 M. A run then kept the first of them in
+/// the mesh's order -- the first 37 % of the strands whole and the rest not at
+/// all. Where the host knows the share is smaller than the count it says how
+/// many of these to keep, and which ones is a hash of the triangle: a thinning
+/// spread over the whole part, the same in the count and the emit (the emit
+/// writes the slots the count gave, so it needs no second look).
+bool m2sFloorKept(uint triangle) {
+    if (!(params.floorKeep < 1.0)) {
+        return true;
+    }
+    uint h = triangle * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return float(h >> 8) * (1.0 / 16777216.0) < params.floorKeep;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void m2sCount(uint3 tid: SV_DispatchThreadID) {
@@ -961,6 +1154,10 @@ void m2sCount(uint3 tid: SV_DispatchThreadID) {
     }
     if (triangle < params.firstTriangle) {
         cellCounts[countAt(triangle)] = 0;   // an earlier slice's
+        return;
+    }
+    if (params.fibre != 0) {
+        cellCounts[countAt(triangle)] = m2sFibreCount(triangle);
         return;
     }
     const M2sTriangle t = m2sTriangleOf(triangle);
@@ -1009,7 +1206,7 @@ void m2sCount(uint3 tid: SV_DispatchThreadID) {
     // gaussian at its middle, and a plane whose map was all under the cut
     // still covered 2% of what stood behind it.
     if (inside == 0) {
-        inside = m2sCovered(t, float3(1.0 / 3.0)) ? 1u : 0u;
+        inside = m2sCovered(t, float3(1.0 / 3.0)) && m2sFloorKept(triangle) ? 1u : 0u;
     }
     cellCounts[countAt(triangle)] = inside;
 }
@@ -1793,6 +1990,13 @@ void m2sEmit(uint3 tid: SV_DispatchThreadID) {
     if (triangle < params.firstTriangle || triangle >= counters[4]) {
         return;   // an earlier slice's, or the budget cut into it: the next slice's
     }
+    if (params.fibre != 0) {
+        const uint first = cellCounts[countAt(triangle)];
+        const uint last = min(triangle + 1 < params.triangles ? cellCounts[countAt(triangle + 1)] : counters[0],
+                              params.maxSplats);
+        m2sFibreEmit(triangle, first, last);
+        return;
+    }
     const M2sTriangle t = m2sTriangleOf(triangle);
     if (!t.valid) {
         return;
@@ -1872,5 +2076,97 @@ void m2sEmit(uint3 tid: SV_DispatchThreadID) {
         m2sWrite(triangle, t, slot, middle, m2sFlatAt(t, middle), m2sNormalAt(t, middle), t.tangent, t.scale,
                  0.0, m2sFlatAt(t, middle), m2sNormalAt(t, middle), 0.0);
         ++slot;
+    }
+}
+
+/// A HALF-OCTAVE BIN of a positive number: bin `b` holds `2^((b - 16) / 2)`
+/// up to the next, the first everything below `2^-8` (and nothing), the last
+/// everything past `2^3.5`. `mesh2splat_cells` reads them back the same way.
+uint m2sMeasureBin(float x) {
+    if (!(x > 0.0)) {
+        return 0u;
+    }
+    return uint(clamp(int(floor(2.0 * log2(x))) + 16, 0, int(kMeasureBins) - 1));
+}
+
+/// Brightness as the eye spaces it, near enough: the root of the luminance.
+float m2sPerceived(float3 colour) {
+    return sqrt(max(dot(colour, float3(0.2126, 0.7152, 0.0722)), 0.0));
+}
+
+/// WHAT A TRIANGLE ASKS OF THE DENSITY, measured where a run counts
+/// (`measure`), one thread a triangle, weighed by its area in sixteenths of
+/// a cell (one at least, so a triangle finer than a cell is not nothing, and
+/// at most 1024, so a piece's sums stay inside a word):
+///
+/// - how far its normal turns across one cell: the shape operator's larger
+///   principal curvature (`m2sShape`, the corners' normals apart over their
+///   positions apart) times the cell -- a chrome strip's turn is what a
+///   reflection sweeps across a gaussian;
+/// - where it has an albedo map, how big a texel of it is against the cell
+///   (its area in the world over its area in texels), counted only where the
+///   map moves across that cell: four by four samples of the albedo over one
+///   cell at the triangle's middle, their spread in perceived brightness past
+///   `detailFloor`. A brushed metal's fine grain moves by a few thousandths
+///   and a decal's letters by tenths.
+///
+/// `mesh2splat_cells` turns the histograms into a piece's finer cell.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void m2sMeasure(uint3 tid: SV_DispatchThreadID) {
+    const uint triangle = tid.x;
+    if (triangle >= params.triangles || triangle < params.firstTriangle) {
+        return;
+    }
+    const M2sTriangle t = m2sTriangleOf(triangle);
+    if (!t.valid) {
+        return;
+    }
+    const float area = 0.5 * length(cross(t.b - t.a, t.c - t.a));
+    const float cellWorld = max(t.cellWorld, 1.0e-20);
+    const uint weight = uint(clamp(area / (cellWorld * cellWorld) * 16.0 + 0.5, 1.0, 1024.0));
+
+    const float3 u = t.tangent;
+    const float3 v = normalize(cross(t.geometric, u));
+    const float3 shape = m2sShape(t, u, v);
+    const float mean = 0.5 * (shape.x + shape.z);
+    const float apart = sqrt(0.25 * (shape.x - shape.z) * (shape.x - shape.z) + shape.y * shape.y);
+    const float curvature = abs(mean) + apart;
+    InterlockedAdd(counters[kCurvatureAt + m2sMeasureBin(curvature * cellWorld)], weight);
+    InterlockedAdd(counters[kWeightAt], weight);
+
+    if (params.hasAlbedo == 0 || params.albedoWidth == 0 || params.albedoHeight == 0) {
+        return;
+    }
+    const bool second = params.albedoUv2 != 0;
+    const float2 st0 = second ? t.t0 : float2(t.p0.w, t.n0.w);
+    const float2 st1 = second ? t.t1 : float2(t.p1.w, t.n1.w);
+    const float2 st2 = second ? t.t2 : float2(t.p2.w, t.n2.w);
+    const float2 d1 = st1 - st0;
+    const float2 d2 = st2 - st0;
+    const float texels = 0.5 * abs(d1.x * d2.y - d1.y * d2.x) * float(params.albedoWidth) * float(params.albedoHeight);
+    if (!(texels > 1.0e-12)) {
+        return;   // a map with no extent on this triangle says nothing about its size
+    }
+    const float texel = sqrt(area / texels);
+    const float across = cellWorld / max(texel, 1.0e-20);   // texels a cell
+    const float2 side = float2(across / float(params.albedoWidth), across / float(params.albedoHeight));
+    const float2 middle = (st0 + st1 + st2) / 3.0;
+    float sum = 0.0;
+    float squares = 0.0;
+    for (uint j = 0; j < 4; ++j) {
+        for (uint i = 0; i < 4; ++i) {
+            const float2 at = middle + ((float2(float(i), float(j)) + 0.5) / 4.0 - 0.5) * side;
+            const float4 texel4 = sampleWrapped(albedo, params.albedoWidth, params.albedoHeight, params.albedoStride, at);
+            const float b = m2sPerceived(texel4.xyz * params.materialColour.xyz);
+            sum += b;
+            squares += b * b;
+        }
+    }
+    const float average = sum / 16.0;
+    const float spread = sqrt(max(squares / 16.0 - average * average, 0.0));
+    if (spread > params.detailFloor) {
+        InterlockedAdd(counters[kTexelAt + m2sMeasureBin(texel / cellWorld)], weight);
+        InterlockedAdd(counters[kDetailAt], weight);
     }
 }

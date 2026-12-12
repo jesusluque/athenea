@@ -54,6 +54,7 @@ int main(int argc, char** argv) {
     athenea::cli::addLift(app);
     athenea::cli::addNeuralFit(app);
     athenea::cli::addWallFit(app);
+    athenea::cli::addPanoramaFrames(app);
     athenea::cli::addNeuralScene(app);
     athenea::cli::addConvert(app);
     athenea::cli::addDecimate(app);

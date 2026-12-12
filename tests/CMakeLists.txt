@@ -306,6 +306,79 @@ set_tests_properties(mesh2splat_density_per-model PROPERTIES
 set_tests_properties(mesh2splat_density_per-mesh PROPERTIES
     PASS_REGULAR_EXPRESSION "/World/Small -> [1-9][0-9][0-9]+ splats of")
 
+# FINER WHERE THE SURFACE ASKS (mesh2splat_cells): of a curved strip as chrome,
+# as a rough metal, as a coated paint, as a clear and as a frosted glass, a flat
+# chrome card and two textured cards, only the chrome and clear glass strips
+# (for their curvature) and the fine checker (for its texture) walk a finer
+# cell; the rest keep theirs to the bit. With the rules off, or none of them
+# named (they are off unless asked for), nothing is refined. The log line of
+# each piece says what it got.
+set(ATHENEA_REFINE_STAGE ${CMAKE_CURRENT_SOURCE_DIR}/data/density/refine.usda)
+foreach(rule chrome glass decal keeps)
+    add_test(NAME mesh2splat_refine_${rule}
+        COMMAND athenea mesh2splat ${ATHENEA_REFINE_STAGE} --no-bake --no-camera --resolution 64
+                --refine-metal auto --refine-glass auto --refine-texture auto
+                -o ${CMAKE_CURRENT_BINARY_DIR}/refine_${rule}.usda)
+    set_tests_properties(mesh2splat_refine_${rule} PROPERTIES
+        ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+        LABELS gpe)
+endforeach()
+set_tests_properties(mesh2splat_refine_chrome PROPERTIES
+    PASS_REGULAR_EXPRESSION "ChromeStrip -> [^)]*refined x[1-9][.][0-9]+ for its curvature")
+set_tests_properties(mesh2splat_refine_glass PROPERTIES
+    PASS_REGULAR_EXPRESSION "GlassStrip -> [^)]*refined x[1-9][.][0-9]+ for its curvature: a sharp glass")
+set_tests_properties(mesh2splat_refine_decal PROPERTIES
+    PASS_REGULAR_EXPRESSION "Decal -> [^)]*refined x[1-9][.][0-9]+ for its texture")
+set_tests_properties(mesh2splat_refine_keeps PROPERTIES
+    PASS_REGULAR_EXPRESSION "wrote .*refine_keeps.usda"
+    FAIL_REGULAR_EXPRESSION "(RoughStrip|PaintPanel|FlatChrome|PlainDecal|FrostedStrip) -> [^)]*refined")
+add_test(NAME mesh2splat_refine_off
+    COMMAND athenea mesh2splat ${ATHENEA_REFINE_STAGE} --no-bake --no-camera --resolution 64
+            --refine-metal off --refine-texture off --refine-glass off
+            -o ${CMAKE_CURRENT_BINARY_DIR}/refine_off.usda)
+set_tests_properties(mesh2splat_refine_off PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "wrote .*refine_off.usda"
+    FAIL_REGULAR_EXPRESSION "refined x"
+    LABELS gpe)
+add_test(NAME mesh2splat_refine_default
+    COMMAND athenea mesh2splat ${ATHENEA_REFINE_STAGE} --no-bake --no-camera --resolution 64
+            -o ${CMAKE_CURRENT_BINARY_DIR}/refine_default.usda)
+set_tests_properties(mesh2splat_refine_default PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "wrote .*refine_default.usda"
+    FAIL_REGULAR_EXPRESSION "refined x"
+    LABELS gpe)
+# Levels of detail from a camera: each level's cell is the camera's pixel
+# 2^level wide (the resolution says nothing to a camera's cell, so every
+# level used to be the first).
+add_test(NAME mesh2splat_lod_from_camera
+    COMMAND athenea mesh2splat ${ATHENEA_REFINE_STAGE} --no-bake --cell-from-camera /World/Camera
+            --camera-pixels 64 --lod-levels 2 -o ${CMAKE_CURRENT_BINARY_DIR}/refine_lod.usda)
+set_tests_properties(mesh2splat_lod_from_camera PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "2 pixels wide for this level of detail"
+    LABELS gpe)
+
+# FIBRES (mesh2splat --fibres): two linear curves of four segments each are
+# sixteen gaussians at two a segment, counted apart from the card they stand
+# on; and a transfer bakes them, the tracer turning each sample's normal about
+# the strand.
+add_test(NAME mesh2splat_fibres_count
+    COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/fibres.usda --fibres --no-bake --no-camera
+            --resolution 32 -o ${CMAKE_CURRENT_BINARY_DIR}/fibres_count.usda)
+set_tests_properties(mesh2splat_fibres_count PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "the fibres want 16 gaussians.*Strands -> 16 splats of 16 wanted"
+    LABELS gpe)
+add_test(NAME mesh2splat_fibres_transfer
+    COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/fibres.usda --fibres --transfer --bake-samples 16
+            --bake-extra 0 --no-camera --resolution 32 -o ${CMAKE_CURRENT_BINARY_DIR}/fibres_transfer.usdc)
+set_tests_properties(mesh2splat_fibres_transfer PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "wrote .*fibres_transfer.usdc"
+    LABELS gpe)
+
 # WHAT `athenea mesh2splat` WRITES, checked on the device. The conversions run
 # first (the `mesh2splat_outputs` fixture) into one directory, and
 # athenea_mesh2splat_tests reads them back and counts with kernels.
@@ -331,6 +404,12 @@ athenea_m2s_output(two_cards_budget ${CMAKE_CURRENT_SOURCE_DIR}/data/two_cards.u
 # Thin strips under a budget: shared, and no mesh's last triangles left out.
 athenea_m2s_output(budget_strips ${CMAKE_CURRENT_SOURCE_DIR}/data/budget_strips.usda --no-bake --no-camera
     --resolution 64 --max-splats 400 -o ${ATHENEA_M2S_OUTPUTS}/budget_strips.usda)
+# The same strips under a budget below their triangle count, where no cell
+# fits: thinned across each card, or with --budget-in-order cut in mesh order.
+athenea_m2s_output(budget_floor ${CMAKE_CURRENT_SOURCE_DIR}/data/budget_strips.usda --no-bake --no-camera
+    --resolution 64 --max-splats 24 -o ${ATHENEA_M2S_OUTPUTS}/budget_floor.usda)
+athenea_m2s_output(budget_floor_in_order ${CMAKE_CURRENT_SOURCE_DIR}/data/budget_strips.usda --no-bake --no-camera
+    --resolution 64 --max-splats 24 --budget-in-order -o ${ATHENEA_M2S_OUTPUTS}/budget_floor_in_order.usda)
 # The cell from the stage's camera, 64 pixels across.
 athenea_m2s_output(two_cards_camera ${CMAKE_CURRENT_SOURCE_DIR}/data/two_cards.usda --no-bake --no-camera
     --cell-from-camera /World/Camera --camera-pixels 64 -o ${ATHENEA_M2S_OUTPUTS}/two_cards_camera.usda)

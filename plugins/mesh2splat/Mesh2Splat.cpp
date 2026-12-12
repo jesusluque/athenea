@@ -205,9 +205,34 @@ struct Mesh2SplatUniforms {
     /// its source the gaussian stands (m2sWrite): its triangle, its cell in
     /// that triangle's grid and its rank among the triangle's gaussians.
     uint32_t sourceEntry = 0;
-    uint32_t edgePad = 0;
+    /// The share of triangles smaller than a cell that keep their one
+    /// gaussian (m2sFloorKept): 1 all of them.
+    float    floorKeep = 1.0F;
+
+    /// WHAT THE SURFACE ASKS OF THE DENSITY (m2sMeasure): 1 measures, after
+    /// the count, how the triangles turn under a cell and how fine and busy
+    /// the albedo is there, and attaches it as `measures`.
+    uint32_t measure = 0;
+    /// The albedo's spread across a cell, in the root of its luminance, that
+    /// counts as detail.
+    float    detailFloor = 0.02F;
+    uint32_t measurePad[2] = {0, 0};
+
+    /// FIBRES (m2sFibreEmit): the triangles are a curve's segments.
+    uint32_t fibre = 0;
+    uint32_t fibrePerSegment = 2;
+    float    fibreAxial = 0.75F;
+    float    fibreOpacity = 1.0F;
+    float    fibreScale = 1.0F;
+    uint32_t fibrePad[3] = {0, 0, 0};
 };
-static_assert(sizeof(Mesh2SplatUniforms) == 560, "must match M2sParams exactly");
+static_assert(sizeof(Mesh2SplatUniforms) == 608, "must match M2sParams exactly");
+
+/// The counters' words and where the measures lie in them: must match
+/// `kCounterWords`, `kCurvatureAt` and the rest in mesh2splat.slang.
+constexpr uint32_t kCounterWords = 64;
+constexpr uint32_t kMeasuresAt = 8;
+constexpr uint32_t kMeasureWords = 50;   // two histograms of 24, then two sums
 
 class Mesh2Splat final : public aofx::Effect {
 public:
@@ -464,6 +489,51 @@ public:
         reach.hardMax = {8.0};
         into.params.push_back(reach);
 
+        aofx::ParamDesc floorKeep;
+        floorKeep.name = "floorKeep";
+        floorKeep.label = "Sub-cell triangles kept";
+        floorKeep.hint =
+            "A triangle no cell centre falls in is written as one gaussian at its middle. This is the share "
+            "of those that are, chosen by a hash of the triangle, so a budget smaller than the count thins "
+            "the whole mesh instead of keeping its first triangles. 1 keeps all of them.";
+        floorKeep.type = aofx::ParamType::Double;
+        floorKeep.defaults = {1.0};
+        floorKeep.hardMin = {0.0};
+        floorKeep.hardMax = {1.0};
+        into.params.push_back(floorKeep);
+
+        // FIBRES: the Mesh input is a curve's segments, (a, b, b) a triangle,
+        // the widths in Texcoord2's first channel, and each segment becomes a
+        // chain of gaussians along it (proposal 106).
+        const auto fibreParam = [&into](const char* name, const char* label, const char* hint,
+                                        aofx::ParamType type, double value, double lo, double hi) {
+            aofx::ParamDesc d;
+            d.name = name;
+            d.label = label;
+            d.hint = hint;
+            d.type = type;
+            d.defaults = {value};
+            d.hardMin = {lo};
+            d.hardMax = {hi};
+            into.params.push_back(d);
+        };
+        fibreParam("fibre", "Fibres",
+                   "The triangles are curve segments (a, b, b), their widths in Texcoord2's first channel: "
+                   "each becomes a chain of gaussians along it, its first axis on the tangent.",
+                   aofx::ParamType::Boolean, 0.0, 0.0, 1.0);
+        fibreParam("fibrePerSegment", "Fibre gaussians a segment", "Evenly spaced along it.",
+                   aofx::ParamType::Integer, 2.0, 1.0, 8.0);
+        fibreParam("fibreAxial", "Fibre sigma along",
+                   "A fibre gaussian's deviation along the strand, over the spacing between them: 0.5 for one "
+                   "a segment, 0.75 for two (neighbours at opacity 1 meet at 0.96).",
+                   aofx::ParamType::Double, 0.75, 0.05, 4.0);
+        fibreParam("fibreOpacity", "Fibre opacity",
+                   "A fibre gaussian's peak opacity o. Its deviation across is width / (o sqrt(2 pi)), so the "
+                   "integral of its alpha across the strand is the strand's width whatever o is.",
+                   aofx::ParamType::Double, 1.0, 0.01, 1.0);
+        fibreParam("fibreScale", "Fibre width unit", "The widths' unit in the world.",
+                   aofx::ParamType::Double, 1.0, 0.0, 1.0e6);
+
         aofx::ParamDesc curved;
         curved.name = "writeCurvature";
         curved.label = "Write curvature";
@@ -484,6 +554,30 @@ public:
         sourced.type = aofx::ParamType::Boolean;
         sourced.defaults = {0.0};
         into.params.push_back(sourced);
+
+        aofx::ParamDesc measure;
+        measure.name = "measure";
+        measure.label = "Measure the surface";
+        measure.hint =
+            "Attach, as 'measures', what the surface asks of the density: how far the normal turns across "
+            "one cell (a histogram by area, in half octaves) and, where an albedo map moves across a cell, "
+            "how big its texel is against the cell (the same), then the area measured and the area "
+            "whose albedo moves. Fifty numbers; the host decides the cell from them.";
+        measure.type = aofx::ParamType::Boolean;
+        measure.defaults = {0.0};
+        into.params.push_back(measure);
+
+        aofx::ParamDesc detailFloor;
+        detailFloor.name = "detailFloor";
+        detailFloor.label = "Detail floor";
+        detailFloor.hint =
+            "How much the albedo's brightness (the root of its luminance) must spread across one cell "
+            "for the measure to count it as detail.";
+        detailFloor.type = aofx::ParamType::Double;
+        detailFloor.defaults = {0.02};
+        detailFloor.hardMin = {0.0};
+        detailFloor.hardMax = {1.0};
+        into.params.push_back(detailFloor);
 
         aofx::ParamDesc metallic;
         metallic.name = "metallic";
@@ -779,7 +873,8 @@ public:
         return {aofx::KernelDesc{"m2sClear", "m2sClear", k_mesh2splat, k_mesh2splatBytes},
                 aofx::KernelDesc{"m2sCount", "m2sCount", k_mesh2splat, k_mesh2splatBytes},
                 aofx::KernelDesc{"m2sScan", "m2sScan", k_mesh2splat, k_mesh2splatBytes},
-                aofx::KernelDesc{"m2sEmit", "m2sEmit", k_mesh2splat, k_mesh2splatBytes}};
+                aofx::KernelDesc{"m2sEmit", "m2sEmit", k_mesh2splat, k_mesh2splatBytes},
+                aofx::KernelDesc{"m2sMeasure", "m2sMeasure", k_mesh2splat, k_mesh2splatBytes}};
     }
 
     bool process(const aofx::RenderRequest& request) override {
@@ -1007,6 +1102,13 @@ public:
         const bool withEdges = hardEdges != nullptr && hardEdges->buffer.isValid();
         uniforms.hasEdges = withEdges ? 1U : 0U;
         uniforms.edgeReach = static_cast<float>(std::clamp(request.number("edgeReach", 1.5), 0.0, 8.0));
+        uniforms.floorKeep = static_cast<float>(std::clamp(request.number("floorKeep", 1.0), 0.0, 1.0));
+        uniforms.fibre = request.number("fibre", 0.0) >= 0.5 ? 1U : 0U;
+        uniforms.fibrePerSegment =
+            static_cast<uint32_t>(std::clamp(std::lround(request.number("fibrePerSegment", 2.0)), 1L, 8L));
+        uniforms.fibreAxial = static_cast<float>(std::clamp(request.number("fibreAxial", 0.75), 0.05, 4.0));
+        uniforms.fibreOpacity = static_cast<float>(std::clamp(request.number("fibreOpacity", 1.0), 0.01, 1.0));
+        uniforms.fibreScale = static_cast<float>(std::max(request.number("fibreScale", 1.0), 0.0));
         uniforms.albedoUv2 = byUv2("albedoUv2");
         uniforms.normalUv2 = byUv2("normalUv2");
         uniforms.mrUv2 = byUv2("mrUv2");
@@ -1020,8 +1122,11 @@ public:
 
         // Five numbers: splats wanted, splats written, triangles with no
         // frame, cells the per-triangle bound left out, and the first
-        // triangle the budget cut into. Two pixels hold eight.
-        const aofx::Buffer counters = request.gpu->scratch(2, 1);
+        // triangle the budget cut into; and after the eighth the measures
+        // (m2sMeasure). Four to a pixel.
+        uniforms.measure = request.number("measure", 0.0) >= 0.5 ? 1U : 0U;
+        uniforms.detailFloor = static_cast<float>(std::max(request.number("detailFloor", 0.02), 0.0));
+        const aofx::Buffer counters = request.gpu->scratch(static_cast<int>(kCounterWords / 4), 1);
         if (!counters.isValid()) {
             request.complaint = "mesh2splat could not take the four numbers it counts with";
             return false;
@@ -1044,8 +1149,10 @@ public:
         const aofx::KernelId count = request.gpu->load("m2sCount");
         const aofx::KernelId scan = request.gpu->load("m2sScan");
         const aofx::KernelId emit = request.gpu->load("m2sEmit");
+        const aofx::KernelId measure = uniforms.measure != 0 ? request.gpu->load("m2sMeasure") : aofx::kInvalidKernel;
         if (clear == aofx::kInvalidKernel || count == aofx::kInvalidKernel ||
-            scan == aofx::kInvalidKernel || emit == aofx::kInvalidKernel) {
+            scan == aofx::kInvalidKernel || emit == aofx::kInvalidKernel ||
+            (uniforms.measure != 0 && measure == aofx::kInvalidKernel)) {
             return false;
         }
         // A layer map's clip where its target is set, the mesh where not.
@@ -1079,6 +1186,10 @@ public:
                               sizeof(uniforms))) {
             return false;
         }
+        if (uniforms.measure != 0 &&
+            !request.gpu->run(measure, aofx::Grid{triangles, 1, 1}, buffers, &uniforms, sizeof(uniforms))) {
+            return false;
+        }
         if (!request.gpu->run(scan, aofx::Grid{256, 1, 1}, buffers, &uniforms, sizeof(uniforms))) {
             return false;
         }
@@ -1087,8 +1198,8 @@ public:
             return false;
         }
 
-        uint32_t counted[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-        if (!request.gpu->read(counters, counted, sizeof(counted))) {
+        uint32_t counted[kCounterWords] = {};
+        if (!request.gpu->read(counters, counted, uniforms.measure != 0 ? sizeof(counted) : 8 * sizeof(uint32_t))) {
             request.complaint = "mesh2splat could not read back how many splats it wrote";
             return false;
         }
@@ -1102,6 +1213,15 @@ public:
                                   static_cast<float>(counted[2]), static_cast<float>(counted[3]),
                                   static_cast<float>(uniforms.recordPixels), static_cast<float>(counted[4]),
                                   static_cast<float>(counted[5])});
+        // The measures, where they were asked for: counts, as the host's
+        // `mesh2splat_cells` reads them.
+        if (uniforms.measure != 0) {
+            std::vector<float> measures(kMeasureWords);
+            for (uint32_t k = 0; k < kMeasureWords; ++k) {
+                measures[k] = static_cast<float>(counted[kMeasuresAt + k]);
+            }
+            request.attach("measures", std::move(measures));
+        }
         // A budget too small is not a failure: the splats that fit are real,
         // and the host is told what was wanted so it can say so or run again
         // with room. `complaint` is not the place for it -- the host ignores
