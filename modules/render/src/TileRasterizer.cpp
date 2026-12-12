@@ -7,6 +7,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstring>
+#include <numeric>
 
 #include "athenea/core/Log.h"
 #include "athenea/core/Platform.h"
@@ -27,6 +28,23 @@ Result<gpu::Buffer> buffer(gpu::Device& device, uint64_t count, uint32_t element
     desc.elementBytes = element;
     desc.label = label;
     return gpu::Buffer::create(device, desc);
+}
+
+/// frame.slang's kInstanceRecord: float4 rows an instance's record holds.
+constexpr uint32_t kInstanceRecordRows = 13;
+
+/// A golden step through `count` gaussians, coprime with it: its multiples
+/// visit every one, and the first n are spread over the whole cloud (the
+/// Unreal plugin's instanced stride).
+uint32_t goldenStride(uint32_t count) {
+    if (count <= 1) {
+        return 1;
+    }
+    uint32_t stride = std::max<uint32_t>(static_cast<uint32_t>(double(count) * 0.6180339887498949), 1u);
+    while (std::gcd(stride, count) != 1u) {
+        ++stride;
+    }
+    return stride;
 }
 
 uint32_t grow(uint32_t have, uint32_t need) {
@@ -61,6 +79,116 @@ private:
 };
 
 }   // namespace
+
+bool isInstanced(const SplatInstance& instance) noexcept {
+    return instance.instanceRows != nullptr && instance.splats != nullptr && instance.splats->count > 0 &&
+           !instance.splats->hasVolume() && !instance.catcher && !instance.lightCatcher &&
+           instance.neural == nullptr && instance.wall == nullptr;
+}
+
+uint32_t splatSlotsOf(const SplatInstance& instance) noexcept {
+    if (instance.splats == nullptr) {
+        return 0;
+    }
+    if (!isInstanced(instance)) {
+        return instance.splats->count;
+    }
+    const uint64_t all = uint64_t{instance.splats->count} * instance.instanceCount;
+    return static_cast<uint32_t>(std::min<uint64_t>(all, std::max<uint32_t>(instance.instancing.budget, 1u)));
+}
+
+Result<void> TileRasterizer::selectInstances(gpu::CommandBatch& batch, const SplatInstance& instance,
+                                             const Projection& projection, uint32_t width, uint32_t height,
+                                             InstanceScratch& scratch) {
+    const scene::GpuSplats& cloud = *instance.splats;
+    const uint32_t count = instance.instanceCount;
+    if (scratch.capacity < count || !scratch.records.valid()) {
+        const uint32_t room = std::max(count, 64u);
+        struct Want {
+            gpu::Buffer* into;
+            uint64_t     count;
+            uint32_t     element;
+            const char*  label;
+        };
+        const Want wants[] = {
+            {&scratch.places, uint64_t{room} * 3, 16, "splat.instances.places"},
+            {&scratch.wanted, room, 4, "splat.instances.wanted"},
+            {&scratch.wantedStart, room, 4, "splat.instances.wantedStart"},
+            {&scratch.wantedTotal, 1, 4, "splat.instances.wantedTotal"},
+            {&scratch.drawn, room, 4, "splat.instances.drawn"},
+            {&scratch.drawnStart, room, 4, "splat.instances.drawnStart"},
+            {&scratch.drawnTotal, 1, 4, "splat.instances.drawnTotal"},
+            {&scratch.records, 1 + uint64_t{room} * kInstanceRecordRows, 16, "splat.instances.records"},
+        };
+        for (const Want& w : wants) {
+            auto made = buffer(*device_, w.count, w.element, w.label);
+            if (!made) return std::move(made).error();
+            *w.into = *made;
+        }
+        scratch.capacity = room;
+    }
+    // The cloud's bounding sphere in its own space: bookkeeping its loader
+    // measured, not data.
+    const std::array<float, 3>& lo = cloud.bounds.min;
+    const std::array<float, 3>& hi = cloud.bounds.max;
+    const std::array<float, 4> centre{0.5F * (lo[0] + hi[0]), 0.5F * (lo[1] + hi[1]), 0.5F * (lo[2] + hi[2]), 0.0F};
+    const float radius = 0.5F * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
+                                          (hi[2] - lo[2]) * (hi[2] - lo[2]));
+    const SplatInstancing& look = instance.instancing;
+    const std::array<float, 12> prototype = instance.objectToWorld.rows3x4();
+    const std::array<float, 12> view = projection.worldToView.rows3x4();
+    const auto bind = [&](rhi::ShaderCursor cursor) {
+        rhi::ShaderCursor p = cursor["params"];
+        p["count"].setData(count);
+        p["splats"].setData(cloud.count);
+        p["least"].setData(std::min(std::max(look.least, 1u), cloud.count));
+        p["budget"].setData(splatSlotsOf(instance));
+        p["splatsPerPixel"].setData(look.splatsPerPixel);
+        p["maxWiden"].setData(std::max(look.maxWiden, 1.0F));
+        p["widenPower"].setData(std::clamp(look.widenPower, 0.0F, 1.0F));
+        p["time"].setData(look.time);
+        p["dataFloats"].setData(instance.instanceData != nullptr ? std::min(instance.instanceDataFloats, 16u) : 0u);
+        p["orthographic"].setData(uint32_t{projection.orthographic ? 1u : 0u});
+        p["focalX"].setData(static_cast<float>(projection.focalX));
+        p["focalY"].setData(static_cast<float>(projection.focalY));
+        p["centreX"].setData(static_cast<float>(projection.centreX));
+        p["centreY"].setData(static_cast<float>(projection.centreY));
+        p["width"].setData(static_cast<float>(width));
+        p["height"].setData(static_cast<float>(height));
+        p["nearZ"].setData(static_cast<float>(projection.nearZ));
+        p["farZ"].setData(static_cast<float>(projection.farZ));
+        p["radius"].setData(radius);
+        p["centre"].setData(centre);
+        static const char* kPrototype[3] = {"prototype0", "prototype1", "prototype2"};
+        static const char* kView[3] = {"view0", "view1", "view2"};
+        for (size_t r = 0; r < 3; ++r) {
+            const std::array<float, 4> a{prototype[r * 4], prototype[r * 4 + 1], prototype[r * 4 + 2], prototype[r * 4 + 3]};
+            const std::array<float, 4> b{view[r * 4], view[r * 4 + 1], view[r * 4 + 2], view[r * 4 + 3]};
+            p[kPrototype[r]].setData(a);
+            p[kView[r]].setData(b);
+        }
+        const std::array<float, 4> eye{static_cast<float>(projection.eyeWorld.x), static_cast<float>(projection.eyeWorld.y),
+                                       static_cast<float>(projection.eyeWorld.z), 0.0F};
+        p["eyeWorld"].setData(eye);
+        cursor["instanceRows"].setBinding(instance.instanceRows->rhi());
+        cursor["instanceData"].setBinding(instance.instanceData != nullptr ? instance.instanceData->rhi()
+                                                                          : emptyInstanceData_.rhi());
+        cursor["places"].setBinding(scratch.places.rhi());
+        cursor["wanted"].setBinding(scratch.wanted.rhi());
+        cursor["wantedStart"].setBinding(scratch.wantedStart.rhi());
+        cursor["wantedTotal"].setBinding(scratch.wantedTotal.rhi());
+        cursor["drawn"].setBinding(scratch.drawn.rhi());
+        cursor["drawnStart"].setBinding(scratch.drawnStart.rhi());
+        cursor["drawnTotal"].setBinding(scratch.drawnTotal.rhi());
+        cursor["records"].setBinding(scratch.records.rhi());
+    };
+    instancesWant_.dispatch(batch, {count, 1, 1}, bind);
+    ATHENEA_TRY(prefix_.apply(batch, scratch.wanted, scratch.wantedStart, scratch.wantedTotal, count));
+    instancesShare_.dispatch(batch, {count, 1, 1}, bind);
+    ATHENEA_TRY(prefix_.apply(batch, scratch.drawn, scratch.drawnStart, scratch.drawnTotal, count));
+    instancesRecord_.dispatch(batch, {count, 1, 1}, bind);
+    return {};
+}
 
 Result<TileRasterizer> TileRasterizer::create(gpu::ShaderLibrary& library) {
     TileRasterizer r;
@@ -153,6 +281,19 @@ Result<TileRasterizer> TileRasterizer::create(gpu::ShaderLibrary& library) {
         ATHENEA_TRY(make(r.splatShadow_, "athenea/splat/splat_shadow", "splatShadowFactors"));
     }
     ATHENEA_TRY(make(r.skyTurn_, "athenea/splat/sky_turn", "skyTurn"));
+    ATHENEA_TRY(make(r.instancesWant_, "athenea/splat/splat_instances", "instancesWant"));
+    ATHENEA_TRY(make(r.instancesShare_, "athenea/splat/splat_instances", "instancesShare"));
+    ATHENEA_TRY(make(r.instancesRecord_, "athenea/splat/splat_instances", "instancesRecord"));
+    {
+        // Bound where a cloud is drawn once, or its instances carry no data:
+        // a name a shader declares must be bound whether it is read or not.
+        auto none = buffer(*r.device_, 1, 16, "splat.instances.none");
+        if (!none) return std::move(none).error();
+        r.emptyInstanceRecords_ = *none;
+        auto noData = buffer(*r.device_, 1, 4, "splat.instances.noData");
+        if (!noData) return std::move(noData).error();
+        r.emptyInstanceData_ = *noData;
+    }
     ATHENEA_TRY(make(r.gather_, "athenea/splat/splat_gather_counts", "splatGatherCounts"));
     ATHENEA_TRY(make(r.emit_, "athenea/splat/splat_emit", "splatEmit"));
     ATHENEA_TRY(make(r.clear_, "athenea/splat/splat_tiles_clear", "splatTilesClear"));
@@ -312,9 +453,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
 
     uint64_t total = 0;
     for (const SplatInstance& instance : instances) {
-        if (instance.splats != nullptr) {
-            total += instance.splats->count;
-        }
+        total += splatSlotsOf(instance);
     }
     for (const PointInstance& instance : points) {
         if (instance.points != nullptr) {
@@ -367,7 +506,8 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
             if (cloud == nullptr || cloud->count == 0) {
                 continue;
             }
-            stillAble = stillAble && instance.neural != nullptr && instance.neural->count == cloud->count &&
+            stillAble = stillAble && !isInstanced(instance) && instance.neural != nullptr &&
+                        instance.neural->count == cloud->count &&
                         !cloud->hasVolume() && !instance.relight && !instance.catcher;
             mix(reinterpret_cast<uintptr_t>(cloud));
             mix((uint64_t{cloud->revision} << 32) | cloud->count);
@@ -400,7 +540,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
     if (splatShadows) {
         uint64_t wanted = 0;
         for (const SplatInstance& instance : instances) {
-            wanted += instance.splats != nullptr ? instance.splats->count : 0;
+            wanted += splatSlotsOf(instance);
         }
         wanted *= shadowLights;
         if (!shadowFactors_.valid() || shadowFactors_.bytes() < wanted * sizeof(float)) {
@@ -414,7 +554,10 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
             if (cloud == nullptr || cloud->count == 0) {
                 continue;
             }
-            if (instance.relight || (instance.neural != nullptr && instance.neural->lit && instance.neural->shadowed)) {
+            // An instanced cloud casts no shadow ray of its own (its pairs are
+            // not its gaussians): its slots are passed over.
+            if (!isInstanced(instance) &&
+                (instance.relight || (instance.neural != nullptr && instance.neural->lit && instance.neural->shadowed))) {
                 const std::array<float, 12> rows = instance.objectToWorld.rows3x4();
                 splatShadow_.dispatch(batch, {cloud->count, 1, 1}, [&](rhi::ShaderCursor cursor) {
                     cursor["positions"].setBinding(cloud->positions.rhi());
@@ -441,7 +584,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
                     }
                 });
             }
-            at += cloud->count;
+            at += splatSlotsOf(instance);
         }
     }
     // A flatten's kernels, made the first time one is asked for (each holds
@@ -503,6 +646,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
     ++frameOfCaches_;
     uint32_t base = 0;
     size_t turnedSkies = 0;
+    size_t instancedClouds = 0;
     stats.slotBases.reserve(instances.size());
     for (const SplatInstance& instance : instances) {
         stats.slotBases.push_back(base);
@@ -554,6 +698,22 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
                 v["emission"].setData(look.emission.data(), sizeof(float) * 3);
             });
             base += cloud->count;
+            continue;
+        }
+        // ONE CLOUD DRAWN MANY TIMES: what each instance draws, chosen on the
+        // device (splat_instances.slang), and then one projection over the
+        // pairs. Not while flattening, which fits a cloud, not its copies.
+        const bool instanced = isInstanced(instance) && settings.flatten == nullptr;
+        const uint32_t slots = splatSlotsOf(instance);
+        InstanceScratch* scratch = nullptr;
+        if (instanced) {
+            if (instanceScratch_.size() <= instancedClouds) {
+                instanceScratch_.resize(instancedClouds + 1);
+            }
+            scratch = &instanceScratch_[instancedClouds++];
+            ATHENEA_TRY(selectInstances(batch, instance, projection, settings.width, settings.height, *scratch));
+        } else if (isInstanced(instance)) {
+            base += slots;
             continue;
         }
         // A TRANSFER THE STAGE TURNED reads the sky in the cloud's own frame
@@ -627,7 +787,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
         bool keep = false;
         // A shadow catcher keeps its share the same way (splatCatcherViewless),
         // under any lights: a distant light alone shadows it.
-        if (txCells && !instance.lightCatcher && instance.relight && lights != nullptr && lights->revision != 0 &&
+        if (!instanced && txCells && !instance.lightCatcher && instance.relight && lights != nullptr && lights->revision != 0 &&
             (instance.catcher || lights->environment())) {
             uint64_t key = lights->revision * 0x9E3779B97F4A7C15ULL;
             const auto mix = [&key](uint64_t v) { key = (key ^ v) * 0x100000001B3ULL; };
@@ -700,7 +860,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
                 cursor["params"]["shLimit"].setData(uint32_t{0});
             }
             setObject(cursor, objectToView, eyeObject);
-            cursor["params"]["count"].setData(cloud->count);
+            cursor["params"]["count"].setData(slots);
             cursor["params"]["base"].setData(base);
             cursor["params"]["restPerColour"].setData(cloud->restPerColour);
             cursor["params"]["shWords"].setData(cloud->shWords);
@@ -863,6 +1023,25 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
                     p[kZone[k + 3]].setData(f.zoneMax[k]);
                 }
             }
+            // The instances: their records, and what the pairs are drawn from.
+            // An instanced cloud's shadow ray is not cast (splat_shadow
+            // measures a cloud's own gaussians, one a slot).
+            cursor["instanceRecords"].setBinding(instanced ? scratch->records.rhi() : emptyInstanceRecords_.rhi());
+            rhi::ShaderCursor ip = cursor["params"];
+            ip["instanced"].setData(uint32_t{instanced ? 1u : 0u});
+            ip["instanceCount"].setData(instanced ? instance.instanceCount : 0u);
+            ip["instanceSplats"].setData(cloud->count);
+            ip["instanceStride"].setData(instanced ? goldenStride(cloud->count) : 1u);
+            ip["instanceMask"].setData(instanced ? instance.instancing.mask : 0u);
+            ip["instanceMaskR"].setData(instance.instancing.maskColour[0]);
+            ip["instanceMaskG"].setData(instance.instancing.maskColour[1]);
+            ip["instanceMaskB"].setData(instance.instancing.maskColour[2]);
+            ip["instanceMaskTolerance"].setData(std::max(instance.instancing.maskTolerance, 1.0e-3F));
+            if (instanced) {
+                ip["shadowRays"].setData(0u);
+                ip["shadowLights"].setData(0u);
+                ip["txCache"].setData(0u);
+            }
         };
         if (settings.flatten != nullptr) {
             // FLATTEN, NOT DRAW: the cloud's view-independent terms first, as a
@@ -903,7 +1082,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
             viewless = false;
         }
         if (!still) {
-            project.dispatch(batch, {cloud->count, 1, 1}, bindProject);
+            project.dispatch(batch, {slots, 1, 1}, bindProject);
         }
         if (featureWords != 0 && instance.neural != nullptr && instance.neural->count == cloud->count) {
             // Decoded once a pixel: this cloud's gaussians give the walk their
@@ -1051,7 +1230,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
         if (instance.wall != nullptr && instance.wall->count() == cloud->count && featureWords == 0) {
             instance.wall->shade(batch, base, proj_, visible_);
         }
-        base += cloud->count;
+        base += slots;
     }
     if (settings.flatten != nullptr) {
         settings.flatten->milliseconds = std::chrono::duration<double, std::milli>(
@@ -1476,7 +1655,7 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
         // and copied out with the submit the frame makes anyway.
         uint32_t splatSlots = 0;
         for (const SplatInstance& instance : instances) {
-            splatSlots += instance.splats != nullptr ? instance.splats->count : 0u;
+            splatSlots += splatSlotsOf(instance);
         }
         ATHENEA_TRY(countFrame(batch, instances, splatSlots, all));
         // Waited for, as only a frame that asks for its counts is: they are
@@ -1585,7 +1764,7 @@ Result<void> TileRasterizer::countFrame(gpu::CommandBatch& batch, std::span<cons
     }
     uint32_t base = 0;
     for (uint32_t k = 0; k < static_cast<uint32_t>(instances.size()); ++k) {
-        const uint32_t count = instances[k].splats != nullptr ? instances[k].splats->count : 0u;
+        const uint32_t count = splatSlotsOf(instances[k]);
         if (k < rows && count > 0) {
             countersCloud_.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor cursor) {
                 bindAll(cursor);

@@ -150,6 +150,18 @@ stage or the device runs there between frames, and only the tools that queue
    they are that frame's when it returns (on CUDA a fence is the host's own
    value, set at submit, and never says a copy has finished); a frame that
    does not ask waits for nothing on their account.
+   A cloud drawn many times (`SplatInstance::instanceRows`, a ParticleField
+   under an instancer) is one projection over pairs of an instance and a
+   gaussian: `splat_instances.slang` first decides each instance's place and
+   how many gaussians it draws (frustum, its size on the screen, the budget,
+   two prefix sums) and writes its record, and the projection's thread finds
+   its pair in those records. So the projection takes where a cloud stands --
+   its object-to-view, object-to-world and shutter rows, the eye in its space
+   -- from per-thread values `loadObject` fills, never from `params` directly:
+   a reader of them added to `splat_project.slang` reads `gM*`, `gW*`, `gS*`,
+   `gEye`, `gEyeWorld`. An instanced cloud's slots are its reserved pairs
+   (`render::splatSlotsOf`), which is what every count of slots in a frame
+   adds.
 6. Domes are painted behind, exposure is applied, and the frame is done.
    `technique::DisplayTransform` is what turns it into something to look at,
    and only a viewer or a preview calls it.

@@ -83,6 +83,26 @@ struct SplatOverride {
 
 class NeuralWall;
 
+/// WHAT AN INSTANCED CLOUD DRAWS OF EACH INSTANCE (splat/splat_instances.slang):
+/// the defaults are the Unreal plugin's (r.Gaussians.Instancing.*), so a
+/// stage draws alike in both.
+struct SplatInstancing {
+    /// Gaussians a pixel of the circle an instance's bounds cover on the
+    /// screen; 0 draws every instance in view whole.
+    float    splatsPerPixel = 4.0F;
+    uint32_t least = 64;            ///< the fewest an instance in view draws
+    uint32_t budget = 5u << 20;     ///< the most pairs all of them draw together; past it, each fewer in proportion
+    float    maxWiden = 6.0F;       ///< how much wider a gaussian is drawn, at most, where fewer are drawn
+    float    widenPower = 0.35F;     ///< (gaussians / drawn)^this is how much wider
+    float    time = 0.0F;           ///< seconds, for an instance's own spin (custom data 13, 14)
+    /// Which gaussians an instance's material is for: 0 all, 1 the cloud's
+    /// glass (its transmission), 2 what is not glass, 3 those whose colour's
+    /// chroma is within `maskTolerance` of `maskColour`'s.
+    uint32_t mask = 0;
+    std::array<float, 3> maskColour{1.0F, 1.0F, 1.0F};
+    float    maskTolerance = 0.25F;
+};
+
 struct SplatInstance {
     const scene::GpuSplats* splats = nullptr;
     Mat4                    objectToWorld = Mat4::identity();
@@ -170,7 +190,32 @@ struct SplatInstance {
     /// baked for them. Read only for such a cloud, which is drawn by its
     /// optical depth along each pixel's ray (splat/splat_volume.slang).
     SplatVolume             volume;
+    /// ONE CLOUD DRAWN MANY TIMES: a ParticleField under a PointInstancer or
+    /// native instancing. `instanceRows` holds each instance's transform
+    /// before `objectToWorld` (the prototype's own), three float4 rows an
+    /// instance, as `world::InstanceChain` composes it; null, the cloud is
+    /// drawn once. `instanceData` is `instanceDataFloats` floats an instance
+    /// of its own material (`athenea:instanceData`, the Unreal plugin's
+    /// sixteen custom data). Drawn by the rasteriser in one dispatch, each
+    /// instance with as many gaussians as its size on the screen asks for
+    /// (splat/splat_instances.slang); see `isInstanced` for what it covers.
+    const gpu::Buffer*      instanceRows = nullptr;
+    uint32_t                instanceCount = 0;
+    const gpu::Buffer*      instanceData = nullptr;
+    uint32_t                instanceDataFloats = 0;
+    SplatInstancing         instancing;
 };
+
+/// Whether a cloud is drawn as instances (`SplatInstance::instanceRows`):
+/// one with instances, and none of what is drawn by a kernel of its own a
+/// cloud -- a medium, a catcher, a cloud drawn by its latents or a wall.
+/// Such a cloud under an instancer is drawn once, at `objectToWorld`.
+[[nodiscard]] bool isInstanced(const SplatInstance& instance) noexcept;
+
+/// The projection slots a cloud takes in a frame: its gaussians, or for an
+/// instanced one the pairs reserved for its instances -- all their gaussians,
+/// up to `SplatInstancing::budget`.
+[[nodiscard]] uint32_t splatSlotsOf(const SplatInstance& instance) noexcept;
 
 /// The frame's lights, as a renderer that must not depend on the light module
 /// can take them: the records buffer light::LightTable uploads, how many there
@@ -553,6 +598,32 @@ private:
     /// A medium's (splat_volume.slang): the ray's exact optical depth through
     /// each gaussian, the radiance a frame baked for it.
     gpu::ComputeKernel projectVolume_;
+    /// AN INSTANCED CLOUD'S INSTANCES (splat_instances.slang): each one's
+    /// place and how many it asks for, the budget shared out, its record.
+    gpu::ComputeKernel instancesWant_;
+    gpu::ComputeKernel instancesShare_;
+    gpu::ComputeKernel instancesRecord_;
+    /// What an instanced cloud's selection works in, one set an instanced
+    /// cloud of the frame (each read by its own projection in the same
+    /// submission, so none is shared), grown as a frame needs.
+    struct InstanceScratch {
+        gpu::Buffer places;        ///< 3 float4 an instance
+        gpu::Buffer wanted;        ///< uint an instance
+        gpu::Buffer wantedStart;
+        gpu::Buffer wantedTotal;   ///< one uint
+        gpu::Buffer drawn;
+        gpu::Buffer drawnStart;
+        gpu::Buffer drawnTotal;
+        gpu::Buffer records;       ///< 1 + kInstanceRecord float4 an instance
+        uint32_t    capacity = 0;  ///< instances it holds
+    };
+    std::vector<InstanceScratch> instanceScratch_;
+    gpu::Buffer        emptyInstanceRecords_;   ///< bound where a cloud is drawn once
+    gpu::Buffer        emptyInstanceData_;      ///< bound where instances carry no custom data
+    /// Runs the selection for one instanced cloud into `scratch`.
+    [[nodiscard]] Result<void> selectInstances(gpu::CommandBatch& batch, const SplatInstance& instance,
+                                               const Projection& projection, uint32_t width, uint32_t height,
+                                               InstanceScratch& scratch);
     bool               volumeOrthoSaid_ = false;
     /// A transfer cloud's view-independent terms, a splat each, kept while
     /// the lights, the sky, the cloud and its place stand (`txCaches_`).

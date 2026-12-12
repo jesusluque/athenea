@@ -156,6 +156,19 @@ desde el hilo del servidor.
    fence es un valor del propio host, fijado en el submit, y nunca dice que
    una copia haya terminado); un frame que no las pide no espera nada por
    ellas.
+   Una nube dibujada muchas veces (`SplatInstance::instanceRows`, un
+   ParticleField bajo un instancer) es una sola proyección sobre pares de una
+   instancia y una gaussiana: `splat_instances.slang` decide antes el lugar de
+   cada instancia y cuántas gaussianas dibuja (frustum, su tamaño en pantalla,
+   el presupuesto, dos prefix sums) y escribe su registro, y el hilo de la
+   proyección encuentra su par en esos registros. Por eso la proyección toma
+   dónde está una nube -- sus filas de objeto a vista, de objeto a mundo y del
+   obturador, el ojo en su espacio -- de valores por hilo que rellena
+   `loadObject`, nunca de `params` directamente: un lector de ellos añadido a
+   `splat_project.slang` lee `gM*`, `gW*`, `gS*`, `gEye`, `gEyeWorld`. Los
+   slots de una nube instanciada son sus pares reservados
+   (`render::splatSlotsOf`), que es lo que suma cualquier cuenta de slots de
+   un frame.
 6. Los domes se pintan detrás, se aplica la exposición y el frame está. Lo que
    lo convierte en algo que mirar es `technique::DisplayTransform`, y solo lo
    llaman un viewer o una vista previa.
