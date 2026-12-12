@@ -152,6 +152,10 @@ endif()
 #     register of the element rather than its own, so D3D12's root signature
 #     left out b1 and up and every kernel with loose uniforms and constant
 #     buffers failed to make a pipeline.
+#   - slang-rhi-cuda-jit-max-registers.patch: a CUDA module is loaded with
+#     CU_JIT_MAX_REGISTERS when SLANG_RHI_CUDA_MAX_REGISTERS says how many
+#     (athenea's Device sets it): the path tracer's kernel took 255 a thread
+#     and ran 8 warps an SM. Not a bug; a knob slang-rhi does not have.
 set(ATHENEA_RHI_PATCHES
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-render-target-array-length.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-acceleration-structures.patch"
@@ -161,7 +165,7 @@ set(ATHENEA_RHI_PATCHES
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-command-buffer-errors.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-async-copy.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-d3d12-nested-cbv.patch"
-
+    "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-jit-max-registers.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-wgpu-limits.patch")
 if(ATHENEA_IOS)
     list(APPEND ATHENEA_RHI_PATCHES "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-ios.patch")

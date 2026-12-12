@@ -249,6 +249,7 @@ void addStage(CLI::App& app) {
         bool noReadback = false;
         double drift = 0.0;
         uint32_t pathSamples = 1, pathBounces = 1, pathTotal = 1, motionBuckets = 4, refine = 0;
+        technique::PathLimits pathLimits;
         bool quiet = false;
         std::string shutter;
         std::vector<std::string> variants;
@@ -292,6 +293,12 @@ void addStage(CLI::App& app) {
     cmd->add_option("--path-samples", o->pathSamples, "rt: paths a pixel each pass");
     cmd->add_option("--path-bounces", o->pathBounces, "rt: bounces after the first hit");
     cmd->add_option("--path-total", o->pathTotal, "rt: paths a pixel the image is drawn until it holds");
+    cmd->add_option("--roulette-depth", o->pathLimits.rouletteDepth,
+                    "rt: bounces before Russian roulette may end a dim path (0: never)");
+    cmd->add_option("--diffuse-bounces", o->pathLimits.diffuse, "rt: diffuse bounces a path may take at most");
+    cmd->add_option("--glossy-bounces", o->pathLimits.glossy, "rt: glossy and specular bounces at most");
+    cmd->add_option("--transmission-bounces", o->pathLimits.transmission, "rt: transmissions at most");
+    cmd->add_option("--volume-bounces", o->pathLimits.volume, "rt: scatterings in a medium at most");
     cmd->add_flag("--quiet", o->quiet, "rt: no progress line on the error stream as the image gathers");
     cmd->add_option("--ray-margin", o->rayMargin, "rt: how far a ray leaves a surface, as a share of its distance from the origin");
     cmd->add_flag("--denoise", o->denoise, "rt: denoise the image once it holds its total (OIDN)");
@@ -434,6 +441,7 @@ void addStage(CLI::App& app) {
         }
         (*renderer)->setPathSamples(o->pathSamples);
         (*renderer)->setPathBounces(o->pathBounces);
+        (*renderer)->setPathLimits(o->pathLimits);
         (*renderer)->setPathTotal(o->pathTotal);
         auto progress = std::make_shared<ProgressLine>();
         if (!o->quiet && platform::env("ATHENEA_PROGRESS") != "0") {

@@ -60,8 +60,6 @@ void meshProbe(uint3 tid: SV_DispatchThreadID) {
     probedFlags[g] = 0u;
     Surface s;
     s.instanceIndex = lo;
-    s.instance = instances[lo];
-    s.mesh = meshes[s.instance.mesh];
     s.triangle = g - candidateBases[lo];
     const uint t = s.mesh.firstTriangle + s.triangle;
     if ((triangleSubsets[t] & 0x80000000u) != 0u) {

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "athenea/core/Result.h"
+#include "athenea/technique/PathLimits.h"
 
 namespace athenea::view {
 
@@ -40,6 +41,7 @@ struct ViewOptions {
     /// the frame counts as converged, which is when a denoise runs.
     uint32_t              pathSamples = 1;          ///< paths a pixel each frame
     uint32_t              pathBounces = 4;          ///< bounces after the first hit
+    technique::PathLimits pathLimits;               ///< roulette and bounce limits by kind
     uint32_t              pathTotal = 64;           ///< paths a pixel it counts as converged at
     bool                  denoise = false;          ///< denoise once converged
     /// A sky and a sun in the session layer when the stage authors no lights

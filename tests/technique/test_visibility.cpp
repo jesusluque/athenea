@@ -4,6 +4,7 @@
 // what the geometry analytically is and against itself arranged another way.
 #include "../gpu/GpuTest.h"
 
+#include <array>
 #include <cstdio>
 #include <vector>
 
@@ -771,43 +772,64 @@ TEST_CASE("the ray route and the compute BVH see the same triangles", "[techniqu
         instance.primId = static_cast<uint32_t>(k);
         instances.push_back(instance);
     }
-    REQUIRE(scene->update(instances, projection, {}));
-    REQUIRE(rt->build(*scene, false));
-    REQUIRE(bvh->build(*scene, false));
-
     technique::VisibilityTargets traced;
     technique::VisibilityTargets walked;
-    {
-        gpu::CommandBatch batch(*gpu->device);
-        REQUIRE(trace->render(batch, *rt, projection, w, h, traced));
-        REQUIRE(batch.submit(true));
-    }
-    {
-        gpu::CommandBatch batch(*gpu->device);
-        REQUIRE(walk->render(batch, *scene, *bvh, projection, w, h, walked));
-        REQUIRE(batch.submit(true));
-    }
     gpu::Buffer out = test::uintBuffer(*gpu->device, 4, "ids.counts");
-    auto viewA = traced.ids.view(0);
-    auto viewB = walked.ids.view(0);
-    REQUIRE(viewA);
-    REQUIRE(viewB);
-    {
-        gpu::CommandBatch batch(*gpu->device);
-        compare->dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor cursor) {
-            cursor["a"].setBinding((*viewA).get());
-            cursor["b"].setBinding((*viewB).get());
-            cursor["counts"].setBinding(out.rhi());
-            cursor["params"]["width"].setData(w);
-            cursor["params"]["height"].setData(h);
-        });
-        REQUIRE(batch.submit(true));
-    }
-    uint32_t c[4] = {0, 0, 0, 0};
-    REQUIRE(out.read(*gpu->device, 0, sizeof(c), c));
-    std::printf("  %u of %u pixels differ; %u covered\n", c[0], w * h, c[1]);
-    CHECK(c[1] > 1000);   // the squares are there
-    CHECK(c[0] == 0);     // and both routes found the same triangle at every pixel
+    // Both routes over the scene as `at` sees it, and the pixels where their
+    // ids differ, counted by a kernel.
+    const auto differing = [&](const render::Projection& at) {
+        REQUIRE(scene->update(instances, at, {}));
+        REQUIRE(rt->build(*scene, false));
+        REQUIRE(bvh->build(*scene, false));
+        {
+            gpu::CommandBatch batch(*gpu->device);
+            REQUIRE(trace->render(batch, *rt, at, w, h, traced));
+            REQUIRE(batch.submit(true));
+        }
+        {
+            gpu::CommandBatch batch(*gpu->device);
+            REQUIRE(walk->render(batch, *scene, *bvh, at, w, h, walked));
+            REQUIRE(batch.submit(true));
+        }
+        auto viewA = traced.ids.view(0);
+        auto viewB = walked.ids.view(0);
+        REQUIRE(viewA);
+        REQUIRE(viewB);
+        {
+            gpu::CommandBatch batch(*gpu->device);
+            compare->dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor cursor) {
+                cursor["a"].setBinding((*viewA).get());
+                cursor["b"].setBinding((*viewB).get());
+                cursor["counts"].setBinding(out.rhi());
+                cursor["params"]["width"].setData(w);
+                cursor["params"]["height"].setData(h);
+            });
+            REQUIRE(batch.submit(true));
+        }
+        std::array<uint32_t, 4> c{};
+        REQUIRE(out.read(*gpu->device, 0, sizeof(c), c.data()));
+        std::printf("  %u of %u pixels differ; %u covered\n", c[0], w * h, c[1]);
+        return c;
+    };
+    const auto first = differing(projection);
+    CHECK(first[1] > 1000);   // the squares are there
+    CHECK(first[0] == 0);     // and both routes found the same triangle at every pixel
+    // The camera moves and nothing else does: the top level is the world's
+    // and stands -- the same structure traced again -- while the BVH's tree
+    // of instances, in view space, is built anew. They still agree.
+    const uint64_t before = rt->topBuilds();
+    const render::Projection moved =
+        render::projectionFor(render::Camera::lookingAt({-1.2, 0.6, 5.0}, {0.2, 0.1, -1.0}), w, h);
+    const auto panned = differing(moved);
+    CHECK(rt->topBuilds() == before);
+    CHECK(panned[1] > 1000);
+    CHECK(panned[0] == 0);
+    // A square moves: the top level is built again over it.
+    instances[1].objectToWorld = aofx::xform::translation({0.4, -0.3, -1.0}) * aofx::xform::rotationY(30.0);
+    const auto shifted = differing(moved);
+    CHECK(rt->topBuilds() == before + 1);
+    CHECK(shifted[1] > 1000);
+    CHECK(shifted[0] == 0);
 }
 
 TEST_CASE("edges resolved from the neighbourhood's triangles match the frame supersampled and boxed down",

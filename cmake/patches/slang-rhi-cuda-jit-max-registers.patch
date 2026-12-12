@@ -1,0 +1,42 @@
+--- a/src/cuda/cuda-pipeline.cpp	2026-11-30 10:10:47.718574527 +0100
++++ b/src/cuda/cuda-pipeline.cpp	2026-11-30 10:10:47.719394267 +0100
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "cuda-pipeline.h"
+ #include "cuda-device.h"
+ #include "cuda-shader-program.h"
+@@ -83,7 +84,33 @@
+     }
+     SLANG_CUDA_RETURN_ON_FAIL_REPORT(result, this);
+ #else  // SLANG_RHI_CUDA_DEBUG_MODULE_LOAD
+-    SLANG_CUDA_RETURN_ON_FAIL_REPORT(cuModuleLoadData(&pipeline->m_module, module.code->getBufferPointer()), this);
++    // SLANG_RHI_CUDA_MAX_REGISTERS=<n>: the most registers a thread the driver's
++    // JIT gives a kernel (CU_JIT_MAX_REGISTERS); unset or 0, as many as it wants.
++    static const unsigned int maxRegisters = []
++    {
++#if defined(_MSC_VER)
++#pragma warning(push)
++#pragma warning(disable : 4996)
++#endif
++        const char* value = std::getenv("SLANG_RHI_CUDA_MAX_REGISTERS");
++#if defined(_MSC_VER)
++#pragma warning(pop)
++#endif
++        return value ? unsigned(std::strtoul(value, nullptr, 10)) : 0u;
++    }();
++    if (maxRegisters > 0)
++    {
++        CUjit_option options[] = {CU_JIT_MAX_REGISTERS};
++        void* optionValues[] = {(void*)(uintptr_t)maxRegisters};
++        SLANG_CUDA_RETURN_ON_FAIL_REPORT(
++            cuModuleLoadDataEx(&pipeline->m_module, module.code->getBufferPointer(), 1, options, optionValues),
++            this
++        );
++    }
++    else
++    {
++        SLANG_CUDA_RETURN_ON_FAIL_REPORT(cuModuleLoadData(&pipeline->m_module, module.code->getBufferPointer()), this);
++    }
+ #endif // SLANG_RHI_CUDA_DEBUG_MODULE_LOAD
+     pipeline->m_entryPointName = module.entryPointName;
+     SLANG_CUDA_RETURN_ON_FAIL_REPORT(

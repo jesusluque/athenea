@@ -170,7 +170,9 @@ either sees the change once restarted.
 | `ATHENEA_LOD_TIMES` | set to anything: a line every 30 cuts with the milliseconds a cut spends choosing, comparing with the last cut and gathering (the gather waited for, which a frame otherwise does not). |
 | `ATHENEA_BACKEND` | which device to open, as a comma-separated order: `metal,cuda,vulkan,d3d12,webgpu`. Unknown words warn and are skipped. `webgpu` is opened only when named, and only by a build with `ATHENEA_WEBGPU` (otherwise it is reported as `not built in`). |
 | `ATHENEA_WEBGPU_WEB_LIMITS` | holds a WebGPU device to a browser's limits instead of its adapter's. Unset or `0`: the adapter's. `1` or `default`: the WebGPU specification's defaults, which every browser grants -- 8 storage buffers per shader stage, 16384 bytes of workgroup memory, 128 MiB per storage binding, 256 MiB per buffer. `10` or `typical`: what 98-99% of adapters report -- 10 buffers, 32768 bytes, 256 MiB per binding, 256 MiB per buffer (that last one is not surveyed, so it stays at the default). `S,W,B,F`: storage buffers, workgroup bytes, MiB per binding, MiB per buffer. A limit is only ever lowered, never raised past the adapter's. A kernel over a limit fails when its pipeline is made, naming the limit. The device prints the limits it was held to. Read only by the WebGPU backend. |
+| `ATHENEA_CUDA_MAX_REGISTERS` | the most registers a thread of a CUDA kernel gets from the driver's compiler; `0`, as many as it wants, except in `athenea mesh2splat`, where it is `128` unless set. The path tracer's kernel takes all 255 when let, which halves the threads in flight; at 128 it spills almost nothing more and bakes 5 to 14 % faster, where a path traced frame is the same or 5 % slower. Kernels that use fewer are unchanged. |
 | `ATHENEA_GPU_VALIDATION` | any value: the graphics API's validation and debug layers (D3D12's needs Windows' Graphics Tools), for a failure the driver otherwise gives no reason for, such as a pipeline it cannot make. Slow. |
+| `ATHENEA_PATH_PIPELINE` | `1`: on CUDA, the path tracer and the bakes trace through the OptiX pipeline, as before the compute BVH, where the device has one; for measuring one route against the other with the same build. Its first compile is far longer (§1.4). |
 | `ATHENEA_METAL_LOCALS` | `zero` or `pattern`, Metal only: every kernel is compiled with its locals initialised (`-ftrivial-auto-var-init`), to tell a kernel that reads an undefined local from one with another cause (`docs/development.md` §2). Not a way to run: slower by several per cent a frame, and a first compile that takes minutes. The shader cache does not know of it: use an empty `ATHENEA_SHADER_CACHE` with it. Any other value is warned about and ignored. |
 | `ATHENEA_MTLX_DUMP` | a directory's path, ending in its separator: the MaterialX document made from each material's network is written there, one `.mtlx` a material named by its prim path with `/` as `_`. For a material that arrives grey |
 | `ATHENEA_PHASE_TIMES` | set to anything: the parts of a frame that take 1 ms or more are printed to stderr as they end, a line each (`phase <name> <ms>`): Hydra's execute, each material's sync and its document (`material.document`, on a worker), the engine's commit and its wait for those documents, its materials and light images, the acceleration structures and the render; a texture's opening, reading and upload (`texture.*`), `mesh2splat`'s steps (`m2s.*`, `bake.*`) and an export's (`export.*`). For a start that is slow; `mesh2splat` prints its bake's own phases without it |
@@ -196,7 +198,7 @@ Everything here is found at configure time, and the effect is felt at run time.
 | Open Image Denoise | `--denoise` and `athenea:denoise` do nothing; a path traced frame stays as it gathered. |
 | libwebp | Nothing by default: where the system has none it is fetched and built as a static library (1.5.0, `ATHENEA_FETCH_CODECS`, on by default). With the option off, `.sog` clouds are refused when read. |
 | OpenVDB | `.vdb` volume fields are refused when read. The path tracer still needs NanoVDB's `nanovdb/PNanoVDB.h`, header-only: a USD prefix without it names a directory holding it with `-DATHENEA_NANOVDB_INCLUDE=<dir>`, or the configure warns that the path tracer's kernels will not compile. |
-| OptiX headers (CUDA) | ray tracing by pipeline on CUDA: mesh visibility by rays (`--visibility rays`) and the splat ray tracer's hardware route. The path tracer and the bakes trace through the compute BVH there whether or not it is present. |
+| OptiX headers (CUDA) | ray tracing by pipeline on CUDA: mesh visibility by rays (`--visibility rays`, and `automatic` there for a frame that is not path traced and whose materials cut nothing away; without the headers `automatic` is the compute BVH) and the splat ray tracer's hardware route. The path tracer and the bakes trace through the compute BVH there whether or not it is present. |
 | zstd | Nothing by default: fetched and built like libwebp (1.5.7). With `ATHENEA_FETCH_CODECS=OFF`, `.spz` clouds are refused, with `this build reads no .spz`. |
 | Dawn (`ATHENEA_WEBGPU` off, the default) | the WebGPU backend: `ATHENEA_BACKEND=webgpu` reports `WebGPU (not built in)`. Nothing else. |
 
@@ -1018,6 +1020,11 @@ athenea solidify clouds/M_Pawn_Body_W.usdc ssf/M_Pawn_Body_W.usdc
 | `--visibility` | `automatic` \| `raster` \| `rays` \| `bvh` | `automatic` | how meshes are seen |
 | `--path-samples` | integer | `1` | rt: paths a pixel each pass |
 | `--path-bounces` | integer | `1` | rt: bounces after the first hit; going through a glass (into it, out of it, inside it) is not one, up to 8 a path |
+| `--roulette-depth` | integer | `0` | rt: bounces before Russian roulette may end a path whose throughput is under one; `0`, the default, never. Not in a frame with media, whose kernel takes neither the roulette nor the limits by kind |
+| `--diffuse-bounces` | integer | unset: no limit of its own | rt: diffuse reflections a path may take; within `--path-bounces` |
+| `--glossy-bounces` | integer | unset: no limit of its own | rt: glossy and specular reflections (every lobe but the diffuse ones) |
+| `--transmission-bounces` | integer | unset: no limit of its own | rt: directions that cross a surface, whatever lobe; caps the 8 free glass crossings too |
+| `--volume-bounces` | integer | unset: no limit of its own | rt: scatterings in a medium. Read and not yet in effect: the kernel with media takes no limit by kind |
 | `--path-total` | integer | `1` | rt: paths a pixel the image is drawn until it holds |
 | `--quiet` | flag | off | rt: no progress line on standard error. Without it an image whose `--path-total` is above one prints `stage: 24 of 64 paths a pixel, pass 6, 3.1 s, about 5.2 s left` after its passes -- redrawn in place twice a second on a terminal, a line every ten seconds in a file or a pipe, and once when the image holds its total; with `--frames` or `--cameras` it says which image. `ATHENEA_PROGRESS=0` does the same |
 | `--ray-margin` | float | `athenea:rayMargin`'s | rt: how far a ray leaves a surface, as a share of its distance from the origin (`athenea:rayMargin`) |
@@ -1095,6 +1102,8 @@ Present only in a build with the viewer. The window's controls are in §5.
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, samples a pixel the meshes' edges are resolved from; 0 is one sample a pixel |
 | `--path-samples` | integer | `1` | rt: paths a pixel each frame |
 | `--path-bounces` | integer | `4` | going through a glass is not a bounce, up to 8 a path |
+| `--roulette-depth` | integer | `0` | as `athenea stage`'s |
+| `--diffuse-bounces`, `--glossy-bounces`, `--transmission-bounces`, `--volume-bounces` | integer | unset: no limit of its own | as `athenea stage`'s |
 | `--path-total` | integer | `64` | where the frame counts as converged, and is denoised |
 | `--denoise` | flag | off | |
 | `--no-default-lights` | flag | default lights on | a stage with no lights stays unlit |
@@ -2979,6 +2988,11 @@ found and does not.
 | `athenea:lightChoice` | string | `seen` | rt: what a path's one light a vertex is chosen by. `power`: the frame's power, whatever the point. `reach`: what each light lays at the point with nothing between. `seen`: that, by how much of each light the image's own paths have seen get through there -- counted a cell of a sixty-fourth of the scene's reach, the image's first paths drawn in parts of 1, 1, 2, 4 so the rest are chosen by them (a pass still adds `athenea:pathSamples`). The same light on average by all three, and by `seen` the same image twice. `reach` and `seen` are for 2 to 16 lights and a frame without a volume; otherwise, and where `athenea:chooseLights` has a light tree, the choice is as it was |
 | `athenea:pathSamples` | int | `1` | rt: paths a pixel each pass |
 | `athenea:pathBounces` | int | `1` | rt: bounces after the first hit; up to 8 crossings of a glass a path are not counted |
+| `athenea:rouletteDepth` | int | `0` | rt: bounces before Russian roulette; `0`, the default, none. Unbiased: the mean stays, the dim paths stop. Not in a frame with media, whose kernel takes neither the roulette nor the limits by kind |
+| `athenea:diffuseBounces` | int | `-1` | rt: diffuse reflections a path may take; negative: no limit of its own, `athenea:pathBounces` decides |
+| `athenea:glossyBounces` | int | `-1` | rt: glossy and specular reflections, the same way |
+| `athenea:transmissionBounces` | int | `-1` | rt: transmissions, the same way; it caps the free glass crossings too |
+| `athenea:volumeBounces` | int | `-1` | rt: scatterings in a medium, the same way. Read and not yet in effect: the kernel with media takes no limit by kind |
 | `athenea:pathTotal` | int | `1` | rt: paths a pixel to converge to |
 | `athenea:pathAdaptive` | bool | `false` | stop a pixel once its error is low enough |
 | `athenea:pathError` | float | `0.02` | the relative standard error it stops at |

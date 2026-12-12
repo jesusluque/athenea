@@ -87,8 +87,6 @@ void trianglePower(uint3 tid: SV_DispatchThreadID) {
     }
     Surface s;
     s.instanceIndex = lo;
-    s.instance = instances[lo];
-    s.mesh = meshes[s.instance.mesh];
     s.triangle = g - recordBase(lo);
     float power = 0.0;
     const uint face = triangleSubsets[s.mesh.firstTriangle + s.triangle];

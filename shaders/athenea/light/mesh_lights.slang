@@ -270,7 +270,7 @@ public LightRecord meshClusterRect(MeshCluster m) {
     l.shadowDistance = -1.0;
     l.shadowFalloff = -1.0;
     l.shadowFalloffGamma = 1.0;
-    l.pad1 = 0u;
+    l.cdf = 0u;
     l.pad2 = 0u;
     return l;
 }

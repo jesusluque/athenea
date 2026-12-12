@@ -38,6 +38,9 @@ public:
     [[nodiscard]] Result<void> build(const GpuScene& scene, bool refit = true);
 
     [[nodiscard]] rhi::IAccelerationStructure* topLevel() const noexcept { return topLevel_.get(); }
+    /// How many times the top level has been built: bookkeeping, for a check
+    /// that a moving camera alone builds nothing.
+    [[nodiscard]] uint64_t topBuilds() const noexcept { return topBuilds_; }
 
 private:
     gpu::Device*                                          device_ = nullptr;
@@ -52,6 +55,7 @@ private:
     rhi::ComPtr<rhi::IAccelerationStructure>              previousTop_;   ///< kept one build longer
     gpu::Buffer                                           topScratch_;
     std::array<uint64_t, 5>                               topKey_{};
+    uint64_t                                              topBuilds_ = 0;
     gpu::Buffer                                           handles_;
     gpu::Buffer                                           instanceDescs_;
 };

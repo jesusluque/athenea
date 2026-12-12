@@ -36,6 +36,8 @@ constexpr const char* kPlatformGeneration = "-lobes4";
 [[maybe_unused]] constexpr const slang::PreprocessorMacroDesc* kPlatformMacros = nullptr;
 constexpr const char* kPlatformGeneration = "";
 #endif
+/// The registers a thread a CUDA kernel gets by default (ATHENEA_CUDA_MAX_REGISTERS).
+constexpr const char* kCudaMaxRegisters = "0";
 
 rhi::DeviceType toRhi(Backend backend) {
     switch (backend) {
@@ -495,6 +497,21 @@ Result<std::shared_ptr<Device>> Device::create(const DeviceDesc& desc) {
 #endif
             if (!include.empty()) {
                 cudaArgs.push_back("-I" + include);
+            }
+            // THE REGISTERS A THREAD GETS on CUDA, given to the driver's JIT
+            // (slang-rhi-cuda-jit-max-registers.patch reads it): the path
+            // tracer's kernel takes all 255 a thread can have when let, which
+            // leaves room for 8 warps an SM; at 128 it spills almost nothing
+            // more, and a bake gains by it where a frame does not (docs/
+            // decisions.md, 30 Nov), so mesh2splat asks for 128 and the rest
+            // leave the JIT what it wants. ATHENEA_CUDA_MAX_REGISTERS says.
+            // Set before the device exists, which reads it once.
+            {
+                std::string regs = platform::env("ATHENEA_CUDA_MAX_REGISTERS");
+                if (regs.empty()) {
+                    regs = kCudaMaxRegisters;
+                }
+                platform::setEnv("SLANG_RHI_CUDA_MAX_REGISTERS", regs);
             }
             for (const std::string& arg : cudaArgs) {
                 slang::CompilerOptionEntry entry{};

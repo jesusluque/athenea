@@ -1647,51 +1647,58 @@ covered keep alpha 0 while the dome still lights everything else. Measured
 on the dome test: background 0 and alpha 0 with it off, the plane it lights
 0.4834 either way.
 
-A dome follows its image's own brightness. The warp descends the mip chain
-the texture store already built, choosing among a cell's children by
-luminance, and its density needs no walk at all: a lat-long texel covers
-2 pi^2 sin(theta) du dv, and a texel's share is its luminance over the
-image's total, which the 1x1 level holds as an average -- so
+A dome follows its image's own brightness, by the exact two-level
+distribution Cycles builds for its background (`kernel/light/background.h`,
+Apache-2.0): a marginal over the image's rows and, within each row, a
+conditional over its columns, of luminance times sin(theta) -- a lat-long
+texel covers 2 pi^2 sin(theta) du dv, so a row near a pole is worth less sky.
+A sample searches the marginal for a row and the row's sums for a column
+(binary searches), and spends what is left of each number inside the texel;
+the density is read back from the same sums,
 
-    pdf = luminance / (average * 2 pi^2 * sin(theta))
+    pdf = p(row) p(column | row) width height / (2 pi^2 sin(theta))
 
-Nothing is precomputed, and the choice between warping and sampling around
-the surface is made by how much the image varies: the 1x1 level gives the
-mean and a middle level the spread. A flat sky is better served by the
-cosine, which the numbers below say plainly.
+so what MIS weighs a hit by is what the sample was drawn with.
 
-It took two bugs to get there, and the chi-square binned in the image itself
--- where the warp works, so no grid artefact could be blamed -- found both:
+- **Built on the device** (`light/dome_cdf.slang`), every time the light
+  table is set: one thread a row sums its texels in order, one thread sums
+  the rows. A float row of a thousand terms is exact enough in one pass;
+  `gpu/algo`'s PrefixSum scans uint32 and would have needed the luminance in
+  fixed point. The host only reserves the room (the image's size is
+  bookkeeping) and tells each dome's record where it is (`cdf`).
+- **In the lights' values buffer**, after the mesh lights' region, the IES
+  tables, the light tree and the moving lights' samples: the path tracer binds 31 buffers on Metal and
+  has none to spare. Each image once, whichever domes share it.
+- **From a mip level at most 1024 texels across** (`LightTable::kDomeCdfWidth`),
+  Cycles' default map resolution: a 4K HDRI at full size is 32 MB of sums,
+  and its sun is a few texels of the 1024 level already. The radiance is
+  still read from the full image; only the density is coarser.
+- **Still chosen by variation**: a dome whose image barely varies is sampled
+  around the surface, as before (the 1x1 level against a middle one). A flat
+  sky sends half the image's samples below the horizon; the cosine sends none.
+- **Kept while the lights stand**: `set` returns early when the frame's
+  records and values are the last frame's, and the sums on the device stay.
+  A frame whose lights changed builds them again, whether the image did or
+  not.
 
-- **Splitting left from right and then top from bottom off one level** does
-  not give the four children their own probabilities: z 61543 over a million
-  samples. An explicit choice among four weights fixed it.
-- **Splitting an axis that has no resolution left.** With that fixed a square
-  image passed at once (z 0.84) while a 64 x 32 one still read z 1164589: a
-  lat-long chain reaches one row while it still has columns, and from there a
-  cell has two children rather than four, so probability was being handed to
-  texels that are not there. Each level now splits only the axes that still
-  divide.
-
-What was never wrong, measured rather than assumed: the chain telescopes to
-0.7% (a parent against its four children), uv survives a turn through a
-direction exactly (0 of 4032), and every sample agrees with `lightPdf` --
-that last one passed throughout, which is the lesson: a per-sample check
+What it replaced: a descent of the mip chain, choosing among a cell's
+children by luminance, with the density read off the 1x1 level as an
+average. It drew directions its own density did not describe: a chi-square
+binned in the image read z 61543 over a million samples (proposal 021). What
+was learnt there stays: the chain did telescope, the uv round trip was exact, and every
+sample agreed with `lightPdf`, which only showed that a per-sample check
 compares a density with itself and cannot see a sampler drawing the wrong
-distribution.
+distribution. Only the chi-square could.
 
-- **Verified**: z 0.84 with a square image and 2.41 with a 2:1 one, a million
-  samples each, against the density integrated over the same bins.
-- **Against the cosine**: on a plane under a flat sky the warp is 20% out
-  where the cosine is 0.08% at the same count, since a uv-uniform sample
-  crowds the poles and drops the cosine. Which is why the rule picks by
-  variation, and why a dome with a sun in it is the warp's case, not this
-  one.
-
-The three instruments that settled this stay: the chi-square bins a dome in
-its image, a cone in its own solid angle and an area light on its own
-surface; a round trip checks the mapping without statistics; and a pyramid
-check measures whether the chain telescopes at all.
+The instruments: the chi-square bins a dome in its image (square and 2:1,
+a million samples each), a cone in its own solid angle and an area light on
+its own surface; a round trip checks the mapping without statistics; and
+`lightCdf` checks the table itself -- every sum non-decreasing from zero,
+each step of the marginal its row's total.
+And in the path tracer, with MIS: a plane under a sky with a sun in it, one
+bounce, gathered by the image's distribution and around the surface -- at
+4096 paths the frames' means must agree within 5e-3, and at 16 paths the
+image's must be the less noisy against the deep frame.
 
 ### The cylinder, added with M6
 
@@ -2583,6 +2590,83 @@ shutter slice (the table is the frame's). From inside media they are now
 (M9, *Emitting triangles from a medium*). A table of
 millions of triangles accumulates in float: a triangle whose power is below
 the running total's precision is sampled with a rounded probability.
+
+### Fewer rays a path: Russian roulette and bounce limits by kind (proposal 021)
+
+From the `p021-pt-speed` branch of 3 Oct, brought onto the path tracer of 12 Dec (the kept paths, the light
+choice, the glass a shadow ray passes). Its first step is the dome sampled by its image (the lights section, "The
+dome").
+
+**Russian roulette** (`technique::PathLimits::rouletteDepth`, `athenea:rouletteDepth`, `--roulette-depth`), after
+pbrt-v4's `rrBeta` (Apache-2.0) and Falcor's PathTracer (BSD-3): past that many bounces a path whose throughput has
+fallen below one survives with probability its largest channel and is divided by it. The mean is unchanged -- what
+survives, weighed up, is what would have gone on -- and a path that keeps its energy (a white furnace, a mirror) is
+never cut. After a lobe's sample and before its ray, and after a medium's collision before its phase sample; a
+collision whose path the roulette ends still shades the emitter its next event estimation chose, as one out of
+bounces does.
+
+- **Off by default** (`technique::kDefaultRouletteDepth` = 0), where the branch had 3: every figure a bake or a
+  frame is validated by here was measured without it, and a transfer bake's paths are counted and shared out. The
+  constant is the one place the default is said.
+- **Roulette and MIS**: next event estimation's weight assumes the material's ray goes on; roulette ends that ray
+  with probability 1 - q and weighs the survivors by 1/q, so in expectation it does go on, and the weights still
+  sum to one.
+- **Checked**: the closed emissive shell's series stays exact with roulette off, and with it on at depths 1 and 3
+  over 8 bounces the frame's mean is the series within 5e-3.
+
+**Bounce limits by kind** (`technique::PathLimits`, `athenea:diffuseBounces`, `athenea:glossyBounces`,
+`athenea:transmissionBounces`, `athenea:volumeBounces`, and the same as `--diffuse-bounces` and so on), after
+Falcor's PathState (BSD-3): a path counts its diffuse reflections, its glossy and specular ones, its transmissions
+and its scatterings in a medium, and leaves a vertex by a lobe only while that kind is under its limit. Within the
+total, which still decides first, with the glass's free crossings; a transmission limit caps those too.
+
+- **Which kind a bounce is**: a direction that crosses the surface is a transmission whatever lobe drew it;
+  otherwise an Oren-Nayar, Burley or translucent lobe's is diffuse and every other lobe's -- dielectric and
+  conductor reflections, Schlick, sheen, a fibre's -- glossy. `stackSample` says which lobe drew a sample
+  (`LobeSample::lobe`).
+- **MIS with a limit.** Where some lobes may go on and others not, the material's strategy reaches a light along a
+  direction with the density of the lobes going on (`stackPdfMasked`), and that is what next event estimation is
+  weighed against (`pdfGoingOn`). A light or an emitter the material's ray meets, drawn with the whole stack's
+  density p of which g went on, is weighed p g / (g^2 + q^2) against next event estimation's q (`misMaterial`): the
+  two weights then sum to one over the direct light, which is counted once and whole. What a limit cuts is what
+  lies past that light. With no limit of a kind g is p and this is the power heuristic, as before; a path that
+  went straight on through glass a shadow ray passes carries its vertex's g with its p.
+- **A kept path** (kKept) carries the four counts and g in its entry, which is 34 words where it was 32.
+- **Unlimited by default**, so no frame changes unless asked.
+- **Checked**, exactly, on the closed shell (a diffuse lobe, no roulette): six bounces of which two may be diffuse
+  read the series to two; none diffuse, the emission alone; and limits on the kinds the shell never bounces by --
+  glossy, transmission, volume -- cut nothing.
+
+**Kept out of the kernel with media** (`kPathLimits`, which is `!kVolumes`): there the total and the free
+crossings decide alone, so a frame with media takes neither the roulette nor a limit by kind, and
+`athenea:volumeBounces` is read and has no effect yet. `docs/development.md` §2 asks it of whatever the path
+tracer's kernel gains, until `[repeat]` passes with it in.
+
+**Measured** on Metal (Apple M5 Pro, release preset), `athenea stage tests/data/validate/two_balls.usda --technique
+rt --size 960x540 --path-samples 8 --path-bounces 8 --frames 9 --no-readback`, three rounds alternated between
+main's binary (708d11c3) and this one, the median of the three medians:
+
+| | ms a frame | against main |
+|---|---|---|
+| main (v0.6.0) | 347.68 | -- |
+| this, as it defaults (no roulette, no limit) | 301.75 | 0.87 |
+| this, `--roulette-depth 3` | 196.19 | 0.56 |
+
+The frame as it defaults is main's bit for bit (`athenea compare`: relMSE 0, max 0); what it gains is the lighter
+`Surface` of "The bake on CUDA through the compute BVH". With the roulette the means agree (0.0979043 against
+0.0979036 in red, the others equal) and the frame of 8 paths differs from the one without by relMSE 3.1e-5.
+
+**`[repeat]` on Metal.** "A path traced frame through a medium is the same frame from two renderers" passes on
+main and fails here: 432 floats of 2,073,600 pixels differ between two loads (126 pixels over two codes, max 14),
+with the mean main's; under `ATHENEA_METAL_LOCALS=zero` it is bit for bit. It fails with the roulette and the
+limits out of the tree as well (68,965 floats), so it comes with any change to the text that kernel imports -- the
+`Surface`, the dome's distribution -- as "The kernel with media reads no unwritten local" (22 Nov) describes. The
+other five `[repeat]` cases pass.
+
+**Not done.** The kernel with media compiled alone with its locals initialised, which would hold `[repeat]`
+whatever the text. The proposal's later steps (texture LOD past the first hit, a wavefront with material queues, a
+software SAH BVH). A limit by kind on a stage with glass, a medium or emitting triangles is checked by no test:
+the shell is diffuse alone. The limits were not run on CUDA.
 
 ## Complete USD: animation and movement (M7)
 
@@ -32650,3 +32734,144 @@ particle (and against the cloud's own DC, which must differ), and the same
 relit cloud with its arrays under its own names read only through the
 material against the AtheneaSplat primvars, with a control of one roughness
 for all.
+
+## A still set seen by a moving camera on CUDA: automatic visibility takes the pipeline (23 Oct; on main 12 Dec)
+
+From the `static-fast` branch of 23 Oct. Its first half, a ray tracing top level that stands while only the camera
+moves, reached main by another commit the day after ("What a frame still waited for", 24 Oct:
+`GpuScene::placementRevision`). What that left out is here.
+
+A set of 162 lightmapped meshes drawn unlit (`news_studio.usda`, 1920x1080, `--no-readback`, `--drift 0.01`) spent
+most of a CUDA frame on visibility. Automatic visibility took the compute BVH on CUDA, which has neither inline rays
+nor a rasteriser, and the BVH's tree of instances is in view space: a camera that moves builds that tree every
+frame. OptiX traces the hardware structure in a pipeline (`VisibilityTrace`), and its top level stands.
+
+- **Automatic takes the pipeline where there is no inline ray and no rasteriser** (CUDA), before the compute BVH.
+  The pipeline has no cutout pass, so a frame whose materials cut samples away, or whose meshes hide faces, still
+  goes to the BVH; that is decided after the scene's update, before anything is built for the route. A path traced
+  frame keeps the BVH there too: its rays walk the compute BVH on CUDA ("Path tracing on CUDA through the compute
+  BVH"), which is then built whatever the visibility, and serves it.
+- **A frame of unlit meshes alone builds no structure for shadow rays.** `shadeUnlit` draws such a frame on its own
+  and casts no shadow ray; the structure was still built on a device that traces inline where the visibility was
+  not the rays'. A path traced frame builds it as before.
+- **`RayTracingScene::topBuilds()`** counts the top level's builds. "the ray route and the compute BVH see the same
+  triangles" reads it after a camera move (none) and after a square moved (one); the ids of both routes agree in
+  all three views.
+
+Measured on the branch, 23 Oct, before main's top level stood (RTX 3070 laptop, CUDA, median of 299 frames, the
+fastest in brackets; four rounds run in turn on a GPU other jobs were using and that warmed as the rounds went on):
+
+| `news_studio.usda` | round 0 | round 1 | round 2 | round 3 |
+|---|---|---|---|---|
+| before, automatic (compute BVH) | 4.07 (3.68) ms | 5.44 (3.86) | 7.99 (4.19) | 7.96 (4.30) |
+| before, `--visibility rays` (top level built each frame) | 4.02 (2.59) | 4.01 (2.69) | 4.04 (2.91) | 4.43 (3.70) |
+| after, automatic (rays, the top level kept) | 4.01 (2.49) | 4.01 (2.43) | 4.02 (2.61) | 4.02 (2.74) |
+| after, `--visibility bvh` | 4.64 (3.90) | 6.99 (4.02) | 7.96 (4.36) | 8.02 (5.89) |
+
+The BVH route's median rose from 4.1 to 8.0 ms over the rounds while the ray route's stayed at 4.0. With
+`ATHENEA_STAGES=1` on the first runs, the mesh layer's visibility was 3.6 ms before and 1.0 ms after.
+
+### Not done
+
+- None of this was run on CUDA on main of 12 Dec: it was brought on a Mac, whose Metal device traces inline and
+  never takes the changed branch of the choice. The figures above are the branch's.
+- The compute BVH still builds its tree of instances each frame a camera moves; a frame with cutouts on CUDA takes
+  that route.
+- The ray pipeline's cutout pass (an any-hit program over the materials' `opacityThreshold`).
+
+## The bake on CUDA through the compute BVH: where its time goes (30 Nov; on main 12 Dec)
+
+From the `perf-bake` branch of 30 Nov, which stood on the compute BVH route of 24 Oct (*Path tracing on CUDA
+through the compute BVH*, already on main). What it added is here: the path tracer compiles only the kernel a
+frame traces with, a `Surface` reads its records where they are asked for, the compute BVH's mesh walk goes front
+to back, the driver's JIT can be held to a number of registers (`ATHENEA_CUDA_MAX_REGISTERS`, 128 for a bake),
+and `ATHENEA_PATH_PIPELINE=1` keeps the OptiX pipeline for measuring. Every CUDA figure below is the branch's,
+measured on 30 Nov; none was measured again on main of 12 Dec, which was put together on a Mac (Metal).
+
+The stage throughout: the OpenChessSet pawn, its two meshes (45 100 triangles), three UsdLux lamps (a
+distant key, a sphere fill, a rect rim) and no dome; `mesh2splat --resolution 256 --max-splats 200000
+--bake-degree 3`, 189 449 gaussians, 128 + 128 adaptive paths, 3 bounces. "Traced" is mesh2splat's own line,
+the bake's time; "cold" is from an empty shader cache.
+
+| | cold | warm |
+|---|---|---|
+| RTX PRO 4500 (AWS), Windows, athenea 0.5.0: OptiX, the trunk of 8 Nov | 1101 s | 38.1 s |
+| RTX PRO 4500, Windows, this branch, OptiX pipeline (`ATHENEA_PATH_PIPELINE=1`) | 487 s | 9.5 s |
+| RTX PRO 4500, Windows, this branch, compute BVH, no register cap | -- | 7.1 s |
+| RTX PRO 4500, Windows, this branch, compute BVH | 316 s | 6.1 s |
+| L4 (AWS), Ubuntu 24.04, this branch, OptiX pipeline | 463 s | 19.5 s |
+| L4, Ubuntu, this branch, compute BVH, no register cap | -- | 10.0 s |
+| L4, Ubuntu, this branch, compute BVH | 366 s | 9.5 s |
+| RTX 3070 laptop, Windows, OptiX pipeline (`ATHENEA_PATH_PIPELINE=1`) | 626 s | 25.6 s |
+| RTX 3070 laptop, Windows, compute BVH | 412 s | 11.5 s |
+| RTX 3070 laptop, Linux (WSL2), compute BVH | 236 s | 12.9 s |
+| Apple M5 Pro, Metal, ray queries | -- | 43.5 s |
+
+The rows of this branch are its last commits (the deferred compile and the lighter `Surface` below
+included); the laptop's are from before them. Warm, the RTX PRO 4500 bakes 6.2 times as fast as 0.5.0
+did, and cold 3.5 times; the BVH is 1.6 (RTX PRO 4500) to 2.1 (L4) times as fast as the pipeline of the
+same build, and the register cap a further 5 % (L4) to 14 % (RTX PRO 4500), runs alternated with and
+without it, each three times, the same to 0.1 s.
+
+**Path traced frames** go the same way: the pawn's stage at 1024x1024, 16 paths a pixel, 3 bounces,
+`athenea stage --frames 6 --no-readback`, the median of a pass after the first, two rounds each:
+
+| | RTX PRO 4500, Windows | L4, Ubuntu |
+|---|---|---|
+| OptiX pipeline | 83.0-83.5 ms | 204-207 ms |
+| compute BVH, no register cap | 47.8-48.1 ms | 97-98 ms |
+| compute BVH, 128 registers | 48.6-50.7 ms | 102-103 ms |
+
+The BVH draws a frame 1.7 (RTX PRO 4500) and 2.1 (L4) times as fast as the pipeline. The cap that a bake
+gains by costs a frame 0-5 %, so it is mesh2splat's alone: the device leaves the JIT what it wants unless
+`ATHENEA_CUDA_MAX_REGISTERS` says, and mesh2splat says 128 where it is not set.
+
+**A cold run compiled two kernels it then threw away.** The engine handed the path tracer its programs
+before every frame, and the tracer compiled a kernel there with the last frame's variants: on a device
+with OptiX, the frame's OptiX pipeline and its render kernel, before a bake's first frame asked for the
+bake's own through the BVH. Without OptiX's headers (the L4, from the Linux package alone) the bake failed
+there. `setPrograms` now only drops the kernels when the materials change, and `trace` builds the one the
+frame wants.
+
+The BVH bake drawn through a camera is Metal's: means within 0.5 %, PSNR 38.0 dB, what is left the paths'
+noise and the two conversions' few gaussians apart.
+
+**What else was tried on the bake, and what it gave**, Linux, warm, the same laptop (which throttles past
+80 °C: the runs differ by up to a tenth at the same settings):
+
+| | traced |
+|---|---|
+| as brought | 12.8 s |
+| the mesh trees walked front to back: a node's two children tested as they are reached, the nearer first, a box behind the nearest hit dropped unopened | 12.3 s |
+| `Surface` without its copies of the instance's and the mesh's records (256 bytes; read from the buffers where asked, as properties) | 11.4-12.2 s |
+| the driver's JIT held to 128 registers a thread (was 255; `slang-rhi-cuda-jit-max-registers.patch`) | 9.7-11.7 s, against 11.8-13.0 s alternated with it |
+| the first vertex shaded once for a run of 8 samples on one point of the footprint | 12.2-12.5 s: nothing, not kept |
+
+**Where the time is.** With no bounce the bake takes 5.9 s of the 7.5 s it takes with three (the pawn in
+open space: a path rarely lasts past its first bounce), so the first vertex -- the footprint's ray, the
+material, the three lamps' shadow rays -- is most of it. Its material is the same whatever the sample's
+direction (only `toEye`, the ray's origin and length are the sample's, and are set after it), and shading it
+once for eight samples gained nothing: the cost is not the material's evaluation. `ptxas -v` on the kernel
+says what is: 255 registers and a stack frame of 10.8 KB a thread (9.5 KB with `Surface` lighter), which
+leaves 8 warps an SM and puts a thread's state in memory. A thread's locals are two `Shaded`, five `Found`,
+the bake's fit, and the kernel's context -- every material's node parameters, which Slang's generated CUDA
+keeps in one struct of globals (about 3 KB here). The register cap's 128 costs 0.6 KB more of stack and
+doubles the warps.
+
+**Where a cold run's time is.** With the PTX in athenea's cache and the driver's own cache off
+(`CUDA_CACHE_DISABLE=1`), the bake took 171 s against 12 s: the driver's JIT from PTX to machine code,
+about 150 s of the bake kernel alone. `ptxas` takes 44-53 s on that PTX at any optimisation level (-O0 to
+-O3) and with or without a register cap, and the stack is the same at each: the JIT's time is the kernel's
+size. Slang and nvrtc together take about 20 s. On Windows a cold bake is slower again: 412 s against
+236 s under WSL2 on the same laptop.
+
+**On Metal**, the lighter `Surface` moves the kernel with media's text, and `[repeat]`'s "paths through
+a medium" differs between two loads again (273 floats, max 43, on the branch; 432 floats, max 14, on main of
+12 Dec with the dome's distribution and the path limits beside it): the kernel had been right by its
+arrangement alone. With `ATHENEA_METAL_LOCALS=zero` it is bit for bit. On main of 12 Dec the technique tests
+(65 of 66, one skipped) and the usd tests of paths, glass, lights, emission and bakes (111 of 114, two
+skipped, that case the one) pass otherwise.
+
+**Not done.** The local that the kernel with media leaves unwritten, found. The kernel made smaller -- its context of node parameters, the `Found` kept five times, the
+shading state copied -- which is what both the warm and the cold times wait on. The OptiX pipeline is kept
+for `ATHENEA_PATH_PIPELINE=1`.

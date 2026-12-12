@@ -45,11 +45,17 @@ public struct BvhHit {
 };
 
 bool rayBoxHit(float3 lo, float3 hi, float3 origin, float3 inverse, float tMin, float tMax) {
+    return rayBoxEnter(lo, hi, origin, inverse, tMin, tMax) < 3.0e38;
+}
+
+/// Where a ray enters a box within (tMin, tMax), or 3.4e38 where it misses:
+/// what orders a node's two children, nearer first.
+float rayBoxEnter(float3 lo, float3 hi, float3 origin, float3 inverse, float tMin, float tMax) {
     const float3 t0 = (lo - origin) * inverse;
     const float3 t1 = (hi - origin) * inverse;
     const float enter = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), max(min(t0.z, t1.z), tMin));
     const float leave = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), min(max(t0.z, t1.z), tMax));
-    return enter <= leave;
+    return enter <= leave ? enter : 3.4e38;
 }
 
 /// Moller-Trumbore, t in (tMin, best.t).
@@ -102,25 +108,65 @@ void rayMeshTraverse(inout BvhHit best, float3 viewOrigin, float3 viewDirection,
         rayTriangleHit(best, origin, direction, tMin, m, instance, 0, cullBack);
         return;
     }
+    // Front to back: a node's children are tested as they are reached, the
+    // nearer one walked first and the farther one kept with where it starts,
+    // so a box behind the nearest hit so far is dropped unopened.
+    if (!rayBoxHit(rayMeshBoxes[m.nodeBase * 2].xyz, rayMeshBoxes[m.nodeBase * 2 + 1].xyz, origin, inverse, tMin,
+                   best.t)) {
+        return;
+    }
     uint stack[kRayStack];
+    float enters[kRayStack];
     uint depth = 0;
-    stack[depth++] = 0;
-    while (depth > 0) {
-        const uint node = m.nodeBase + stack[--depth];
-        if (!rayBoxHit(rayMeshBoxes[node * 2].xyz, rayMeshBoxes[node * 2 + 1].xyz, origin, inverse, tMin, best.t)) {
-            continue;
-        }
+    uint node = 0;
+    while (true) {
+        uint inner[2];
+        float at[2];
+        uint opened = 0;
         for (uint k = 0; k < 2; ++k) {
-            const uint child = rayMeshChildren[node * 2 + k];
+            const uint child = rayMeshChildren[(m.nodeBase + node) * 2 + k];
             if ((child & kLeafBit) != 0) {
                 rayTriangleHit(best, origin, direction, tMin, m, instance,
                                rayMeshLeaves[m.firstTriangle + (child & ~kLeafBit)], cullBack);
                 if (first && best.found()) {
                     return;
                 }
-            } else if (depth < kRayStack) {
-                stack[depth++] = child;
+            } else {
+                const uint c = m.nodeBase + child;
+                const float enter = rayBoxEnter(rayMeshBoxes[c * 2].xyz, rayMeshBoxes[c * 2 + 1].xyz, origin, inverse,
+                                                tMin, best.t);
+                if (enter < 3.0e38) {
+                    inner[opened] = child;
+                    at[opened] = enter;
+                    ++opened;
+                }
             }
+        }
+        if (opened == 2) {
+            const bool swap = at[1] < at[0];
+            node = swap ? inner[1] : inner[0];
+            if (depth < kRayStack) {
+                stack[depth] = swap ? inner[0] : inner[1];
+                enters[depth] = swap ? at[0] : at[1];
+                ++depth;
+            }
+            continue;
+        }
+        if (opened == 1) {
+            node = inner[0];
+            continue;
+        }
+        bool next = false;
+        while (depth > 0) {
+            --depth;
+            if (enters[depth] < best.t) {
+                node = stack[depth];
+                next = true;
+                break;
+            }
+        }
+        if (!next) {
+            return;
         }
     }
 }

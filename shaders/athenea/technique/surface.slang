@@ -43,8 +43,12 @@ public Hit intersect(float3 origin, float3 direction, float3 a, float3 b, float3
 
 public struct Surface {
     public uint           instanceIndex;
-    public InstanceRecord instance;
-    public MeshRecord     mesh;
+    /// The instance's record and its mesh's, read from the scene's buffers
+    /// where they are asked for rather than carried: a path tracing kernel
+    /// keeps several surfaces alive at once, and on CUDA each copy of the two
+    /// records (256 bytes) was thread memory that every bounce read and wrote.
+    public property InstanceRecord instance { get { return instances[instanceIndex]; } }
+    public property MeshRecord mesh { get { return meshes[instances[instanceIndex].mesh]; } }
     public uint           triangle;       // mesh-local
     public uint3          points;         // mesh-local point indices
     public float3         weights;        // barycentrics (w0, w1, w2)
@@ -63,8 +67,6 @@ public struct Surface {
 public Surface surfaceFromWeights(uint4 seen, float3 weights, float3 viewDirection) {
     Surface s;
     s.instanceIndex = seen.x - 1;
-    s.instance = instances[s.instanceIndex];
-    s.mesh = meshes[s.instance.mesh];
     s.triangle = seen.y;
     const uint t = s.mesh.firstTriangle + s.triangle;
     s.points = uint3(indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);

@@ -26,6 +26,7 @@
 #include "athenea/render/Camera.h"
 #include "athenea/render/TileRasterizer.h"
 #include "athenea/technique/MaterialPrograms.h"
+#include "athenea/technique/PathLimits.h"
 #include "athenea/technique/Visibility.h"
 
 namespace athenea::gpu {
@@ -59,6 +60,8 @@ struct PathSettings {
     /// by the power heuristic (false: next event estimation alone lights a
     /// surface, as before MIS; a comparison's other half).
     bool     mis = true;
+    /// Roulette and the bounce limits by kind.
+    PathLimits limits;
     /// Let next event estimation's shadow rays through glass whose
     /// transmission is a delta -- a thin wall, a smooth solid -- tinted by
     /// what each face lets through, and weigh the material's rays that reach

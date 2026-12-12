@@ -8,4 +8,5 @@ athenea_add_module(light
         athenea::core
         athenea::gpu
         athenea::render
+        athenea::material
         athenea::io)

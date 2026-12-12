@@ -245,6 +245,7 @@ Result<void> RayTracingScene::build(const GpuScene& scene, bool refit) {
     ATHENEA_TRY(batch.submit());
     previousTop_ = std::move(topLevel_);
     topLevel_ = std::move(top);
+    ++topBuilds_;
     return ok();
 }
 

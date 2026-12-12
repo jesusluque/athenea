@@ -347,6 +347,26 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     bounces.name = "Bounces after the first hit (rt)";
     bounces.key = _atheneaSettings->pathBounces;
     bounces.defaultValue = VtValue(1);
+    // When a path stops before its total of bounces (technique::PathLimits).
+    HdRenderSettingDescriptor roulette;
+    roulette.name = "Russian roulette past this many bounces, 0 none (rt)";
+    roulette.key = TfToken("athenea:rouletteDepth");
+    roulette.defaultValue = VtValue(static_cast<int>(athenea::technique::kDefaultRouletteDepth));
+    const auto limit = [](const char* name, const char* key) {
+        HdRenderSettingDescriptor d;
+        d.name = name;
+        d.key = TfToken(key);
+        d.defaultValue = VtValue(-1);
+        return d;
+    };
+    const HdRenderSettingDescriptor diffuseLimit =
+        limit("Diffuse bounces at most, -1 the total's (rt)", "athenea:diffuseBounces");
+    const HdRenderSettingDescriptor glossyLimit =
+        limit("Glossy and specular bounces at most, -1 the total's (rt)", "athenea:glossyBounces");
+    const HdRenderSettingDescriptor transmissionLimit =
+        limit("Transmissions at most, -1 the total's and the glass's (rt)", "athenea:transmissionBounces");
+    const HdRenderSettingDescriptor volumeLimit =
+        limit("Scatterings in a medium at most, -1 the total's (rt)", "athenea:volumeBounces");
     HdRenderSettingDescriptor total;
     total.name = "Paths per pixel to converge to (rt)";
     total.key = _atheneaSettings->pathTotal;
@@ -477,7 +497,8 @@ HdRenderSettingDescriptorList HdAtheneaRenderDelegate::GetRenderSettingDescripto
     return {technique, settle,      visibility,  samples,     choose,     lightChoice, paths,       bounces, lodBudget,
             total,     denoise,     adaptive,    error,       mis,        glassShadows, motion,     transferIndirect, displayBlend, reflectCloud, splatShadows,
             cloudShadows, cloudTexels, cloudTerms, cloudDensity, antialias, domePrefiltered, domeVisible, splatView,
-            screenSpaceReflections, skyOcclusion, screenSpaceRefraction, meshAntialias, meshLights, meshLightSamples, volumeCache, volumeFilter, rayMargin, headlight, frameInFlight};
+            screenSpaceReflections, skyOcclusion, screenSpaceRefraction, meshAntialias, meshLights, meshLightSamples, volumeCache, volumeFilter, rayMargin, headlight, frameInFlight,
+            roulette, diffuseLimit, glossyLimit, transmissionLimit, volumeLimit};
 }
 
 athenea::world::VolumeFilter HdAtheneaRenderDelegate::GetVolumeFilter() const {
@@ -618,6 +639,29 @@ uint32_t HdAtheneaRenderDelegate::GetPathSamples() const {
 
 uint32_t HdAtheneaRenderDelegate::GetPathBounces() const {
     return _UintSetting(GetRenderSetting(_atheneaSettings->pathBounces), 1, 0);
+}
+
+athenea::technique::PathLimits HdAtheneaRenderDelegate::GetPathLimits() const {
+    // A limit of a kind: a negative int or nothing at all is none of its own.
+    const auto limitOf = [&](const char* key) {
+        const VtValue value = GetRenderSetting(TfToken(key));
+        if (value.IsHolding<int>()) {
+            const int v = value.UncheckedGet<int>();
+            return v < 0 ? athenea::technique::kUnlimitedBounces : static_cast<uint32_t>(v);
+        }
+        if (value.IsHolding<unsigned int>()) {
+            return value.UncheckedGet<unsigned int>();
+        }
+        return athenea::technique::kUnlimitedBounces;
+    };
+    athenea::technique::PathLimits limits;
+    limits.rouletteDepth = _UintSetting(GetRenderSetting(TfToken("athenea:rouletteDepth")),
+                                        athenea::technique::kDefaultRouletteDepth, 0);
+    limits.diffuse = limitOf("athenea:diffuseBounces");
+    limits.glossy = limitOf("athenea:glossyBounces");
+    limits.transmission = limitOf("athenea:transmissionBounces");
+    limits.volume = limitOf("athenea:volumeBounces");
+    return limits;
 }
 
 uint32_t HdAtheneaRenderDelegate::GetMotionBuckets() const {

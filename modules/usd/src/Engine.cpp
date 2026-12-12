@@ -810,6 +810,18 @@ void Engine::setPathBounces(uint32_t bounces) {
     }
 }
 
+void Engine::setPathLimits(const technique::PathLimits& limits) {
+    // Any of them changes what a path gathers, so the mean starts again.
+    bool changed = pathRoulette_.exchange(limits.rouletteDepth) != limits.rouletteDepth;
+    changed = (pathDiffuse_.exchange(limits.diffuse) != limits.diffuse) || changed;
+    changed = (pathGlossy_.exchange(limits.glossy) != limits.glossy) || changed;
+    changed = (pathTransmission_.exchange(limits.transmission) != limits.transmission) || changed;
+    changed = (pathVolume_.exchange(limits.volume) != limits.volume) || changed;
+    if (changed) {
+        revision_.fetch_add(1);
+    }
+}
+
 void Engine::setShutter(double open, double close) {
     const bool changed = shutterOpen_.exchange(open) != open || shutterClose_.exchange(close) != close;
     if (changed) {
@@ -2572,12 +2584,14 @@ Result<void> Engine::prepareLightImages(std::vector<light::Light>& lamps) {
         if (lamp.texture.empty()) {
             continue;
         }
-        // Area mips, not the lat-long solid-angle mean: the path tracer draws a
-        // dome's directions down this chain and divides by its 1x1 mean as an
-        // area mean (lights_image's domeImagePdf), and a solid-angle mean
-        // there made every dome-lit path traced frame too bright by pi sin
-        // theta / 2 at its sun -- 1.27 for san_giuseppe's (s93). The
-        // prefilter's own lat-long is its residual, mipped the other way.
+        // Area mips, not the lat-long solid-angle mean: the path tracer drew a
+        // dome's directions down this chain and divided by its 1x1 mean as an
+        // area mean, and a solid-angle mean there made every dome-lit path
+        // traced frame too bright by pi sin theta / 2 at its sun -- 1.27 for
+        // san_giuseppe's (s93). The directions are now drawn by the image's
+        // own distribution (dome_cdf.slang), built from a level of this chain
+        // with its own sine, so the levels stay area means. The prefilter's
+        // own lat-long is its residual, mipped the other way.
         lamp.textureId = textures_->request(lamp.texture, lamp.textureColourSpace);
         // Lat-long: around in u, clamped at the poles.
         lamp.sampler = textures_->sampler(material::Wrap::Repeat, material::Wrap::Clamp);
@@ -2638,6 +2652,9 @@ Result<void> Engine::prepareSplatLights(std::vector<light::Light>& lamps,
         lightRadiusMeasured_ = lightRadiusMeasured_ || !inFlight;
         lightSceneRadius_ = std::max(radius, 1.0e-3F);
     }
+    // A dome's image is importance sampled by a distribution built from the
+    // texture table (dome_cdf.slang).
+    lightTable_->setTextures(textures_.get());
     ATHENEA_TRY(lightTable_->set(lamps, lightSceneRadius_));
     return prepareEnvironment(lamps);
 }
@@ -3588,12 +3605,26 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         ATHENEA_TRY(applyExposure(projection.exposure, settings.width, settings.height, targets));
         return ok();
     }
+    // Whether automatic took the ray pipeline (CUDA's OptiX), which has no
+    // cutout pass: a frame that needs one goes to the compute BVH instead,
+    // once the scene says (below).
+    bool automaticPipeline = false;
     if (visibility == MeshVisibility::Automatic) {
         // Rays first: a draw costs the host a few microseconds to record, and
         // Kitchen_set's 1800 of them outweigh a frame of rays at any size
-        // measured (docs/decisions.md, M2).
+        // measured (docs/decisions.md, M2). A device that traces only in a
+        // pipeline (CUDA) takes the pipeline before the compute BVH: the
+        // hardware's walk, and a top level that stands while only the camera
+        // moves, where the BVH builds its tree of instances each frame the
+        // view changes (docs/decisions.md, "A still set seen by a moving
+        // camera on CUDA"). Not a path traced frame: its rays walk the
+        // compute BVH there, which is then built anyway and serves the
+        // visibility too.
+        automaticPipeline = !(caps.rayQuery && caps.accelerationStructure) && !caps.rasterization &&
+                            caps.rayTracing && caps.accelerationStructure && technique != Technique::RayTraced;
         visibility = caps.rayQuery && caps.accelerationStructure ? MeshVisibility::Rays
                      : caps.rasterization                         ? MeshVisibility::Raster
+                     : automaticPipeline                          ? MeshVisibility::Rays
                                                                   : MeshVisibility::Bvh;
     }
     if (drawMeshes && visibility == MeshVisibility::Raster && !caps.rasterization) {
@@ -3757,6 +3788,9 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             ATHENEA_TRY(scene_->update(meshInstances, projection, meshSets, motionBuckets, shutterOpen, shutterClose,
                                    lightsMove));
         }
+        if (automaticPipeline && (materialCutouts_ || scene_->anyHidden())) {
+            visibility = MeshVisibility::Bvh;   // the pipeline has no cutout pass
+        }
         // The frame's lights, and what a shadow ray traces against: rays
         // shadow whatever route found the visibility, so the structure is
         // built even where the rasteriser drew. All of this uploads and
@@ -3842,6 +3876,9 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         }
         ATHENEA_TRY(meshLights_->plan(probeFrame, projection, meshLightInputs));
         lightTable_->reserveMesh(meshLights_->wordsNeeded());
+        // A dome's image is importance sampled by a distribution built from
+        // the texture table (dome_cdf.slang).
+        lightTable_->setTextures(textures_.get());
         ATHENEA_TRY(lightTable_->set(lamps, lightSceneRadius_));
         {
             gpu::CommandBatch meshLightBatch(*device_);
@@ -3859,7 +3896,11 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         // the compute BVHs the Bvh visibility route builds, in a compute
         // kernel: its OptiX pipeline took over twenty minutes and 25 GB of
         // host memory to compile for a bake, and failed without them.
-        const bool bvhRays = pathTracing && !inlineRays;
+        // ATHENEA_PATH_PIPELINE=1 keeps the pipeline (OptiX) where the device
+        // has one: the route before the compute BVH, for measuring one against
+        // the other with the same build.
+        static const bool keepPipeline = platform::env("ATHENEA_PATH_PIPELINE") == "1";
+        const bool bvhRays = pathTracing && !inlineRays && !(keepPipeline && device_->caps().rayTracing);
         if (bvhRays) {
             if (!bvhScene_.has_value()) {
                 auto bvh = world::BvhScene::create(*library_);
@@ -3875,8 +3916,12 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         // form, the ratio's few rays.
         const bool meshLightsCast = meshLightInputs.on && meshLights_->clusters() > 0;
         const bool skyOcclusion = skyOcclusion_.load() && !pathTracing;
-        if (((lightTable_->anyShadow() || meshLightsCast || skyOcclusion) && inlineRays) ||
-            (pathTracing && inlineRays)) {
+        // A frame of unlit meshes alone casts no shadow ray (shadeUnlit draws
+        // it on its own), so nothing is built for one; the visibility pass
+        // still builds what its route traces.
+        const bool unlitAlone = !anyLit && anyUnlit && materialUnlit_.valid();
+        if (((lightTable_->anyShadow() || meshLightsCast || skyOcclusion) && inlineRays && !unlitAlone) ||
+            (pathTracing && (inlineRays || (!bvhRays && device_->caps().rayTracing)))) {
             if (!rayTracingScene_.has_value()) {
                 auto accel = world::RayTracingScene::create(*library_);
                 if (!accel) return std::move(accel).error();
@@ -4103,6 +4148,11 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             technique::PathSettings paths;
             paths.samples = pathSamples_.load();
             paths.bounces = pathBounces_.load();
+            paths.limits.rouletteDepth = pathRoulette_.load();
+            paths.limits.diffuse = pathDiffuse_.load();
+            paths.limits.glossy = pathGlossy_.load();
+            paths.limits.transmission = pathTransmission_.load();
+            paths.limits.volume = pathVolume_.load();
             paths.adaptive = pathAdaptive_.load();
             paths.mis = pathMis_.load();
             paths.glassShadows = glassShadows_.load();
