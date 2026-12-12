@@ -161,3 +161,38 @@ TEST_CASE("a lamp in a room under a sky is the same light by any choice of light
     std::printf("  by seen, twice: %llu floats differ\n", static_cast<unsigned long long>(*words));
     CHECK(*words == 0);
 }
+
+TEST_CASE("a path traced image tells each of its passes to whoever listens, up to the total it is drawn until",
+          "[usd][gpu][mesh][path][progress]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const gpu::Caps& caps = gpu->device->caps();
+    if (!caps.rasterization || !caps.rayQuery || !caps.accelerationStructure) {
+        SKIP("needs rasterisation and ray queries");
+    }
+    auto renderer = usd::StageRenderer::open(room());
+    if (!renderer) FAIL(renderer.error().toString());
+    (*renderer)->setPathSamples(4);
+    (*renderer)->setPathTotal(16);
+    (*renderer)->setPathBounces(0);
+    std::vector<usd::RenderProgress> told;
+    (*renderer)->setProgress([&told](const usd::RenderProgress& at) { told.push_back(at); });
+    auto image = (*renderer)->render("/Camera", 0.0, 96, 54, "rt");
+    if (!image) FAIL(image.error().toString());
+    REQUIRE(!told.empty());
+    for (size_t k = 0; k < told.size(); ++k) {
+        CHECK(told[k].pass == k + 1);
+        CHECK(told[k].total == 16);
+        CHECK(told[k].paths <= 16);
+        if (k > 0) CHECK(told[k].paths >= told[k - 1].paths);
+    }
+    CHECK(told.back().paths == 16);
+    // Nobody listening, nothing told; and an image of one pass has no progress to tell.
+    const size_t before = told.size();
+    (*renderer)->setProgress({});
+    REQUIRE((*renderer)->render("/Camera", 0.0, 96, 54, "rt"));
+    CHECK(told.size() == before);
+    (*renderer)->setProgress([&told](const usd::RenderProgress& at) { told.push_back(at); });
+    (*renderer)->setPathTotal(1);
+    REQUIRE((*renderer)->render("/Camera", 0.0, 96, 54, "rt"));
+    CHECK(told.size() == before);
+}

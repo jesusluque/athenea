@@ -164,6 +164,7 @@ either sees the change once restarted.
 | `AOFX_PLUGIN_PATH` | extra directories of AOFX bundles, searched before the system path and before `--path`. After those come `aofx/` beside the executable's folder (a release's layout) and the build tree's bundles. |
 | `ATHENEA_MCP` | the server the OpenFX plugin starts (§6.1), in place of the `athenea-mcp` its bundle carries in `Contents/Resources/bin`, and of one on the `PATH`. |
 | `ATHENEA_OFX_DEBUG` | set to anything: the OpenFX plugin prints each frame's request and the server's answer (its time) on standard error. |
+| `ATHENEA_PROGRESS` | `0`: `athenea stage` prints no progress line as a path traced image gathers (§2.5, `--quiet`). |
 | `ATHENEA_SPLAT_QUADS` | set to anything: a frame of plain gaussians is drawn by the device's rasteriser, a quad a visible splat nearest first, in place of the pairs, the tile sort and the blend (`RenderSettings::quads`). Only where the frame is that: no meshes or points under the splats, no Cryptomatte, a mean depth, and no cloud relit, a catcher, a medium or carrying a transfer; anything else is drawn by the tiles as before. Not on CUDA, which has no rasteriser. The image is the tiles' to the blend's rounding (a pixel stops at 0.996 of coverage, not 0.9999). |
 | `ATHENEA_STREAM_TRACE` | set to anything: each live pool logs, at every update, the epoch shown, the pages placed, the epochs waiting and being built (pages left), the loads queued and in flight, the free staging and its source's counters. |
 | `ATHENEA_LOD_TIMES` | set to anything: a line every 30 cuts with the milliseconds a cut spends choosing, comparing with the last cut and gathering (the gather waited for, which a frame otherwise does not). |
@@ -969,6 +970,7 @@ athenea solidify clouds/M_Pawn_Body_W.usdc ssf/M_Pawn_Body_W.usdc
 | `--path-samples` | integer | `1` | rt: paths a pixel each pass |
 | `--path-bounces` | integer | `1` | rt: bounces after the first hit; going through a glass (into it, out of it, inside it) is not one, up to 8 a path |
 | `--path-total` | integer | `1` | rt: paths a pixel the image is drawn until it holds |
+| `--quiet` | flag | off | rt: no progress line on standard error. Without it an image whose `--path-total` is above one prints `stage: 24 of 64 paths a pixel, pass 6, 3.1 s, about 5.2 s left` after its passes -- redrawn in place twice a second on a terminal, a line every ten seconds in a file or a pipe, and once when the image holds its total; with `--frames` or `--cameras` it says which image. `ATHENEA_PROGRESS=0` does the same |
 | `--ray-margin` | float | `athenea:rayMargin`'s | rt: how far a ray leaves a surface, as a share of its distance from the origin (`athenea:rayMargin`) |
 | `--denoise` | flag | off | rt: denoise once the total is held |
 | `--default-lights` | flag | off | a dome and a sun in the session layer, for a stage with none |

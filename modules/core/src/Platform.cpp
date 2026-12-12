@@ -20,6 +20,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <io.h>
 #include <process.h>
 #include <psapi.h>
 #else
@@ -587,6 +588,14 @@ std::filesystem::path moduleDir() {
 std::string env(const char* name) {
     const char* value = std::getenv(name);
     return value != nullptr ? std::string(value) : std::string();
+}
+
+bool errorIsTerminal() noexcept {
+#if defined(_WIN32)
+    return _isatty(_fileno(stderr)) != 0;
+#else
+    return isatty(fileno(stderr)) != 0;
+#endif
 }
 
 void setEnv(const char* name, const std::string& value) {

@@ -597,6 +597,21 @@ set_tests_properties(sheet_glass_draws_whole PROPERTIES
     ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
     FIXTURES_REQUIRED sheet_low
     LABELS gpe)
+# A path traced image's progress on the error stream: the line that says it holds its total, and none with --quiet.
+add_test(NAME stage_progress
+    COMMAND athenea stage ${CMAKE_CURRENT_SOURCE_DIR}/data/two_cards.usda --technique rt --size 96x54
+            --path-samples 4 --path-total 8 -o ${ATHENEA_TX_DIR}/stage_progress.exr)
+set_tests_properties(stage_progress PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "stage: 8 of 8 paths a pixel, pass [0-9]+"
+    LABELS gpe)
+add_test(NAME stage_progress_quiet
+    COMMAND athenea stage ${CMAKE_CURRENT_SOURCE_DIR}/data/two_cards.usda --technique rt --size 96x54
+            --path-samples 4 --path-total 8 --quiet -o ${ATHENEA_TX_DIR}/stage_progress_quiet.exr)
+set_tests_properties(stage_progress_quiet PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    FAIL_REGULAR_EXPRESSION "paths a pixel"
+    LABELS gpe)
 add_test(NAME mesh2splat_sheet_ball
     COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/lobes/glass.usda --no-camera --resolution 64
             -o ${ATHENEA_TX_DIR}/ball_sheet.usdc)

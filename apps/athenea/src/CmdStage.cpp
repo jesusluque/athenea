@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "Commands.h"
+#include "athenea/core/Platform.h"
 #include "athenea/gpu/Device.h"
 #include "athenea/gpu/ShaderLibrary.h"
 #include "athenea/io/Exr.h"
@@ -30,6 +31,55 @@
 #include "athenea/usd/StageRenderer.h"
 
 namespace athenea::cli {
+
+namespace {
+
+/// A path traced image's progress as a line on the error stream: redrawn in
+/// place twice a second on a terminal, written every ten seconds anywhere
+/// else, and once more when the image holds its total.
+class ProgressLine {
+public:
+    void report(const usd::RenderProgress& at) {
+        const auto now = std::chrono::steady_clock::now();
+        if (at.pass <= 1) {
+            start_ = now;   // an image's first pass: the time and what is left are this image's
+            last_ = now - std::chrono::hours(1);
+            ++image_;
+        }
+        const bool whole = at.paths >= at.total;
+        const double every = terminal_ ? 0.5 : 10.0;
+        if (!whole && std::chrono::duration<double>(now - last_).count() < every) {
+            return;
+        }
+        last_ = now;
+        const double took = std::chrono::duration<double>(now - start_).count();
+        char line[200];
+        int n = std::snprintf(line, sizeof(line), "stage: %u of %u paths a pixel, pass %u, %.1f s", at.paths, at.total,
+                              at.pass, took);
+        if (images_ > 1 && n > 0 && static_cast<size_t>(n) < sizeof(line)) {
+            n += std::snprintf(line + n, sizeof(line) - static_cast<size_t>(n), ", image %u of %u", image_, images_);
+        }
+        if (!whole && at.paths > 0 && n > 0 && static_cast<size_t>(n) < sizeof(line)) {
+            const double left = took * static_cast<double>(at.total - at.paths) / static_cast<double>(at.paths);
+            std::snprintf(line + n, sizeof(line) - static_cast<size_t>(n), ", about %.1f s left", left);
+        }
+        if (terminal_) {
+            std::fprintf(stderr, "\r%s\x1b[K%s", line, whole ? "\n" : "");
+        } else {
+            std::fprintf(stderr, "%s\n", line);
+        }
+        std::fflush(stderr);
+    }
+    void setImages(uint32_t images) { images_ = images; }
+
+private:
+    std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point last_ = start_;
+    bool terminal_ = platform::errorIsTerminal();
+    uint32_t image_ = 0, images_ = 1;
+};
+
+} // namespace
 
 void addConvert(CLI::App& app) {
     struct Options {
@@ -199,6 +249,7 @@ void addStage(CLI::App& app) {
         bool noReadback = false;
         double drift = 0.0;
         uint32_t pathSamples = 1, pathBounces = 1, pathTotal = 1, motionBuckets = 4, refine = 0;
+        bool quiet = false;
         std::string shutter;
         std::vector<std::string> variants;
         std::vector<std::string> splatOverrides;
@@ -240,6 +291,7 @@ void addStage(CLI::App& app) {
     cmd->add_option("--path-samples", o->pathSamples, "rt: paths a pixel each pass");
     cmd->add_option("--path-bounces", o->pathBounces, "rt: bounces after the first hit");
     cmd->add_option("--path-total", o->pathTotal, "rt: paths a pixel the image is drawn until it holds");
+    cmd->add_flag("--quiet", o->quiet, "rt: no progress line on the error stream as the image gathers");
     cmd->add_option("--ray-margin", o->rayMargin, "rt: how far a ray leaves a surface, as a share of its distance from the origin");
     cmd->add_flag("--denoise", o->denoise, "rt: denoise the image once it holds its total (OIDN)");
     cmd->add_flag("--default-lights", o->defaultLights,
@@ -378,6 +430,10 @@ void addStage(CLI::App& app) {
         (*renderer)->setPathSamples(o->pathSamples);
         (*renderer)->setPathBounces(o->pathBounces);
         (*renderer)->setPathTotal(o->pathTotal);
+        auto progress = std::make_shared<ProgressLine>();
+        if (!o->quiet && platform::env("ATHENEA_PROGRESS") != "0") {
+            (*renderer)->setProgress([progress](const usd::RenderProgress& at) { progress->report(at); });
+        }
         if (o->rayMargin > 0.0F) (*renderer)->setRayMargin(o->rayMargin);
         (*renderer)->setDenoise(o->denoise);
         (*renderer)->setMotionBuckets(o->motionBuckets);
@@ -697,6 +753,7 @@ void addStage(CLI::App& app) {
                 std::filesystem::create_directories(directory, made);
             }
             std::vector<double> took;
+            progress->setImages(static_cast<uint32_t>(views.size()));
             for (const auto& [name, camera] : views) {
                 const auto start = std::chrono::steady_clock::now();
                 Result<usd::StageImage> view = (*renderer)->render(camera, o->time, width, height, o->technique);
@@ -774,6 +831,7 @@ void addStage(CLI::App& app) {
         }
         Result<usd::StageImage> image = Error(ErrorCode::InvalidArgument, "no image");
         std::vector<double> ms;
+        progress->setImages(std::max(o->frames, uint32_t{1}));
         for (uint32_t frame = 0; frame < std::max(o->frames, uint32_t{1}); ++frame) {
             const auto start = std::chrono::steady_clock::now();
             const bool last = frame + 1 >= std::max(o->frames, uint32_t{1});

@@ -11,6 +11,8 @@ merged work; a patch version fixes what a minor one shipped.
 The `neural` branch, merged on 2026-11-22. No version and no tag yet: the
 whole `ctest` has not been run on the merged tree with each backend.
 
+- `athenea stage` prints a path traced image's progress on standard error (paths of the total, the pass, the
+  time, what is left); `--quiet` or `ATHENEA_PROGRESS=0` keeps it silent. `StageRenderer::setProgress` for a host.
 - **Scenes found by rendering** (`athenea neural-scene`, `.aths`): a scene
   kept in pieces. `shoot` path traces a USD stage along a walk of views and
   what it leaves is gaussians, found as the frames gather, each laid over the

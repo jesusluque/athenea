@@ -272,6 +272,10 @@ private:
 /// `name` from the environment, or empty.
 [[nodiscard]] std::string env(const char* name);
 
+/// Whether the error stream is a terminal: a line written there can be
+/// redrawn in place, where in a file or a pipe each one stays.
+[[nodiscard]] bool errorIsTerminal() noexcept;
+
 /// `name` set to `value` in this process's environment, or removed when
 /// `value` is empty (a test that drives a switch read from the environment).
 void setEnv(const char* name, const std::string& value);
