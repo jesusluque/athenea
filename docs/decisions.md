@@ -32061,6 +32061,14 @@ cloud's own time) are read and not drawn. The plugin's session found at
 40 000 instances that sampling a cloud is not enough (340 gaussians a pawn):
 levels of merged gaussians per instance are what that wants.
 
+**In the trunk of 12 Dec.** The branch kept the projection at Metal's
+thirty-one buffers with one for the records; the trunk had since given a cut
+its `payloadIndex`, and merged the kernel declared thirty-two, so no pipeline
+was made for it on Metal (109 of the 153 raster, splat and instancing tests
+failed; Vulkan took it). The records are now bound where `splatOverrides` is:
+the kernel is at thirty-one again and the 153 pass. Not done: an instanced
+cloud reads no per-prim material override (its `overrideCount` is 0).
+
 ## A path traced image says how far it is (12 Dec)
 
 `athenea stage` drew an image of many passes in silence. Now `StageRenderer::setProgress` takes a listener,

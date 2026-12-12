@@ -2096,14 +2096,20 @@ libraries:
    it exports, composes stages, hands over arguments and reads back lines
    and the compare's numbers. A choice per asset is the engine's, never a
    new panel option; an option is an override in *Overrides*.
-4. Its tests are headless Blender scripts, `tests/blender/run.sh [cpu|gpu|all]
-   [out]`: `test_module.py` (cpu: registration, the render settings, a
+4. Its tests are headless Blender scripts, `tests/blender/run.sh
+   [cpu|gpu|scenes|all] [out]`: `test_module.py` (cpu: registration, the render settings, a
    conversion's and an export's stages and arguments; it opens no device);
    `tx_module.py` (gpu: the cube on a ground under forest.exr converted with
    its catcher, rendered against the path traced GT, compared with Cycles,
    exported, brought in as Blender splats, stopped) and
    `viewport_readback.py` (gpu: the colour's map float against half). The
    gpu ones use `athenea compare` from a desktop build (`ATHENEA_CLI`).
+   `radiance_scenes.py` (scenes: gaussian scenes written elsewhere, a `.usdc`
+   each beside `hdri/`, in the folder `ATHENEA_SCENES_DIR` names -- they are
+   not in the repository; each is opened as an Empty with `athenea_cloud`
+   under a sky of that folder, rendered, and its coverage held to within
+   0.05 of the figure the test keeps for it; `athenea stage` must draw the
+   same file from the same camera). `all` is the first three.
 5. The package is `scripts/package-blender-addon.sh` (`.ps1` on Windows; operations manual,
    4.1.1). `integrations/blender/THIRD_PARTY_LICENSES.md` is its list of
    third parties: what the package carries and what it leaves to Blender. A

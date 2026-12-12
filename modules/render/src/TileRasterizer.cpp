@@ -966,9 +966,12 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
             // What a pick said this prim is made of. Bound either way, as
             // every name a shader declares; `overrideCount` of 0 is what says
             // the table is not read.
+            // An instanced cloud's records stand in the same buffer (the
+            // projection is at Metal's thirty-one), so it reads no override.
             const bool said = instance.overrides != nullptr && instance.overrideCount > 0 &&
-                              cloud->hasCrypto();
-            cursor["splatOverrides"].setBinding(said ? instance.overrides->rhi() : emptyEnvSh_.rhi());
+                              cloud->hasCrypto() && !instanced;
+            cursor["splatOverrides"].setBinding(instanced ? scratch->records.rhi()
+                                                : said ? instance.overrides->rhi() : emptyEnvSh_.rhi());
             cursor["params"]["overrideCount"].setData(said ? instance.overrideCount : 0u);
             // Relighting happens in the world: the rows take this cloud there
             // and the eye is already there.
@@ -1026,7 +1029,6 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
             // The instances: their records, and what the pairs are drawn from.
             // An instanced cloud's shadow ray is not cast (splat_shadow
             // measures a cloud's own gaussians, one a slot).
-            cursor["instanceRecords"].setBinding(instanced ? scratch->records.rhi() : emptyInstanceRecords_.rhi());
             rhi::ShaderCursor ip = cursor["params"];
             ip["instanced"].setData(uint32_t{instanced ? 1u : 0u});
             ip["instanceCount"].setData(instanced ? instance.instanceCount : 0u);

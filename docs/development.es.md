@@ -2215,7 +2215,7 @@ se enlaza con las bibliotecas de Blender:
    motor, nunca una opción nueva del panel; una opción es un override en
    *Overrides*.
 4. Sus tests son scripts de Blender sin ventana, `tests/blender/run.sh
-   [cpu|gpu|all] [salida]`: `test_module.py` (cpu: el registro, los ajustes de
+   [cpu|gpu|scenes|all] [salida]`: `test_module.py` (cpu: el registro, los ajustes de
    render, los stages y argumentos de una conversión y de una exportación; no
    abre ningún dispositivo); `tx_module.py` (gpu: el cubo sobre un suelo bajo
    forest.exr convertido con su catcher, renderizado frente al GT trazado,
@@ -2223,6 +2223,13 @@ se enlaza con las bibliotecas de Blender:
    `viewport_readback.py` (gpu: el mapeo del color en float frente a media).
    Los de gpu usan el `athenea compare` de una compilación de escritorio
    (`ATHENEA_CLI`).
+   `radiance_scenes.py` (scenes: escenas de gaussianas escritas en otro
+   sitio, un `.usdc` cada una junto a `hdri/`, en la carpeta que dice
+   `ATHENEA_SCENES_DIR` -- no están en el repositorio; cada una se abre como
+   un Empty con `athenea_cloud` bajo un cielo de esa carpeta, se renderiza, y
+   su cobertura se mantiene a menos de 0.05 de la cifra que el test guarda
+   para ella; `athenea stage` debe dibujar el mismo fichero desde la misma
+   cámara). `all` son los tres primeros.
 5. El paquete es `scripts/package-blender-addon.sh` (`.ps1` en Windows; manual de operaciones,
    4.1.1). `integrations/blender/THIRD_PARTY_LICENSES.md` es su lista de
    terceros: lo que lleva el paquete y lo que deja a Blender. Una biblioteca

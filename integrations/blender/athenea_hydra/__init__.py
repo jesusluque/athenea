@@ -535,7 +535,8 @@ def _reference_cloud(stage, xform, file):
 
     A USD file is referenced whole (its default prim: the ParticleField, its
     rig, its levels of detail); a `.athc` is named by a ParticleField with
-    AtheneaStreamedAssetAPI, which hdAthenea streams. Nothing is read here.
+    AtheneaStreamedAssetAPI, which hdAthenea streams. Only the file's own
+    metadata is read here (its default prim).
     """
     from pxr import Sdf, UsdGeom
     if not xform:
@@ -552,7 +553,14 @@ def _reference_cloud(stage, xform, file):
             "athenea:asset", Sdf.ValueTypeNames.Asset, UsdGeom.Tokens.constant)
         primvar.Set(Sdf.AssetPath(path))
     else:
-        stage.DefinePrim(at).GetReferences().AddReference(path)
+        # A file that names no default prim is referenced by its first root
+        # prim: a reference without one resolves to nothing, and the Empty
+        # would stand for no cloud at all.
+        layer = Sdf.Layer.FindOrOpen(path)
+        if layer is not None and not layer.defaultPrim and layer.rootPrims:
+            stage.DefinePrim(at).GetReferences().AddReference(path, layer.rootPrims[0].path)
+        else:
+            stage.DefinePrim(at).GetReferences().AddReference(path)
 
 
 def _write_splat_base(stage, xform, evaluated, linear=False):

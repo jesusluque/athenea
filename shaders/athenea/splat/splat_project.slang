@@ -114,7 +114,10 @@ float3 objectToViewPoint(float3 p) {
 // within Metal's 31: its first float4's x is how many pairs there are this
 // frame (bits), then kInstanceRecord float4 an instance, whose row 12 says
 // where its pairs start (frame.slang's layout).
-StructuredBuffer<float4>    instanceRecords;
+// Not a buffer of their own: with a cut's `payloadIndex` one more put this
+// projection at thirty-two, past Metal's thirty-one, so the records are bound
+// where `splatOverrides` is, and an instanced cloud reads no override (the
+// rasteriser gives it an `overrideCount` of 0).
 uint instanceRecordAt(uint k) {
     return 1u + k * kInstanceRecord;
 }
@@ -135,34 +138,34 @@ uint instancePair(uint f) {
     uint hi = params.instanceCount;
     while (hi - lo > 1u) {
         const uint mid = (lo + hi) >> 1u;
-        if (asuint(instanceRecords[instanceRecordAt(mid) + 12u].z) <= f) {
+        if (asuint(splatOverrides[instanceRecordAt(mid) + 12u].z) <= f) {
             lo = mid;
         } else {
             hi = mid;
         }
     }
     const uint at = instanceRecordAt(lo);
-    gM0 = instanceRecords[at];
-    gM1 = instanceRecords[at + 1u];
-    gM2 = instanceRecords[at + 2u];
-    gW0 = instanceRecords[at + 3u];
-    gW1 = instanceRecords[at + 4u];
-    gW2 = instanceRecords[at + 5u];
+    gM0 = splatOverrides[at];
+    gM1 = splatOverrides[at + 1u];
+    gM2 = splatOverrides[at + 2u];
+    gW0 = splatOverrides[at + 3u];
+    gW1 = splatOverrides[at + 4u];
+    gW2 = splatOverrides[at + 5u];
     gS0 = float4(0.0);
     gS1 = float4(0.0);
     gS2 = float4(0.0);
-    const float4 eye = instanceRecords[at + 6u];
-    const float4 eyeWorld = instanceRecords[at + 7u];
+    const float4 eye = splatOverrides[at + 6u];
+    const float4 eyeWorld = splatOverrides[at + 7u];
     gEye = eye.xyz;
     gWiden = eye.w;
     gEyeWorld = eyeWorld.xyz;
     gDenser = eyeWorld.w;
-    gTint = instanceRecords[at + 8u];
-    gGrade = instanceRecords[at + 9u];
-    gSurface = instanceRecords[at + 10u];
-    gInstLight = instanceRecords[at + 11u];
-    const uint offset = asuint(instanceRecords[at + 12u].x);
-    const uint within = f - asuint(instanceRecords[at + 12u].z);
+    gTint = splatOverrides[at + 8u];
+    gGrade = splatOverrides[at + 9u];
+    gSurface = splatOverrides[at + 10u];
+    gInstLight = splatOverrides[at + 11u];
+    const uint offset = asuint(splatOverrides[at + 12u].x);
+    const uint within = f - asuint(splatOverrides[at + 12u].z);
     const uint splats = max(params.instanceSplats, 1u);
     // (within * stride + offset) mod splats, without the product overflowing.
     const uint i = uint((uint64_t(within) * uint64_t(params.instanceStride) + uint64_t(offset)) % uint64_t(splats));
@@ -637,7 +640,7 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
     // frame's pairs are the reserve the instances did not take.
     uint i = tid.x;
     if (params.instanced != 0) {
-        if (tid.x >= asuint(instanceRecords[0].x)) {
+        if (tid.x >= asuint(splatOverrides[0].x)) {
             cull(slot, kCullOffscreen);
             return;
         }

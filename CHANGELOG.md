@@ -13,6 +13,8 @@ whole `ctest` has not been run on the merged tree with each backend.
 
 - `athenea stage` prints a path traced image's progress on standard error (paths of the total, the pass, the
   time, what is left); `--quiet` or `ATHENEA_PROGRESS=0` keeps it silent. `StageRenderer::setProgress` for a host.
+- The Blender add-on references a USD file that names no default prim by its first root prim (the Empty stood
+  for nothing); `tests/blender/run.sh scenes` opens gaussian scenes written elsewhere as their README says.
 - **Scenes found by rendering** (`athenea neural-scene`, `.aths`): a scene
   kept in pieces. `shoot` path traces a USD stage along a walk of views and
   what it leaves is gaussians, found as the frames gather, each laid over the

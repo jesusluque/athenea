@@ -3,13 +3,17 @@
 #
 # The headless Blender tests of the add-on.
 #
-#   tests/blender/run.sh [cpu|gpu|all] [out-dir]
+#   tests/blender/run.sh [cpu|gpu|scenes|all] [out-dir]
 #
 #   cpu  test_module: registration, render settings, a conversion's and an
 #        export's stages and arguments. Opens no GPU device.
 #   gpu  tx_module (convert with TX and a shadow catcher, render, export,
 #        Blender splats, Esc) and viewport_readback. Use the GPU: one at a
 #        time, on a GPU turn.
+#
+#   scenes  radiance_scenes: gaussian scenes written elsewhere (a .usdc each
+#        beside hdri/), opened as their README says and compared with
+#        `athenea stage`. ATHENEA_SCENES_DIR says where they are. On the GPU.
 #
 # BLENDER (default /Applications/Blender.app/Contents/MacOS/Blender),
 # ATHENEA_HYDRA_PLUGIN_DIR (default the macos-arm64-blender build's
@@ -24,8 +28,9 @@ export ATHENEA_HYDRA_PLUGIN_DIR="${ATHENEA_HYDRA_PLUGIN_DIR:-$repo/build/macos-a
 case "$group" in
     cpu) tests="test_module" ;;
     gpu) tests="tx_module viewport_readback" ;;
+    scenes) tests="radiance_scenes" ;;
     all) tests="test_module tx_module viewport_readback" ;;
-    *) echo "run.sh: cpu, gpu or all, not $group" >&2; exit 2 ;;
+    *) echo "run.sh: cpu, gpu, scenes or all, not $group" >&2; exit 2 ;;
 esac
 mkdir -p "$out"
 failed=0
