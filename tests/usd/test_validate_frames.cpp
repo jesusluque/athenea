@@ -85,4 +85,11 @@ TEST_CASE("a measure narrowed to one material still frames the whole stage", "[u
             CHECK(frame.off == both);
         }
     }
+    SECTION("a skipped material is not measured and its meshes stay meshes in every frame") {
+        const auto frames = cli::validateFrames(*groups, {}, {}, true, {"Wall"});
+        REQUIRE(frames.size() == 1);
+        CHECK(frames[0].group.material != "/World/Looks/Wall");
+        CHECK(frames[0].off == std::vector<std::string>{"/World/panel"});
+        CHECK(cli::validateFrames(*groups, {"Wall"}, {}, true, {"Wall"}).empty());
+    }
 }

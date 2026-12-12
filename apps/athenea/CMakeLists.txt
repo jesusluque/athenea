@@ -28,7 +28,8 @@ add_library(athenea_commands STATIC
     src/CmdSplatTransfer.cpp
     src/CmdLights.cpp
     src/Output.cpp)
-target_link_libraries(athenea_commands PUBLIC athenea::usd athenea::lod athenea::video athenea::technique athenea::aofx_host CLI11::CLI11)
+target_link_libraries(athenea_commands PUBLIC athenea::usd athenea::lod athenea::video athenea::technique athenea::aofx_host CLI11::CLI11
+                      nlohmann_json::nlohmann_json)
 # zlib: the census's gzip baselines (CmdAthz.cpp).
 if(APPLE)
     target_link_libraries(athenea_commands PUBLIC z)
@@ -73,6 +74,20 @@ if(TARGET athenea_aofx_invert)
                      athenea_aofx_splatbakefilter)
 endif()
 target_include_directories(athenea PRIVATE src)
+# The commit a build is of (cmake/WriteCommit.cmake), which `athenea flatten`
+# records in what it writes: generated at every build, rewritten only when it
+# changed.
+set(ATHENEA_COMMIT_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/athenea/Commit.h)
+add_custom_target(athenea_commit
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR} -DOUT=${ATHENEA_COMMIT_HEADER}
+            -P ${CMAKE_SOURCE_DIR}/cmake/WriteCommit.cmake
+    BYPRODUCTS ${ATHENEA_COMMIT_HEADER}
+    COMMENT "athenea: the commit this build is of")
+add_dependencies(athenea athenea_commit)
+target_include_directories(athenea PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+# The commands are a library (flatten writes its provenance from there).
+add_dependencies(athenea_commands athenea_commit)
+target_include_directories(athenea_commands PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 athenea_set_target_defaults(athenea)
 set_target_properties(athenea PROPERTIES CXX_VISIBILITY_PRESET default VISIBILITY_INLINES_HIDDEN OFF)
 athenea_copy_shaders(athenea)
@@ -107,8 +122,10 @@ if(ATHENEA_HYDRA_COMMANDS AND TARGET hdAthenea)
         src/Embedded.cpp src/RunCommand.cpp src/CommandGpu.cpp src/Output.cpp src/CmdMesh2Splat.cpp src/CmdNeuralScene.cpp src/CmdAofx.cpp src/CmdStage.cpp src/CmdAthz.cpp src/Mesh2SplatValidate.cpp src/CmdFlatten.cpp src/CmdLightmap.cpp src/CmdCompare.cpp
         ${_usd_src}/StageRenderer.cpp ${_usd_src}/Equirect.cpp ${_usd_src}/BindingPurposes.cpp ${_usd_src}/Export.cpp
         ${_usd_src}/MeshStage.cpp ${_usd_src}/ShadowCatcher.cpp ${_usd_src}/LightGroups.cpp)
-    target_include_directories(hdAthenea PRIVATE src)
-    target_link_libraries(hdAthenea PRIVATE athenea::aofx_host CLI11::CLI11)
+    # flatten's provenance inside a host: the same commit header and version.
+    target_include_directories(hdAthenea PRIVATE src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    add_dependencies(hdAthenea athenea_commit)
+    target_link_libraries(hdAthenea PRIVATE athenea::aofx_host CLI11::CLI11 nlohmann_json::nlohmann_json)
     # zlib: convert's .athz writer (CmdAthz.cpp) and its census.
     if(APPLE)
         target_link_libraries(hdAthenea PRIVATE z)
@@ -116,7 +133,8 @@ if(ATHENEA_HYDRA_COMMANDS AND TARGET hdAthenea)
         find_package(ZLIB REQUIRED)
         target_link_libraries(hdAthenea PRIVATE ZLIB::ZLIB)
     endif()
-    target_compile_definitions(hdAthenea PRIVATE ATHENEA_AOFX_BUNDLE_DIR="${AOFX_BUNDLE_DIR}")
+    target_compile_definitions(hdAthenea PRIVATE ATHENEA_AOFX_BUNDLE_DIR="${AOFX_BUNDLE_DIR}"
+                               ATHENEA_VERSION="${athenea_VERSION}")
     if(TARGET athenea_aofx_mesh2splat)
         add_dependencies(hdAthenea athenea_aofx_mesh2splat athenea_aofx_splatbakefilter athenea_aofx_measure
                          athenea_aofx_splattransferzonal)

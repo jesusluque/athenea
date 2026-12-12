@@ -51,7 +51,7 @@ float valueOf(uint s, uint a) {
         float4 q = decodeQuaternion(shape[s * 4]);
         return canonicalRotation(q / max(length(q), 1e-20))[a - 7];
     }
-    return attributeOf(positions, shape, sh, params.sourceShWords, params.sourceRest, s, a, params.chroma);
+    return attributeOf(positions, shape, sh, params.sourceShWords, params.sourceRest, s, a, params.chroma, params.occlusion);
 }
 
 [shader("compute")]

@@ -1236,6 +1236,7 @@ decoder takes loses nothing. The file is a `.athv` (§8.2).
 | `--position-high-bits` | 0 to `--bits` | `--bits` | a position's bits past the sample, sent exact beside the video; 0 sends none (with `--position-block`, the box is what keeps it near) |
 | `--chroma` | flag | off | colours as YCoCg: each colour's Y a luma plane, its Co and Cg the Cb and Cr of that tile, one sample a 2 x 2 block of four consecutive Morton splats; 8 bits only |
 | `--chroma-weight` | `mean` or `area` | `mean` | a block's chroma: the plain mean of its splats, or weighed by opacity x the area of their two largest axes |
+| `--relightable` | flag | off | the pages are `flatten --relightable`'s: the colour is the albedo and one more luma plane follows the colour planes, the occlusion (0 to 1, read from the pages' band 1 x basis's red, no chroma under it); header flag bit 6. Needs `--sh-degree 0` (the albedo has no harmonics; the pages are still loaded at degree 1 for the occlusion) and pages that carry it. A player lights the gaussians with its own sky. Not with `--geometry-video` |
 | `--reduce` | `pairs`, `prune`, `mix`, `cut`, `keep` | `pairs` | with `--gaussians`: merged by pairs; the least contributing (opacity x the area of the two widest axes) dropped; half the excess dropped, then merged; or the octree's cut by error, its tolerances scaled to the count. Whatever a capped merge leaves above the count is dropped. `keep`: the first frame's highest scored, the same records every frame (what `--order stable` needs) |
 | `--merge-growth` | factor | `0`: none | `pairs`, `mix`: no merge wider (the square root of its covariance's trace) than this times the wider of the two |
 | `--merge-opacity` | 0 to 3 | `0` | `pairs`, `mix`: 0 the members' mean, the merge widened, under 0.99; 1 their mass over the widened area; 2 their mass, not widened; 3 their mass, not widened, up to 5 (drawn with Spark's harder kernel) |
@@ -1418,7 +1419,7 @@ recipe is §3.1 below.
 | `--validate-paths` | integer | `512` | paths a pixel the GT holds |
 | `--validate-bounces` | integer | `6` | bounces of the GT's paths |
 | `--validate-material` | prim path or name | every material | only this one measured (repeatable); the frames still leave every other material's meshes out of the conversion, and `flatten` still draws its file with every mesh of the stage off |
-| `--validate-sky` | `white` or an image file | the stage's lights | every frame under another sky -- a constant of radiance one, or that image on the stage's domes -- with its other lights off; the GT is kept as `gt_<sky>.exr` |
+| `--validate-sky` | `white` or an image file | the stage's lights | every frame under another sky -- a constant of radiance one, or that image on the stage's domes -- with its other lights off; a stage with no dome gets one; the GT is kept as `gt_<sky>.exr` |
 | `--shadow-catcher` | flag | off | convert the shadow `--prim` casts on its ground instead of `--prim`: a patch of gaussians on the ground under and around it, baked as a TX transfer (the object and the ground are what its rays meet), written with `primvars:athenea:splat:catcher` and drawn black, covering what the object takes of the light. Implies `--transfer`, one cell everywhere and `--transfer-cells 32` unless that is given (a sun's shadow edge under the object is narrower than 16 x 16 cells) |
 | `--catcher-ground` | prim path | found | with `--shadow-catcher` or `--light-catcher`: the ground; found as the largest flat mesh outside `--prim` whose top is at its bottom and which reaches under it |
 | `--catcher-margin` | number | `1.5` | with `--shadow-catcher` or `--light-catcher`: how far past the object's footprint the patch reaches, in heights of the object |
@@ -1483,71 +1484,139 @@ the stage that draws them are written so.
 ### 2.8.1 `athenea flatten` — a TX cloud as standard Gaussian Splatting files
 
 A stage's TX clouds (`mesh2splat --transfer`) and shadow catchers, under its
-own lights or another sky, written as degree 3 harmonics a standard viewer
-reads -- no bake again, no mesh. Each gaussian is shaded from `--directions`
-directions exactly as the rasteriser shades it, what a viewer would show
-there is fitted, and the fit is written in every format asked for. The stage
-is composed with its meshes switched off (`<output>_flatten_stage.usda`,
-kept beside the files).
+own lights or any HDR image, written as degree 3 harmonics a standard viewer
+reads -- no bake again, no mesh: a version frozen to take to other software.
+Each gaussian is shaded from `--directions` directions exactly as the
+rasteriser shades it, what a viewer would show there is fitted, and the fit
+is written in every format asked for. The stage is composed with its meshes
+switched off and the sky on its domes (`<output>_flatten_stage.usda`, kept
+beside the files: `athenea stage` draws it as the TX raster under that sky).
+
+```sh
+athenea flatten scene_tx.usda --hdri goegap.hdr --hdri-rotate 90 --exposure 0.5 -o out/car --format ply,spz3,spz4,glb
+```
 
 | Option | Value | Default | Notes |
 |---|---|---|---|
-| `stage` | path, required | — | a stage holding TX clouds and a dome: the bake's own scene, or a cloud with `--sky` |
-| `-o`, `--output` | path | `flat` | without an extension, every format of `--format` beside each other; with one of them, that format alone |
-| `--format` | comma list of `ply`, `spz`, `glb`, `usdc`, `usda` | `ply,spz,glb` | |
-| `--sky` | image path \| `white` | the stage's lights | the stage's domes take the image and its other lights go off; a stage with no dome gets one, turned to its up axis |
+| `stage` | path, required | — | a stage holding TX clouds (the bake's own scene, or one that references the clouds), or a TX cloud's own file with `--hdri` |
+| `-o`, `--output` | path | `flat` | without an extension, every format of `--format` beside each other; with `.ply`, `.spz`, `.glb`, `.usdc` or `.usda`, that format alone |
+| `--format` | comma list of `ply`, `spz`, `spz3`, `spz4`, `glb`, `usdc`, `usda` | `ply,spz,glb` | `spz` is `<out>.spz` at `--spz-version`; `spz3` and `spz4` are `<out>.v3.spz` and `<out>.v4.spz`, both in one run |
+| `--hdri` | image path (`.hdr`, `.exr`) | the stage's own sky | the stage's domes take the image; its other lights stay on; a stage with no dome gets one, its top turned to the stage's up axis |
+| `--sky` | image path \| `white` | the stage's own sky | as `--hdri`, but the stage's other lights go off: the sky alone. Not with `--hdri` |
+| `--hdri-rotate` | degrees | `0` | the domes turned about the stage's up axis, counter-clockwise seen from above, whatever their own transform and their parents' |
 | `--hide` | prim path ‹repeatable› | none | left out, as if inactive |
 | `--directions` | integer, at least 16 | `256` | directions a gaussian is looked at from; 1024 for sharper metals |
 | `--exposure` | stops | `0` | on the light, before it is encoded |
 | `--referred` | `display` \| `scene` | `display` | `display` fits the sRGB colour a viewer shows; `scene` fits linear light, for `ply` and USD only |
+| `--units` | `auto` \| `m` \| `cm` \| `mm` | `auto` | the files' unit (below, *Units*); a `--range` sequence is written in metres |
 | `--no-roughness-floor` | flag | the floor on | reflections as sharp as the material; ringing where degree 3 cannot hold them |
 | `--roughness-floor-share` | 0..1 | `0.05` | the share of a reflection lobe's energy the floor leaves above band 3 |
 | `--fit-lambda` | number | `1e-4` | the fit's regularisation, times l²(l+1)² |
 | `--back-weight` | number | `0.01` | what a surface's back hemisphere weighs in the fit; a thin wall weighs all round |
 | `--baked` | flag | off | every cloud of the stage, its light baked in (`mesh2splat` without `--transfer`), written as the frame shows it -- not only the relit TX clouds |
-| `--facing` | 3 numbers, world units | none | a camera that only turns about this point (a PTZ head): every gaussian whose surface faces away from it is written transparent, since that camera never sees it; a thin wall is kept |
+| `--facing` | 3 numbers, world units | none | a camera that only turns about this point (a PTZ head): every gaussian whose surface faces away from it is written transparent, since that camera never sees it -- unless the cloud drawn from the point shows it (at a body's edge it is the silhouette); a thin wall is kept. The point's view is drawn onto a cube of six 1024-pixel faces first |
 | `--view-box` | 6 numbers, world units | none | the camera's zone, `MINX MINY MINZ MAXX MAXY MAXZ`: each gaussian fitted to the directions it is seen from there, the rest of the sphere weighing `--view-box-outside` of them |
 | `--view-box-samples` | 16..4096 | `256` | `--view-box`: points of the zone a gaussian is looked at from |
 | `--view-box-outside` | 0..1 | `0.05` | `--view-box`: what the sphere's `--directions` weigh against the zone's |
-| `--spz-version` | `3` \| `4` | `3` | 3 is gzip and what Spark reads; 4 is ZSTD and needs it in the build |
+| `--spz-version` | `3` \| `4` | `3` | the version `--format spz` writes: 3 is gzip and what Spark reads; 4 is ZSTD and needs it in the build |
 | `--spz-sh1-bits`, `--spz-sh-rest-bits` | 1..8 | `8`, `8` | bits SPZ keeps of band 1, and of bands 2 and 3 |
 | `--time` | number | `0` | USD time code |
 | `--range` | `START:END[:STEP]` | unset | a sequence: every time code flattened and cut into SPZ pages, one epoch of a live stream a frame (§3.7); forces `--format spz` and makes `-o` a directory |
 | `--chunk-splats` | integer | `65536` | with `--range`: the most gaussians a page holds; a frame's gaussians are ordered along a Morton curve of its box and cut into runs of this many, so a page is a part of the model |
 | `--keep-order` | flag | off | with `--range`: each frame cut into pages in the order the stage lists its gaussians, not along a Morton curve: a skinned cloud's gaussian keeps its index in every frame (what `video-encode --order stable` needs) |
-| `--validate` | directory | none | measure a written file against the meshes path traced, material by material (§3.1, *A conversion measured*) |
-| `--validate-stage` | path | the input | the stage of meshes the GT is traced from |
-| `--validate-format` | `ply` \| `spz` | `spz` | which file is read back and measured |
+| `--relightable` | flag | off | no sky is applied and nothing is fitted: each gaussian's constant term is its albedo (sRGB encoded with `--referred display`, linear with `scene`; clamped to 0..1, grade applied) and band 1's x basis (its third) holds its occlusion, grey -- the cosine-weighted share of the hemisphere its TX transfer sees, 1 for a cloud without a transfer; the other bases are zero. Not meant for a viewer: what `video-encode --relightable` reads |
+| `--validate` | directory | none | measure written files against the meshes path traced under the same sky, its turn and its lights, material by material and all of them at once (§3.1, *A conversion measured*) |
+| `--validate-stage` | path | the input | the stage of meshes the GT is traced from; its domes should be the TX stage's, so the turn is the same |
+| `--validate-format` | comma list of `ply`, `spz`, `spz3`, `spz4`, `glb` | `spz` | which written files are read back and measured; each into `<validate>/<format>/`, one GT shared in `<validate>` |
+| `--validate-skip-material` | material prim path or name ‹repeatable› | none | not measured, and left a mesh in every frame: a ground the file carries only as a shadow catcher |
 | `--validate-camera`, `--validate-size`, `--validate-paths`, `--validate-bounces`, `--validate-material` | | as `mesh2splat --validate` | |
 | `--path` | directory ‹repeatable› | none | extra AOFX bundle directories (the Measure effect) |
 
-**The files.** Y up, metres, whatever the stage's axis and unit: what
-three.js, Spark, SuperSplat and glTF take as they are. The same coordinates
-in every format. Colours are what a viewer shows, sRGB-encoded, `0.5 + SH·C0`
-at the constant term, negative values clamped by the viewer; the fit keeps
-every direction in front of a surface gaussian (all round for a thin wall) at
-or above zero by shrinking its higher bands.
+**The files.** Y up, whatever the stage's axis: x right, y up, z towards the
+viewer, the frame glTF and three.js take. The same coordinates in every
+format: inside SPZ that is Niantic's right-up-back, as its packer writes it.
+Colours are what a viewer shows, sRGB-encoded, `0.5 + 0.2820948 f_dc` at the
+constant term, negative values clamped by the viewer; the fit keeps every
+direction in front of a surface gaussian (all round for a thin wall) at or
+above zero by shrinking its higher bands.
 
 - **PLY**: 3DGS's layout (INRIA's): `x y z nx ny nz f_dc_0..2 f_rest_0..44
-  opacity scale_0..2 rot_0..3`, float32, opacity a logit, scales ln σ,
-  rotation w x y z; 248 bytes a gaussian. No property beyond those.
+  opacity scale_0..2 rot_0..3`, float32, `f_rest` all red, then all green,
+  then all blue (15 each), opacity a logit, scales ln σ, rotation w x y z;
+  248 bytes a gaussian. How it was made is in `comment athenea key=value`
+  header lines.
 - **SPZ**: Niantic's, degree 3, harmonics at 8 bits (5 and 4 is the
   packer's default; flattened reflections live in the higher bands), the
   antialiased flag set, the fixed point chosen from the box (at most 20
   bits). Harmonics past SPZ's [-1, 1] are scaled down whole, not clipped.
+  SPZ has no place for metadata: the sidecar says it.
 - **glTF** (`.glb`): one `POINTS` primitive with `KHR_gaussian_splatting`
   (`kernel` `ellipse`, `colorSpace` `srgb_rec709_display`), float `POSITION`,
   `ROTATION` (x y z w), linear `SCALE`, linear `OPACITY` and
-  `SH_DEGREE_l_COEF_n`, in `extensionsUsed` only. Not yet opened in a viewer.
+  `SH_DEGREE_l_COEF_n`, in `extensionsUsed` only. A file in another unit than
+  the metre is under a node scaled back to metres. How it was made is the
+  asset's `extras`. Read back by this engine (its own layout, node transforms
+  not applied); not yet opened in another viewer.
 - **USD** (`.usdc`, `.usda`): a `ParticleField3DGaussianSplat` as
-  `athenea convert` writes one, up axis Y, a metre a unit.
+  `athenea convert` writes one, up axis Y, `metersPerUnit` the file's unit;
+  how it was made is the prim's `customData` under `athenea`.
+- **The sidecar** `<out>.flatten.json`: how it was made (the tool, its
+  version and the build's commit -- `-dirty` when built from uncommitted
+  changes -- the source, the HDR and whether the stage's lights stayed on,
+  the turn, the exposure, the fit's settings, the roughness floor, the unit
+  and `metersPerUnit`, the count), what packing lost (below), each file and
+  its size, and with `--validate` each measured format's rows under
+  `quality`: `relMSE`, `p99`, `mean` and `meanPT` of the file against the
+  path traced meshes, and `txRelMSE`, `txP99`, `txMean` of the engine's own
+  TX raster under the same sky, per material and as `(all)`.
 
-**Floors.** No axis of a PLY or glTF goes below ln σ = -12 (Spark's range);
-SPZ's own floor is -10. The fraction floored is printed, as are the share of
-gaussians whose bands were shrunk and of SPZ's scaled into range.
+Nothing written depends on when or how fast the run went: the same inputs on
+the same build write the same bytes. A `--range` sequence writes its pages
+and `stream.txt` only: no sidecar, and metres.
 
-**Printed.** Each cloud and its count, the roughness floor found, the box,
-the losses above, each file's size and bytes a gaussian, and how long the
+**Units.** Spark keeps ln σ in [-12, 9] and SPZ in [-10, 5.94]. A small
+object in metres has axes under the floor (a surface gaussian's disc is
+micrometres thick); a large one in millimetres has axes over SPZ's ceiling
+(0.38 m). `auto` takes the largest of metres, centimetres and millimetres
+that leaves no more than 1% of axes under the floor -- SPZ's too where SPZ is
+written -- and no more over a ceiling than metres would; failing that, the
+one that loses fewest. The unit is in every file's metadata and the sidecar
+(`metersPerUnit`: 1, 0.01, 0.001); PLY and SPZ have no unit of their own, so a
+reader scales by it.
+
+**What packing loses**, printed and in the sidecar under `lost`: for each unit
+the axes under each floor (ln σ = -12 for PLY and glTF, -10 for SPZ) and over
+each ceiling, and the gaussians a floor distorts (an axis lifted past a tenth
+of the largest; a surface disc's thin axis lifted to the floor changes
+nothing face on); the gaussians whose bands were shrunk to stay positive and
+those SPZ scaled into [-1, 1]; and for each higher band, Spark's 8-bit clamp
+(the 95th percentile of |c| over the band, at least 1), the share of
+coefficients past it and the largest over it.
+
+**Which file for which software.** What each target is said to read, and the
+conventions of each format. "Checked" is what this engine's own readers and
+writers check (`athenea_render_tests "[flatten]"` reads back PLY, SPZ 3 and 4
+and glTF and draws them alike); everything else is to be verified.
+
+| Target | Format | Checked |
+|---|---|---|
+| Spark 2.3.1, the web viewers on it | `ply`, `spz3` (Spark reads SPZ 1 to 3, not 4) | to be verified |
+| three.js r186 (WebGPU) | `spz4`, `glb`, `ply` | to be verified |
+| Blender's 3DGS add-ons | `ply` | to be verified |
+| Unreal and Unity 3DGS plug-ins | `ply` | to be verified |
+| USD (`UsdVolParticleField3DGaussianSplat`, OpenUSD 26) | `usdc` | written and read back by this engine |
+| this engine (`athenea stage`, `view`) | any of them | yes |
+
+| Format | Frame | Unit | Colour | SH |
+|---|---|---|---|---|
+| PLY | Y up as written | the file's (`metersPerUnit` in its comments) | sRGB display-referred, `0.5 + C0 f_dc` | degree 3, `f_rest` by colour |
+| SPZ | right-up-back (Niantic's) | the file's (the sidecar) | as PLY, 8 bits | degree 3, 8 bits a coefficient |
+| glTF | Y up, the unit's scale on the node | metres | `srgb_rec709_display` | degree 3, float |
+| USD | Y up | `metersPerUnit` | as PLY | degree 3 |
+
+**Printed.** Each cloud and its count, the roughness floor found, the sky,
+its turn and the exposure, the losses above for each unit and which was
+written, the box, each file's size and bytes a gaussian, and how long the
 shading and fit and the packing and writing took.
 
 ### 2.8.2 `athenea lightmap` — a stage's light in textures over its own coordinates
@@ -2299,7 +2368,7 @@ each `--hide` its own directory. What it writes:
 
 | file | what |
 |---|---|
-| `validate.json` | per material: meshes, gaussians, the share of the frame, relMSE, p99, mean and GT mean over its pixels, and the mesh rasterised's relMSE and mean |
+| `validate.json` | per material: meshes, gaussians, the share of the frame, relMSE, p99, mean and GT mean over its pixels, and the mesh rasterised's relMSE and mean (`middle` names what stands there: the mesh raster, or for `flatten` the TX raster) |
 | `<material>.png`, `.exr` | GT, the mesh rasterised and the cloud, side by side, over the material's box |
 | `<material>_gs.exr` | the cloud's whole frame |
 | `gt.exr`, `mesh.exr` | the stage path traced, and rasterised as meshes |
@@ -4532,7 +4601,7 @@ so whatever that build reads.
 **Clouds written.** `athenea flatten` writes 3DGS `.ply`, `.spz` (versions 3
 and 4; 4 needs zstd; each carries the coordinate-system extension saying
 right-up-back), glTF `.glb` with `KHR_gaussian_splatting`, and USD
-(§2.8.1). `athenea vdb2splat` writes USD (§2.8.3). `athenea vdb2splat` writes USD (§2.8.3).
+(§2.8.1). It reads back what it wrote, `.glb` included, to measure it. `athenea vdb2splat` writes USD (§2.8.3). `athenea vdb2splat` writes USD (§2.8.3).
 
 **Volumes written.** `athenea vdb2splat --back` and `--make-fixture` write
 `.vdb` float grids, fog volumes, through OpenVDB.
@@ -4543,7 +4612,9 @@ and its `stream.txt` (§3.7), which `athenea stream` reads.
 **Video written.** `athenea video-encode` writes a `.athv`, version 2: a
 128-byte header (codec, bits, rest coefficients, chunk size, mosaic columns,
 the most splats a picture holds, whether the position high parts are planes,
-the source's antialiasing, whether colour is in chroma, the rendition id, the
+the source's antialiasing, whether colour is in chroma, whether it is
+relightable (flag bit 6: the colour is the albedo and an occlusion plane
+follows it), the rendition id, the
 rate and the rate as a fraction, the source frames, the quality, the position
 block and high bits; flag bit 8 a medium, its density scale an f32 at offset
 88, `--volume`) and a record a picture, each whole
@@ -4820,7 +4891,7 @@ surfels in levels of detail is one cloud.
 | `athenea video-decode` | nothing; timings on standard output; with `-o`, a USD stage |
 | `athenea mesh2splat` | a USD stage holding the cloud |
 | `athenea vdb2splat` | a USD stage holding the gaussians; with `--back`, a `.vdb`; with `--make-fixture`, a `.vdb` and nothing else |
-| `athenea flatten` | `.ply`, `.spz`, `.glb` and USD files of the flattened clouds, the composed stage beside them, and with `--validate` what `mesh2splat --validate` writes |
+| `athenea flatten` | `.ply`, `.spz`, `.glb` and USD files of the flattened clouds, `<out>.flatten.json`, the composed stage beside them, and with `--validate` what `mesh2splat --validate` writes, a directory a format |
 | `athenea lightmap` | `lightmap_<atlas>.exr` (half, linear, bottom row first) and `lightmapped.usda`, which sublayers the source; its materials are under the one root prim every baked mesh shares (`/<root>/AtheneaLightmaps`), so referencing that prim keeps them |
 | `athenea visibility` | the cloud's file, edited in place or copied |
 | `athenea splat-transfer` | the stage flattened into `--output`, the transfer on `--prim` |

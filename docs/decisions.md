@@ -14979,6 +14979,47 @@ body behind it, so at grazing angles they showed through the faces in
 front. `flatten --facing X Y Z` writes every gaussian whose surface faces
 away from the point transparent (a thin wall is kept).
 
+**Unless the point sees it.** Cut by orientation alone, the cull left a
+thin dark seam between a set's oak slats on its left wall and the white panel
+beside them. The slats stand 5 cm proud of a black backer that shows 6 cm
+past the last one; from the PTZ that strip is behind the slat's body (its
+shadow on the wall reaches a centimetre past the panel's edge). But a
+gaussian surface has no hard edge: the slat's face fades out over its
+gaussians' footprint, and what filled the fade was the far side's
+gaussians -- facing away, so written transparent -- and behind them the
+backer. The path trace from the same camera shows no seam. Now a gaussian
+facing away is written transparent only if the point does not see it: the
+cloud is drawn from the point onto a cube (six faces of
+`FlattenSettings::facingSize`, 1024 pixels, keeping the depth where a pixel
+is first half covered), and a gaussian is kept when its centre, or a point
+two standard deviations out along any of its axes, lies no further than
+that depth plus three of its own standard deviations along the ray. One at
+a body's edge reaches past the edge and is seen -- it is the silhouette;
+one behind a face, the streaks the cull was for, is still cut. The centre
+alone was not enough: the far side's outermost gaussians sit a centimetre
+behind the face's fading edge, so they were cut and the strip stayed (the
+test below, unchanged). A gaussian whose stored normal points the wrong way
+on a surface the point sees is kept the same way.
+The six faces are frames of their own (`TileRasterizer::facingCube`), drawn
+before the flatten's frame begins, so they share none of its state.
+
+On a virtual set (its on-air cloud, `--facing` at the PTZ, the PTZ panned 40
+degrees left, 1920x1080): the seam is gone and the slat's edge meets the
+panel as in the path trace. In the wide shot 2.9% of pixels change, all at
+panel edges: the sides and rims of the panels come back as the cloud
+without `--facing` draws them (a similar dark line at the top left red
+panel's edge went with them); no streak came back in that frame. The test
+`flatten --facing keeps what the point sees at a body's edge` draws a slat
+on a dark backer beside a white panel from the point, flattened, against
+the source cloud: without `--facing` it matches exactly; with it, cut by
+orientation alone, p99 35 and 4% of the pixels over 2 code values; now p99
+1 and 0.6% (a few code values along the edge and at the slat's open ends).
+
+What is not done: the cube is drawn from the point alone, not from the
+whole PTZ tolerance; a camera a few centimetres off sees slightly past a
+silhouette, which the footprint's two standard deviations cover for these
+sets' cell sizes but nothing guarantees for a coarser cloud.
+
 ### A plate: an image over the frame, mixed by its alpha
 
 A camera image keyed and put into the set, so that what stands nearer than
@@ -15962,17 +16003,36 @@ needed; only the TX cloud and the lights.
   0.594 (candidate 37). `athenea_render_tests "[flatten]"` passes; its SPZ
   bound at degree 0 is p99 6, measured 5 with every stream rounded (it was 4,
   met by no branch).
+- **What the frame does per pixel is done per direction at the centre.** The
+  frame draws three things per pixel in the blend: the sun as an analytic GGX
+  lobe out of the residual sky, and the sharp coat and the sharp base polish
+  read along each pixel's mirror (kSharpMark). `relitToward` hands those back
+  only when the projection sets up a slope; a flatten sets none, so each
+  direction keeps the centre's reading of all of them in its colour, and the
+  fit holds them as harmonics: a gaussian of a standard file has one colour
+  function and no footprint of its own. A frame drawn as a standard viewer
+  draws (`displayBlend`) keeps the centre's reading too -- the projection
+  hands the sharp lobe to the blend only when `displayBlend` is off -- so
+  `athenea stage --splat-display-blend` of a TX cloud is what its flatten
+  holds at that eye.
+- **A thin sheet of glass is flattened as the frame draws it**: at
+  `kSheetAlpha` (0.1) with its colour scaled by its own coverage over that,
+  which keeps alpha x colour. Its own coverage (a few thousandths) is under a
+  viewer's 1/255 cut, and its 1/F0 colour past what 8 bits hold. The scale is
+  applied after the sRGB encoding, as the display blend applies it
+  (`flatShown`'s `sheetScale`).
 - **A shadow catcher** is flattened as what the frame draws: black (the DC
   is `-0.5/C0`) at `catcherOpacity`'s opacity under the export sky, so a car
   and its ground shadow leave as one standard file.
 
 ### The files
 
-One fit, several files, all Y up and in metres whatever the stage's axis and
-unit (three.js, Spark, SuperSplat and glTF take that as it is), the same
-coordinates in every one:
+One fit, several files, all Y up whatever the stage's axis (three.js, Spark,
+SuperSplat and glTF take that as it is), the same coordinates in every one --
+SPZ's right-up-back is that frame -- in one unit (below):
 
-- **PLY**, INRIA's layout, float32, 248 B a gaussian, nothing else in it.
+- **PLY**, INRIA's layout, float32, 248 B a gaussian, `f_rest` by colour
+  (all red, then green, then blue), how it was made in `comment` lines.
 - **SPZ**, version 3 by default because Spark 2.3.1 reads 1 to 3 and not 4
   (measured by sysop on athenea.lucab.co.uk); version 4 (ZSTD) on request.
   Harmonics at 8/8 bits, not the packer's 5/4: a flattened reflection lives
@@ -15981,13 +16041,71 @@ coordinates in every one:
   scaled whole rather than clipped; the fixed point is chosen from the box
   (one bit to spare, never past 20; Niantic's packer always writes 12).
 - **glTF** `.glb`, one POINTS primitive with `KHR_gaussian_splatting`, in
-  `extensionsUsed` only. The attribute names follow the ratified extension as
-  proposal 070 reads it; no viewer has opened one yet.
-- **USD**, a ParticleField as `athenea convert` writes it.
+  `extensionsUsed` only: linear SCALE, linear OPACITY, ROTATION in glTF's
+  x y z w, `colorSpace`, POINTS mode, `SH_DEGREE_l_COEF_n`. glTF's unit is
+  the metre, so a file in centimetres puts its gaussians under a node scaled
+  by 0.01 (a uniform positive scale). This engine reads it back
+  (`io::readGlbGaussians`, its own layout only, node transforms not applied:
+  the planar attributes copied into records, nothing computed); no other
+  viewer has opened one yet.
+- **USD**, a ParticleField as `athenea convert` writes it, `metersPerUnit`
+  the file's unit, how it was made in `customData`.
+- **SPZ v3 and v4 in one run** (`--format spz3,spz4`): Spark reads 3, three.js
+  r186 reads 4; the streams are packed once.
 
-Scales: Spark keeps ln σ in [-12, 9], and a converted pawn's thin axes are far
-below that in metres. Floored at -12 in PLY and glTF (a few micrometres:
-invisible), SPZ's own byte floors at -10; both fractions are printed.
+### Any HDR, turned, and the stage's lights
+
+`--hdri` gives the stage's domes an image and keeps every other light on;
+`--sky` turns them off, which is what a sky's own measure wants.
+`--hdri-rotate` turns the domes about the stage's up axis: the local
+transform written is `world * turn * parent^-1` (USD's row-vector order,
+`usd::stageDomeTurns`), so a dome under a rotated parent, or one already
+turned to lie level on a Z-up stage, turns about the world's up and nothing
+else. A stage with no dome gets one, its top turned to the up axis and then
+by the turn. The same `skyLayer` composes the stage flattened and the stage
+`--validate` traces, so the GT is under the same sky, turn and lights;
+`mesh2splat --validate-sky` goes through it too, and a stage with no dome
+now gets one there instead of an error.
+
+### Units
+
+Spark keeps ln σ in [-12, 9], SPZ in [-10, 5.94]. A mesh2splat surface
+gaussian is a disc whose third axis is micrometres or less, so in metres
+most of a small object's axes are under e^-12. The floor lifting a disc's
+thin axis changes nothing face on, so the count that matters more is the
+gaussians a floor *distorts* -- an axis lifted past a tenth of the gaussian's
+largest -- and both are counted on the device for metres, centimetres and
+millimetres (`flattenBounds`, `params.unit`). `--units auto` takes the
+largest unit with at most 1% of axes under the floor (SPZ's as well where SPZ
+is written) and no more over a ceiling than metres; failing that, the fewest
+lost. The unit is in every file's metadata and the sidecar as
+`metersPerUnit`. The packers take the unit as a parameter that defaults to
+the metre, so `--range`'s pages, the `.athz` export and the neural-scene
+export are written as before.
+
+### Traceable and the same every time
+
+Every file records the tool, its version, the build's commit (`git describe
+--always --dirty`, generated at build time by `cmake/WriteCommit.cmake`), the
+source, the HDR and its mode, the turn, the exposure, the fit's settings, the
+roughness floor, the unit and the count, in the place its format has for it
+(PLY comments, glTF `asset.extras`, USD `customData`; SPZ has none), and
+`<out>.flatten.json` says it for all of them with what packing lost and what
+`--validate` measured. Nothing in it is a time, so the same inputs on the
+same build write the same bytes.
+
+### The higher bands against Spark's clamp
+
+Spark quantises each higher band to 8 bits over [-m, m], m the 95th
+percentile of |c| over the band and at least 1, and cuts what lies past m. A
+flattened highlight is a large higher band. The packing kernels measure it
+-- a histogram of |c| per band (an eighth of an octave a bin), the
+percentile from it, the share of coefficients past it and the largest ratio
+(`flattenShHistogram`, `flattenShPercentile`, `flattenShClamp`) -- and it is
+printed and in the sidecar. The fit is not changed for Spark.
+
+Scales: floored at -12 in PLY and glTF, SPZ's own byte floors at -10 and
+tops at 5.94; what each unit loses is printed and in the sidecar.
 
 ### Why not an AOFX bundle
 
@@ -16004,8 +16122,20 @@ the radiance samples as an input, which the fused kernel never stores.
 engine's own readers (SPZ through Niantic's decompression), puts it where the
 meshes stand, rasterises it with `athenea:splatDisplayBlend` -- each splat
 sRGB-encoded before the blend and the pixel decoded after, as Spark draws --
-and measures it material by material against the meshes path traced under
-the same sky, with mesh2splat's validation (level A of proposal 070).
+and measures it material by material, and all measured materials at once as
+`(all)`, against the meshes path traced under the same sky, its turn and its
+lights, with mesh2splat's validation (level A of proposal 070). Beside it in
+every row and every side by side is the engine's own raster of the TX clouds
+under that sky (the composed stage, `ValidateJob::middleStage`): PT | TX
+raster | file, so flatten's loss against TX and TX's against PT are read off
+the same masks. Each format asked for is measured on its own
+(`--validate-format ply,spz3,spz4,glb`) against one GT, and the numbers land
+in the sidecar under `quality`. A whole cloud's frame is the same for every
+material, so it is read, placed and drawn once a format and each material
+only masks it. A ground the file carries only as a shadow catcher is left a
+mesh in every frame and not measured (`--validate-skip-material`; in
+`validateFrames`, a skipped material makes no frame and its meshes are not
+switched off).
 
 Measurements (the pawn and the Corvette under the baked sky and under
 table_mountain, flatten times, file sizes) are queued for the GPU and not in
@@ -16036,8 +16166,21 @@ against 6.88 path traced.
 
 - The convention battery of proposal 070 §7.3 (one coefficient a gaussian, in
   each viewer): the axes and signs are checked against this engine's readers
-  only (`athenea_render_tests "[flatten]"`), not against Spark, SuperSplat,
-  Blender or three.js.
+  only (`athenea_render_tests "[flatten]"`: PLY, SPZ 3 and 4, glTF and a PLY
+  in centimetres draw alike), not against Spark, SuperSplat, Blender, Unreal,
+  Unity or three.js.
+- The sharp lobes and the analytic sun that a frame draws per pixel are a
+  centre's reading per direction in a file: a gaussian wider than what its
+  mirror sweeps over shows the highlight blurred by its own size.
+- `--units`, the sidecar and the per-format provenance are the single
+  frame's: a `--range` sequence writes its pages in metres with no sidecar.
+- `--hdri`, `--hdri-rotate`, `--units`, the sidecar, `--validate` over
+  several formats with the TX raster beside it, the sheet of glass and the
+  display blend's sharp lobes (the `txf` branch's second commit, brought to
+  main on 12 Dec 2026) are checked by `athenea_render_tests "[flatten]"` and
+  `athenea_usd_tests "[validate]"` only; no stage was flattened and measured
+  under an HDR with them here, and the build inside hdAthenea
+  (`ATHENEA_HYDRA_COMMANDS`) was not compiled.
 - Quantisation by the Gram metric and positivity checked after quantising
   (070 §4.3, §4.5); a fit weighted by the cells' own visibility (031 bits) or
   by a camera distribution; degree per gaussian; SH4; SOG; lobes in an
@@ -19539,6 +19682,92 @@ staggered over 60, 10-bit positions, 7-bit scales, the 7-bit rotation step, degr
   a path trace of the mesh, which neither cloud's pages favour.
 - SRT itself (the producer writes to stdout; the player's server forwards it over a WebSocket).
 - P pictures for slices (each slice would need its own encoder session).
+
+## A relightable stream: albedo and occlusion, lit by the player's sky (30 Oct)
+
+The web ladder carried each gaussian's light under one sky (`flatten`'s fit of the TX cloud under the
+bridge), so a player that shows another background drew a bird lit by the wrong one. A relightable stream
+carries what the gaussian is made of and lets the player light it: the first step is diffuse light with ambient
+occlusion; the specular lobes are not in it.
+
+### What travels
+
+- **Albedo** as the colour (degree 0, sRGB encoded, YCoCg in chroma as before) and **occlusion** as one more
+  attribute and one more luma plane after the colour planes, no chroma under it (`PlaneLayout::occlusion`,
+  attribute `14 + 3 * restPerColour`). The occlusion is `splatOpenness`: the TX transfer's constant term over
+  an open one's, the cosine-weighted share of the hemisphere the gaussian sees. For the skinned sparrow that is
+  the bind pose's (the zonal lobes turn with the gaussian; their constant term does not change with the turn),
+  so it is the same number every frame: there is no per-frame occlusion to bake, and none to defer.
+- **Header flag bit 6** (`AthvHeader::relightable`), manifest `"relightable": true`; the file version stays 2
+  and every baked file reads as before. A reader that does not know the bit must not be handed one (its mosaic
+  has a plane more). Byte-level spec: FORMAT.md §9c.
+- **The normal is not sent**: it is the shortest axis of the exact geometry layer's rotation, turned towards the
+  eye -- `splatNormal`'s rule, which the engine's own relit frame uses. A viewer-independent sign (away from a
+  local centroid, or the transfer's facing) would light the back of a thin feather from the side the eye is not
+  on; the decimated clouds' merged gaussians carry a stored normal the stream does not have, which is one of
+  the differences measured below.
+- **Albedo and occlusion apart**, not their product: for diffuse light the two are the same number
+  (`albedo * occ * E(n) / pi`), and the product would save a plane; they are kept apart because a specular term
+  needs the occlusion without the albedo.
+
+**The pages.** `flatten --relightable` writes SPZ pages whose constant term is the albedo and whose band-1 **x
+basis** (the third) holds the occlusion, grey; nothing is fitted and no sky applied. Not the first basis:
+SPZ's readers turn y and z (right-up-back read as right-down-front), which negates the y and z bases -- the
+first encode read every occlusion as its negative. `video-encode --relightable --sh-degree 0` loads the pages
+at degree 1 for it and lays the plane; `--check` measures it with the other attributes.
+
+### The player
+
+sparkwebGPU `athv-player.js` decodes the plane into a buffer of albedo, occlusion and normal per stable index
+(eased over frames as the colour was). `athv-env.js`'s `AthvRelight` projects the background's map onto nine
+harmonics on the GPU (one workgroup over every texel, weighted by its solid angle, in the map's own frame) when
+a map loads, and a compute pass writes every splat's colour, `albedo * occ * E(n) / pi * gain` sRGB encoded,
+when a frame is decoded, the map changes or the eye moves. With no background ("Sin fondo") a soft white dome,
+`L = 0.8 + 0.4 up`. One player plays both ladders, by the flag.
+
+### Measured (frames 1 and 31, the reference camera, 1024 x 1024)
+
+The reference is athenea's own relit frame of the 150k TX cloud (`dec150`) under each map, upright (rotateX 90,
+FORMAT §9b), `--splat-display-blend`; the player's still of the 150k rendition in Chrome (file mode, `?view=athenea`).
+PSNR on sRGB; "bird" is the pixels where the reference differs from the sky drawn alone (2.8 % of the frame).
+
+| stream, map | whole frame (dB) | bird (dB) |
+|---|---|---|
+| relit r0, studio | 37.13 / 37.78 | 21.58 / 22.18 |
+| relit r0, partly cloudy sky | 38.79 / 36.81 | 23.25 / 21.21 |
+| relit r0, bridge | 41.12 / 39.20 | 25.60 / 23.62 |
+| relit r0, desert | 37.69 / 36.86 | 22.13 / 21.26 |
+| relit r4 (10k), studio | 33.55 / 33.22 | 18.15 / 17.84 |
+| baked r0 (bridge sky), bridge | 39.52 / 40.05 | 23.99 / 24.49 |
+| baked r0 (bridge sky), studio | 30.48 / 29.35 | 14.90 / 13.73 |
+
+Under the sky it was baked for, the baked stream and the relit one are level (24 against 24.6 dB on the bird);
+under any other the relit stream is 7-8 dB closer. The relit bird is 15-25 % darker than the reference, most in
+blue: the reference adds the polish's reflection (white) and the transfer's direction (the sky through the
+open side, the sun shadowed by the bits), which a scalar occlusion and the shortest axis do not hold.
+
+**Bandwidth** (Mbit/s at 30, quality 0.4, the same geometry layer): 150k 148.9 -> 153.0, 75k 76.6 -> 79.2,
+40k 44.9 -> 46.6, 20k 25.9 -> 27.0, 10k 21.7 -> 22.8. Three planes instead of five (degree 1), yet the video
+part grows (150k: 0.065 -> 0.087 MB a frame): albedo and occlusion have more texture than a lit colour whose
+harmonics are smooth. The geometry layer is 86 % of every rung either way.
+
+**The player** (Playwright, Chrome, desktop and iPhone 15 Pro emulation): every rung and every background,
+no page error; the draw rate in that harness is the same for the baked ladder (8-14 frames/s, the harness's,
+not the relighting's).
+
+### Not done
+
+- Specular: the TX lobes against the prefiltered map, the sun's shadow from the open cells. They need the
+  roughness and lobe weights (and the bits) in the stream.
+- A directional occlusion: the zonal transfer's band 1 is a bent normal and its length, two more numbers that
+  would carry where the open side is.
+- The stored normals of merged gaussians (the decimation's); the shortest axis stands for them.
+- **Brought to main on 12 Dec 2026** (branch `web-athv`) beside what the video planes gained since: the
+  occlusion plane goes with the planes' own geometry and with the exact geometry layer, as measured above, and
+  is refused with geometry in the video (`--geometry-video`), whose plane order it was not laid out or measured
+  for. The figures above are the branch's, of 30 Oct, not measured again; `athenea_video_tests` holds the
+  layout and the round trip of the plane. `video-encode --check` prints the plane's error as its own row,
+  `occlusion`.
 
 ## Geometry in the video: everything in the HEVC picture (30 Oct)
 

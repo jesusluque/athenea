@@ -302,6 +302,85 @@ TEST_CASE("colour in chroma: Y a plane, Co and Cg one a 2 x 2 block of four Mort
     }
 }
 
+TEST_CASE("a relightable stream: the occlusion a luma plane after the colours, back in band 1's x basis",
+          "[video][gpu][planes]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    gpu::Device& device = *gpu->device;
+    auto loader = scene::CloudLoader::create(*gpu->library);
+    REQUIRE(loader);
+    auto codec = video::PlanesCodec::create(*gpu->library);
+    REQUIRE(codec);
+    // Degree 1: the third basis's red stands for the occlusion, as
+    // `flatten --relightable` writes it.
+    test::CloudBuilder built = test::randomCloud(70000, 17, 0.004F, 0.3F);
+    auto cloud = loader->upload(built.raw, 1);
+    REQUIRE(cloud);
+    REQUIRE(cloud->restPerColour == 3);
+    const uint32_t band = video::PlaneLayout::kBandSplats;
+
+    // The albedo is degree 0, and the plane has no place among geometry in
+    // the video's.
+    CHECK_FALSE(video::PlaneLayout::make(cloud->count, 8, 3, false, band, 0, 0, 0, 0, false, false, 0, true));
+    CHECK_FALSE(video::PlaneLayout::make(cloud->count, 8, 0, false, band, 0, 0, 0, 0, false, false,
+                                         video::PlaneLayout::kGeometryVideo | 16u, true));
+
+    for (const bool chroma : {false, true}) {
+        CAPTURE(chroma);
+        auto made = video::PlaneLayout::make(cloud->count, 8, 0, false, band, 0, 0, 0, 0, chroma, false, 0, true);
+        REQUIRE(made);
+        Encoded e;
+        e.layout = *made;
+        e.layout.positionHighBits = 8;
+        REQUIRE(e.layout.attributes() == 15);
+        REQUIRE(e.layout.occlusionAttribute() == 14);
+        // 3 position, 8 opacity / scale / rotation, the colour (three planes,
+        // or one Y), the occlusion.
+        REQUIRE(e.layout.planes() == (chroma ? 13u : 15u));
+        REQUIRE(codec->ranges(*cloud, e.layout, cloud->count, e.ranges));
+        REQUIRE(codec->order(*cloud, cloud->count, e.ranges, e.order));
+        auto planes = codec->encode(*cloud, e.layout, e.order, 0, e.ranges);
+        REQUIRE(planes);
+        e.planes = std::move(*planes);
+
+        gpu::TextureDesc desc;
+        desc.width = e.layout.width;
+        desc.height = e.layout.height;
+        desc.format = rhi::Format::R8Unorm;
+        desc.label = "test.luma";
+        auto luma = gpu::Texture::create(device, desc);
+        REQUIRE(luma);
+        REQUIRE(luma->upload(device, 0, 0, e.planes.luma));
+        gpu::Texture chromaTexture;
+        if (chroma) {
+            desc.width /= 2;
+            desc.height /= 2;
+            desc.format = rhi::Format::RG8Unorm;
+            desc.label = "test.chroma";
+            auto made2 = gpu::Texture::create(device, desc);
+            REQUIRE(made2);
+            REQUIRE(made2->upload(device, 0, 0, e.planes.chroma));
+            chromaTexture = std::move(*made2);
+        }
+        gpu::Buffer side = sidePage(device, e.planes);
+        // The store takes degree 1: the occlusion goes to its third basis.
+        auto back = video::PlanesCodec::allocate(device, cloud->count, 3, "test.back");
+        REQUIRE(back);
+        {
+            gpu::CommandBatch batch(device);
+            REQUIRE(codec->decode(batch, e.layout, luma->rhi(), chroma ? chromaTexture.rhi() : nullptr, side.rhi(),
+                                  0, e.layout.rangeBytes(), 0, cloud->count, *back, 0, 3));
+            REQUIRE(batch.submit(true));
+        }
+        auto errors = codec->compare(e.layout, *back, *cloud, e.order, 0, e.ranges, side, e.layout.rangeBytes());
+        REQUIRE(errors);
+        REQUIRE(errors->size() == 15);
+        CAPTURE((*errors)[14].maxSteps, (*errors)[14].meanSteps);
+        // Half a step of the plane's quantisation and a half's rounding.
+        CHECK((*errors)[14].maxSteps <= 0.75);
+        CHECK((*errors)[3].maxSteps <= 0.75);
+    }
+}
+
 TEST_CASE("the geometry layer carries position, scale and rotation exactly, as keys and as differences",
           "[video][gpu][planes]") {
     ATHENEA_REQUIRE_GPU(gpu);

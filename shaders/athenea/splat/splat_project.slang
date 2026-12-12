@@ -1151,7 +1151,10 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
         if (params.splatView != kSplatViewNone) {
             viewed = splatParameterColour(params.splatView, surface, transfer, shadowBits, baked, posOpacity.w, scale);
         }
-        if (kTransfer >= 2 && slope.sharpOn) {
+        // A frame drawn as a standard viewer draws (`params.displayBlend`)
+        // keeps the centre's reading of the sharp lobes in the colour: its
+        // blend sums encoded values, and a lobe read per pixel is linear light.
+        if (kTransfer >= 2 && slope.sharpOn && params.displayBlend == 0) {
             // THE SHARP LOBE GOES TO THE BLEND (SplatSlope): the centre's
             // reading of it out of the colour, and the mirror's turn across
             // the footprint in octahedral coordinates, a pixel right and a
@@ -1456,13 +1459,21 @@ struct FlattenParams {
     // SEEN FROM ONE PLACE (`--facing`): 1, a gaussian whose surface faces
     // away from the point is written transparent -- a camera that only
     // turns there never sees it, and drawn it shows through at grazing
-    // angles as streaks.
+    // angles as streaks -- unless the point sees it all the same: where it
+    // stands at a body's edge, its footprint is the body's silhouette.
+    // `facingDepth` is the cloud seen from the point, six square faces of
+    // `facingSize` pixels (TileRasterizer's facingCube).
     uint  facingCull;
     float facingX; float facingY; float facingZ;
+    uint  facingSize;
     float lambda;          // the fit's regularisation (flatten_fit.slang), for a zone's own solve
     float backWeight;      // a surface's back, likewise
     float zoneMinX; float zoneMinY; float zoneMinZ;
     float zoneMaxX; float zoneMaxY; float zoneMaxZ;
+    // RELIGHTABLE (`--relightable`): 1, each gaussian written as its albedo
+    // (the constant term) and its occlusion (band 1's x basis, grey),
+    // for a player that lights it with its own sky; nothing is fitted.
+    uint  relightable;
 };
 // What a flatten reads and writes, as one parameter block: on Metal a block
 // is one argument buffer, one slot of the 31 an entry point has. As four
@@ -1477,6 +1488,9 @@ struct FlattenInputs {
     StructuredBuffer<uint>      floorCandidate;
     // kFlatStride floats a gaussian of this cloud (flatten_basis.slang).
     RWStructuredBuffer<float>   records;
+    // `--facing`: the view z the cloud shows from the point, six faces of
+    // facingSize^2 (facingFace's frames), 0 where nothing was drawn.
+    StructuredBuffer<float>     facingDepth;
 };
 ParameterBlock<FlattenInputs> flatten;
 
@@ -1498,10 +1512,12 @@ float3x3 inverseLinear(float3x3 m) {
 
 /// What a gaussian shows towards `omega` (the world, towards the eye), as the
 /// raster shades it for an eye there, as the fit takes it: exposed, and
-/// sRGB-encoded where the file is display-referred, less the 3DGS offset.
+/// sRGB-encoded where the file is display-referred, times `sheetScale` (a
+/// thin sheet of glass's, scaled after the encoding as the display blend
+/// scales it; one otherwise), less the 3DGS offset.
 float3 flatShown<let kTransfer : int>(uint i, uint slot, float4 posOpacity, float3x3 r, float3 scale,
                                       float3x3 toCloud, float3 pWorld, float3 base, uint degree,
-                                      float leastRoughness, EditFate fate, float3 omega) {
+                                      float leastRoughness, EditFate fate, float3 omega, float sheetScale) {
     const float3 omegaCloud = normalize(mul(toCloud, omega));
     const float3 eyeCloud = posOpacity.xyz + omegaCloud;
     float3 colour = cloudLight(base + evaluateRest(sh, i * params.shWords, degree,
@@ -1518,7 +1534,7 @@ float3 flatShown<let kTransfer : int>(uint i, uint slot, float4 posOpacity, floa
         colour = editGrade(params.edit, colour);
     }
     colour = max(colour * flatten.params.exposure, float3(0.0));
-    return (flatten.params.display != 0 ? linearToSrgb(colour) : colour) - 0.5;
+    return (flatten.params.display != 0 ? linearToSrgb(colour) : colour) * sheetScale - 0.5;
 }
 
 /// The point `j` of `m` in the zone: R3, a low-discrepancy sequence, so any
@@ -1529,6 +1545,73 @@ float3 zonePoint(uint j) {
     const float3 u = frac(0.5 + alpha * float(j + 1));
     return float3(f.zoneMinX, f.zoneMinY, f.zoneMinZ) +
            u * float3(f.zoneMaxX - f.zoneMinX, f.zoneMaxY - f.zoneMinY, f.zoneMaxZ - f.zoneMinZ);
+}
+
+/// The cube face `face` seen from the facing point: its right, up and
+/// forward in the world -- the frames TileRasterizer's facingCube draws.
+void facingFace(uint face, out float3 right, out float3 up, out float3 forward) {
+    const uint axis = face / 2u;
+    const float sign = (face & 1u) == 0u ? 1.0 : -1.0;
+    forward = float3(axis == 0u ? sign : 0.0, axis == 1u ? sign : 0.0, axis == 2u ? sign : 0.0);
+    up = axis == 1u ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+    right = cross(up, forward);
+}
+
+/// Whether the facing point sees the point `p` of a gaussian: no further
+/// than the depth the cloud shows towards it (the first gaussian that half
+/// covers that pixel) plus `slack` along the ray.
+bool facingSeesPoint(float3 p, float slack) {
+    const FlattenParams f = flatten.params;
+    const float3 v = p - float3(f.facingX, f.facingY, f.facingZ);
+    const float3 a = abs(v);
+    const uint axis = a.x >= a.y && a.x >= a.z ? 0u : (a.y >= a.z ? 1u : 2u);
+    const uint face = axis * 2u + (v[axis] >= 0.0 ? 0u : 1u);
+    float3 right, up, forward;
+    facingFace(face, right, up, forward);
+    const float z = dot(v, forward);
+    if (!(z > 1.0e-6)) {
+        return true;
+    }
+    const float half = 0.5 * float(f.facingSize);
+    const int px = int(floor(half * dot(v, right) / z + half));
+    const int py = int(floor(half * dot(v, up) / z + half));
+    const int last = int(f.facingSize) - 1;
+    const uint at = face * f.facingSize * f.facingSize + uint(clamp(py, 0, last)) * f.facingSize +
+                    uint(clamp(px, 0, last));
+    const float shown = flatten.facingDepth[at];
+    // Nothing drawn there, or this point in front of what is: seen. The
+    // slack is along the ray, the depth along the face's axis.
+    return !(shown > 0.0) || z <= shown + slack * z / length(v);
+}
+
+/// WHETHER THE POINT SEES A GAUSSIAN ANYWHERE ON ITS FOOTPRINT: its centre
+/// or a point two standard deviations out along any of its axes, each
+/// against the depth the cloud shows there, with three of its standard
+/// deviations along the ray as slack. One at a body's edge reaches past
+/// the edge and is seen -- it is the silhouette, and the body's face beside
+/// it fades out over its own footprint; one behind the face is not.
+bool facingSeen(float3 pWorld, float3x3 linear, float3x3 r, float3 scale) {
+    const FlattenParams f = flatten.params;
+    const float3 ray = normalize(pWorld - float3(f.facingX, f.facingY, f.facingZ));
+    float3 axes[3];
+    float spread = 0.0;
+    [ForceUnroll]
+    for (uint k = 0; k < 3; ++k) {
+        axes[k] = mul(linear, float3(r[0][k], r[1][k], r[2][k])) * scale[k];
+        const float along = dot(ray, axes[k]);
+        spread += along * along;
+    }
+    const float slack = 3.0 * sqrt(spread);
+    if (facingSeesPoint(pWorld, slack)) {
+        return true;
+    }
+    [ForceUnroll]
+    for (uint k = 0; k < 3; ++k) {
+        if (facingSeesPoint(pWorld + 2.0 * axes[k], slack) || facingSeesPoint(pWorld - 2.0 * axes[k], slack)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// ONE GAUSSIAN FLATTENED: looked at from N directions of its own frame,
@@ -1561,9 +1644,25 @@ void flattenSplat<let kTransfer : int>(uint i) {
     flatFrame(facing, t, b);
     const bool thin = params.hasPbr != 0 && pbrThinWalled(pbr[i]);
     const uint cls = thin ? 1u : 0u;
+    // A THIN SHEET OF GLASS, AS THE FRAME DRAWS IT (projectSplat's sheet): at
+    // `kSheetAlpha` and what it shows scaled down by as much, which keeps
+    // alpha x colour. Its own coverage, a few thousandths, is below what a
+    // standard viewer's 1/255 cut keeps, and its 1/F0 colour past what an
+    // 8-bit file holds. Not for a relightable file: what it holds is an
+    // albedo a player lights, at the cloud's own opacity.
+    const bool sheet = kTransfer != kProjectCatcher && flatten.params.relightable == 0 && thin &&
+                       pbrTransmission(pbr[i]) > 0.5;
+    float sheetScale = 1.0;
+    if (sheet && opacity > 0.0) {
+        const float own = max(opacity - 1.0 / 255.0, 0.0);
+        const float drawn = max(own, kSheetAlpha);
+        sheetScale = own / drawn;
+        opacity = drawn;
+    }
     const uint n = flatten.params.directions;
     if (flatten.params.facingCull != 0 && !thin &&
-        dot(float3(flatten.params.facingX, flatten.params.facingY, flatten.params.facingZ) - pWorld, facing) < 0.0) {
+        dot(float3(flatten.params.facingX, flatten.params.facingY, flatten.params.facingZ) - pWorld, facing) < 0.0 &&
+        !facingSeen(pWorld, linear, r, scale)) {
         opacity = 0.0;
     }
 
@@ -1574,12 +1673,35 @@ void flattenSplat<let kTransfer : int>(uint i) {
     }
     uint flags = thin ? 1u : 0u;
     float shrink = 1.0;
+    float occlusion = 1.0;
     if (kTransfer == kProjectCatcher) {
         // Black, and as opaque as the frame draws it: the colour 0.5 + Y0 c0
         // is zero.
         opacity = catcherOpacity(i, posOpacity.xyz, r, scale, opacity);
         c[0] = float3(-kShDcOffset);
         flags |= 2u;
+    } else if (flatten.params.relightable != 0) {
+        // RELIGHTABLE (`--relightable`): not what a sky shows but what a
+        // player relights with -- the albedo as the constant term (sRGB
+        // encoded with `display`, as a viewer reads it, so the file alone
+        // shows the bird unlit) and the share of the hemisphere the gaussian
+        // sees, cosine-weighted (`splatOpenness`: the transfer's constant
+        // term over an open one's), as band 1's x basis, grey. Nothing
+        // depends on the eye, so nothing is fitted.
+        const float3 base = float3(highHalf(shape[row + 2]), lowHalf(shape[row + 3]), highHalf(shape[row + 3]));
+        float3 albedo = cloudLight(base, params.linearCloud != 0);
+        if (fate.graded) {
+            albedo = editGrade(params.edit, albedo);
+        }
+        albedo = saturate(albedo);
+        const float3 shown = flatten.params.display != 0 ? linearToSrgb(albedo) : albedo;
+        c[0] = (shown - 0.5) / kShY0;
+        SplatSurface s = {};
+        s.transferCount = params.transferCount;
+        s.transferBase = i * params.transferWords * 2;
+        splatTransferFrame(s, transfer, r, w0, w1, w2);
+        occlusion = splatOpenness(s, transfer);
+        flags |= 4u;
     } else {
         const float leastRoughness = flatten.params.roughnessFloor != 0 ? flatFloorCandidate(flatten.floorCandidate[0]) : 0.0;
         const float3 base = float3(highHalf(shape[row + 2]), lowHalf(shape[row + 3]), highHalf(shape[row + 3]));
@@ -1594,7 +1716,7 @@ void flattenSplat<let kTransfer : int>(uint i) {
                 const float3 l = fibonacciDirection(k, n);
                 const float3 omega = t * l.x + b * l.y + facing * l.z;   // the world, towards the eye
                 const float3 g = flatShown<kTransfer>(i, slot, posOpacity, r, scale, toCloud, pWorld, base, degree,
-                                                      leastRoughness, fate, omega);
+                                                      leastRoughness, fate, omega, sheetScale);
                 const uint at = (cls * n + k) * 16;
                 [ForceUnroll]
                 for (uint j = 0; j < 16; ++j) {
@@ -1640,7 +1762,7 @@ void flattenSplat<let kTransfer : int>(uint i) {
                 w *= (thin || l.z > 0.0) ? 1.0 : flatten.params.backWeight;
                 const float3 omega = t * l.x + b * l.y + facing * l.z;
                 const float3 g = flatShown<kTransfer>(i, slot, posOpacity, r, scale, toCloud, pWorld, base, degree,
-                                                      leastRoughness, fate, omega);
+                                                      leastRoughness, fate, omega, sheetScale);
                 float y[16];
                 flatBasis(-l, y);
                 uint e = 0;
@@ -1696,6 +1818,13 @@ void flattenSplat<let kTransfer : int>(uint i) {
     const float3x3 fileToLocal = float3x3(tFile, bFile, nFile);
     float3 turned[16];
     flatRotate(c, fileToLocal, turned);
+    if ((flags & 4u) != 0) {
+        // The occlusion is a number, not a direction: written after the
+        // turn, which would have spread it over band 1's three bases, and in
+        // the x basis (the third), which no reader turns -- SPZ's readers
+        // turn y and z, which would negate the first two.
+        turned[3] = float3(occlusion);
+    }
 
     // The gaussian: its axes through the cloud's transform and the file's
     // turn, its sizes by the transform's scale and the file's unit.

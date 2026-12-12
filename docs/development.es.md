@@ -1948,8 +1948,12 @@ pasos, todos en el dispositivo:
    (`catcherOpacity`).
 3. **El empaquetado** (`flatten_pack.slang`): floats de PLY, los seis flujos
    de SPZ (cada byte calculado como lo calcula el empaquetador de Niantic,
-   cuatro por hilo), bloques de glTF. `io/SplatWriters.h` los enmarca y los
-   escribe; gzip y ZSTD son lo único que se les hace a los bytes.
+   cuatro por hilo), bloques de glTF, todo en la unidad elegida (las
+   posiciones por ella, ln σ más su logaritmo). `io/SplatWriters.h` los
+   enmarca y los escribe; gzip y ZSTD son lo único que se les hace a los
+   bytes. Los mismos kernels cuentan lo que perdería cada unidad y miden las
+   bandas altas contra el clamp de 8 bits de Spark (un histograma de |c| por
+   banda, su percentil 95 encontrado en un kernel de un solo hilo).
 
 No es un bundle AOFX: su sombreado es el sombreado relit del propio motor bajo
 el cielo preparado del frame, al que un bundle no llega. Añadir un formato es
@@ -1957,6 +1961,20 @@ un kernel en `flatten_pack.slang`, un método en `FlattenPack`, un escritor en
 `io/SplatWriters.h` y una línea en `CmdFlatten.cpp`; el viaje de ida y vuelta
 por el lector de este motor es lo que comprueba
 `athenea_render_tests "[flatten]"`.
+
+**Procedencia.** `cmake/WriteCommit.cmake` escribe `athenea/Commit.h`
+(`ATHENEA_COMMIT`, `git describe --always --dirty`) en cada compilación del
+target `athenea`, y lo reescribe solo cuando el commit cambió. Lo que un
+fichero aplanado dice de cómo se hizo se construye una vez en
+`CmdFlatten.cpp` y se escribe en el sitio que cada formato tiene para ello;
+nada de lo que se añada ahí debe depender de la hora ni de la velocidad de la
+ejecución, para que otra ejecución escriba los mismos bytes. El cielo, su
+giro y sus luces pasan por `skyLayer` (`Mesh2SplatValidate.h`), el mismo
+para la escena aplanada y para el GT que traza `--validate`, y el giro de
+una cúpula es `usd::stageDomeTurns`: la transformación local que la gira en
+torno al eje vertical del mundo hagan lo que hagan sus padres. Qué
+materiales mide una validación, cuáles se salta y qué mallas apaga cada
+frame es `validateFrames` (`ValidateFrames.h`).
 
 Una secuencia (`--range`) se corta en páginas SPZ por frame; con
 `--keep-order` las gaussianas de cada frame van a las páginas en el orden
