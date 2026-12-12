@@ -245,6 +245,13 @@ struct BakeAllotCells {
                                            uint32_t coefficients, const BakeOptions& options, gpu::Buffer& allot,
                                            const struct BakeAllotCells* cells = nullptr);
 
+/// Where a path traced image stands, told after each of its passes.
+struct RenderProgress {
+    uint32_t paths = 0;   ///< paths a pixel the image holds
+    uint32_t total = 0;   ///< paths a pixel it is drawn until it holds
+    uint32_t pass = 0;    ///< the pass that was just drawn, from 1
+};
+
 class StageRenderer {
 public:
     /// `device`: a device the host already drives, shared rather than a
@@ -614,6 +621,11 @@ public:
     /// as usdview's complexity sets it.
     void setRefineLevel(uint32_t level);
     void setPathTotal(uint32_t total);
+    /// Called after each pass of a path traced image that is drawn until it
+    /// holds its total (`render`, `drawImage`), on the thread that renders,
+    /// when that total is above one. An empty listener stops it. The counts
+    /// are the ones the pass already holds: no wait is added for them.
+    void setProgress(std::function<void(const RenderProgress&)> listener);
     /// Denoise a path traced frame once it has gathered its total.
     void setDenoise(bool denoise);
     /// Adaptive sampling, and the relative error a pixel stops at.

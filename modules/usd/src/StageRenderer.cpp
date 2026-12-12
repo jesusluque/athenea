@@ -93,6 +93,8 @@ struct StageRenderer::Impl {
     UsdStageRefPtr                         stage;
     std::vector<std::string>               groupOutputs;       ///< the light groups asked for as outputs, in order
     std::function<uint64_t()>              liveClock;          ///< setLiveClock's, handed over at execute
+    std::function<void(const RenderProgress&)> progress;       ///< setProgress's listener
+    uint32_t                               pathTotal = 1;      ///< setPathTotal's, for what the listener is told
     bool                                   liveClockSet = false;
     /// setFrameInFlight: draw() returns without waiting for the device.
     bool                                   frameInFlight = false;
@@ -1518,7 +1520,11 @@ void StageRenderer::setDenoise(bool denoise) {
     impl_->delegate->SetRenderSetting(TfToken("athenea:denoise"), VtValue(denoise));
 }
 void StageRenderer::setPathTotal(uint32_t total) {
+    impl_->pathTotal = std::max(total, 1u);
     impl_->delegate->SetRenderSetting(TfToken("athenea:pathTotal"), VtValue(static_cast<int>(std::max(total, 1u))));
+}
+void StageRenderer::setProgress(std::function<void(const RenderProgress&)> listener) {
+    impl_->progress = std::move(listener);
 }
 uint32_t StageRenderer::pathAccumulated() const {
     auto* param = static_cast<HdAtheneaRenderParam*>(impl_->delegate->GetRenderParam());
@@ -2439,6 +2445,12 @@ Result<void> StageRenderer::executeUntilGathered(uint32_t width, uint32_t height
     }
     for (uint32_t pass = 0; pass < 65536; ++pass) {
         ATHENEA_TRY(execute(width, height));
+        if (impl_->progress && impl_->pathTotal > 1) {
+            // A frame that is not path traced holds no paths and is whole at once: nothing to tell.
+            if (const uint32_t paths = pathAccumulated(); paths > 0) {
+                impl_->progress(RenderProgress{std::min(paths, impl_->pathTotal), impl_->pathTotal, pass + 1});
+            }
+        }
         if (pathConverged()) {
             return ok();
         }

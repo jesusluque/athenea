@@ -32045,3 +32045,21 @@ each instance); custom data 12 (a transfer's body gain) and 15 (a skinned
 cloud's own time) are read and not drawn. The plugin's session found at
 40 000 instances that sampling a cloud is not enough (340 gaussians a pawn):
 levels of merged gaussians per instance are what that wants.
+
+## A path traced image says how far it is (12 Dec)
+
+`athenea stage` drew an image of many passes in silence. Now `StageRenderer::setProgress` takes a listener,
+called on the rendering thread after each pass of an image drawn until it holds its total (`render`,
+`drawImage`) when that total is above one: the paths a pixel the image holds, the total, the pass. The counts
+are the ones the pass holds already (`pathAccumulated`), so no wait is added, and a frame that is not path
+traced tells nothing. `athenea stage` writes them as a line on standard error -- redrawn in place twice a
+second on a terminal (`platform::errorIsTerminal`), every ten seconds elsewhere, once more when the image is
+whole -- with the time taken and, from the share gathered, what is left; `--quiet` or `ATHENEA_PROGRESS=0`
+turns it off. Tests: the listener is told passes 1 to n with paths rising to the total, nothing when it is
+taken away or the total is one; `stage_progress` and `stage_progress_quiet` read the CLI's line.
+
+This replaces the `render-progress` branch of 3 Oct (deleted at the user's word, 12 Dec), which stood twelve
+conflicts from the trunk. **Not done**, and that branch had: the denoiser's and a bake's (`mesh2splat`)
+progress, the counts in the delegate's `GetRenderStats` for a host (usdview, Blender's bar), the line in the
+viewer, a rate that leaves the stage's load out, and a held image not being traced a pass past its total.
+

@@ -167,6 +167,7 @@ arrancado antes de cualquiera de los dos ve el cambio al reiniciarlo.
 | `AOFX_PLUGIN_PATH` | directorios extra de bundles AOFX, buscados antes que la ruta del sistema y antes que `--path`. Después van `aofx/` junto a la carpeta del ejecutable (la disposición de una release) y los bundles del árbol de compilación. |
 | `ATHENEA_MCP` | el servidor que arranca el plugin OpenFX (§6.1), en lugar del `athenea-mcp` que lleva su bundle en `Contents/Resources/bin` y del que haya en el `PATH`. |
 | `ATHENEA_OFX_DEBUG` | con cualquier valor: el plugin OpenFX escribe en la salida de error la petición de cada frame y la respuesta del servidor (su tiempo). |
+| `ATHENEA_PROGRESS` | `0`: `athenea stage` no imprime línea de progreso mientras una imagen path traced se reúne (§2.5, `--quiet`). |
 | `ATHENEA_SPLAT_QUADS` | con cualquier valor: un frame de gaussianas sin más se dibuja con el rasterizador del dispositivo, un quad por splat visible y el más cercano primero, en lugar de los pares, la ordenación por tile y el blend (`RenderSettings::quads`). Solo donde el frame es eso: sin mallas ni puntos bajo los splats, sin Cryptomatte, con profundidad media y sin ninguna nube relit, catcher, medio o con transfer; lo demás lo dibujan los tiles como antes. No en CUDA, que no tiene rasterizador. La imagen es la de los tiles salvo el redondeo del blend (un píxel se detiene al 0,996 de cobertura, no al 0,9999). |
 | `ATHENEA_STREAM_TRACE` | con cualquier valor: cada pool en vivo registra, en cada actualización, la época mostrada, las páginas colocadas, las épocas que esperan y las que se construyen (páginas que faltan), las cargas en cola y en curso, el staging libre y los contadores de su fuente. |
 | `ATHENEA_LOD_TIMES` | con cualquier valor: una línea cada 30 cortes con los milisegundos que un corte gasta en elegir, en comparar con el corte anterior y en reunir (gather; esperando a que acabe, cosa que un frame no hace). |
@@ -994,6 +995,7 @@ athenea solidify clouds/M_Pawn_Body_W.usdc ssf/M_Pawn_Body_W.usdc
 | `--path-samples` | entero | `1` | rt: caminos por píxel en cada pasada |
 | `--path-bounces` | entero | `1` | rt: rebotes tras el primer impacto; atravesar un vidrio (entrar en él, salir de él, dentro de él) no es uno, hasta 8 por camino |
 | `--path-total` | entero | `1` | rt: caminos por píxel hasta los que se dibuja |
+| `--quiet` | flag | apagado | rt: sin línea de progreso en la salida de error. Sin él, una imagen cuyo `--path-total` pasa de uno imprime `stage: 24 of 64 paths a pixel, pass 6, 3.1 s, about 5.2 s left` tras sus pasadas -- redibujada en el sitio dos veces por segundo en un terminal, una línea cada diez segundos en un fichero o una tubería, y una vez cuando la imagen tiene su total; con `--frames` o `--cameras` dice qué imagen. `ATHENEA_PROGRESS=0` hace lo mismo |
 | `--ray-margin` | float | el de `athenea:rayMargin` | rt: cuánto se separa un rayo de una superficie, como fracción de su distancia al origen (`athenea:rayMargin`) |
 | `--denoise` | flag | apagado | rt: denoise cuando alcanza el total |
 | `--default-lights` | flag | apagado | un dome y un sol en la capa de sesión, para una escena sin luces |
