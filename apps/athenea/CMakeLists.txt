@@ -21,8 +21,9 @@ add_executable(athenea
     src/CmdVisibility.cpp
     src/CmdSplatTransfer.cpp
     src/CmdLights.cpp
+    src/CmdTwin.cpp
     src/Output.cpp)
-target_link_libraries(athenea PRIVATE athenea::usd athenea::lod athenea::video athenea::technique athenea::aofx_host CLI11::CLI11)
+target_link_libraries(athenea PRIVATE nlohmann_json::nlohmann_json athenea::twin athenea::usd athenea::lod athenea::video athenea::technique athenea::aofx_host CLI11::CLI11)
 # zlib: the census's gzip baselines (CmdAthz.cpp).
 if(APPLE)
     target_link_libraries(athenea PRIVATE z)

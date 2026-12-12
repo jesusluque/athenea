@@ -7,7 +7,7 @@ athenea_add_module(mcp
         src/Server.cpp
         src/Tools.cpp
         src/FrameLoop.cpp
-    PUBLIC_LIBS athenea::usd athenea::bridge)
+    PUBLIC_LIBS athenea::usd athenea::bridge athenea::twin)
 target_link_libraries(athenea_mcp PRIVATE nlohmann_json::nlohmann_json)
 # The frames' clock: sched::FrameClock where the build has genlock.
 if(TARGET athenea::sched)

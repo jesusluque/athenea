@@ -1286,6 +1286,7 @@ Result<size_t> Engine::commit() {
             }
         }
     }
+    const PhaseTime meshesPhase("engine.commit.meshes");
     for (auto& [id, entry] : meshes_) {
         if (entry.pendingCurves.has_value()) {
             const CurveArrays& c = *entry.pendingCurves;
@@ -1349,6 +1350,13 @@ Result<size_t> Engine::commit() {
             continue;
         }
         if (!entry.pending.has_value()) {
+            continue;
+        }
+        // BUILT WHEN FIRST SHOWN. A mesh the stage hides and that was never
+        // built keeps its arrays and waits: a twin's display is a prim a
+        // pixel (the Game Boy's, 11,520), all hidden until it is switched on,
+        // and building them took 25 s of the first frame for nothing drawn.
+        if (!entry.visible && entry.gpu == nullptr) {
             continue;
         }
         const MeshArrays& a = *entry.pending;

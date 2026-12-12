@@ -393,10 +393,90 @@ void HdAtheneaMaterial::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* rend
                 // standard library into each document and validates it,
                 // 0.1 s and more a material: the engine's workers make them
                 // side by side, and its commit waits for them.
+                // VALUES ALONE. The network's shape as text, and its values:
+                // the same shape as the last sync's means the document that
+                // sync made still stands, and only the inputs whose values
+                // moved are written into it.
+                std::string shape;
+                std::map<std::string, VtValue> values;
+                {
+                    std::map<std::string, const HdMaterialNode2*> ordered;
+                    for (const auto& [path, node] : network.nodes) ordered[path.GetString()] = &node;
+                    for (const auto& [path, node] : ordered) {
+                        shape += path + "=" + node->nodeTypeId.GetString() + "{";
+                        for (const auto& [name, value] : node->parameters) {
+                            shape += name.GetString() + ":" + value.GetTypeName() + ",";
+                            values[path + "|" + name.GetString()] = value;
+                        }
+                        shape += "}[";
+                        for (const auto& [input, connections] : node->inputConnections) {
+                            for (const HdMaterialConnection2& c : connections) {
+                                shape += input.GetString() + "<" + c.upstreamNode.GetString() + "." +
+                                         c.upstreamOutputName.GetString() + ",";
+                            }
+                        }
+                        shape += "]";
+                    }
+                    shape += "@" + surfacePath.GetString();
+                }
+                const MaterialX::DocumentPtr kept =
+                    std::static_pointer_cast<MaterialX::Document>(_kept->document);
+                if (kept && shape == _shape) {
+                    // Every node of the document by its name, the graphs' too.
+                    std::map<std::string, MaterialX::NodePtr> byName;
+                    for (const MaterialX::NodePtr& node : kept->getNodes()) byName[node->getName()] = node;
+                    for (const MaterialX::NodeGraphPtr& graph : kept->getNodeGraphs()) {
+                        if (graph->hasSourceUri()) continue;   // the library's
+                        for (const MaterialX::NodePtr& node : graph->getNodes()) byName[node->getName()] = node;
+                    }
+                    bool written = true;
+                    for (const auto& [key, value] : values) {
+                        const auto before = _values.find(key);
+                        if (before != _values.end() && before->second == value) continue;
+                        const size_t bar = key.rfind('|');
+                        const SdfPath nodePath(key.substr(0, bar));
+                        auto node = byName.find(HdMtlxCreateNameFromPath(nodePath));
+                        if (node == byName.end()) node = byName.find(nodePath.GetName());
+                        // The terminal goes by a name of HdMtlx's own: it is the document's one shader.
+                        if (node == byName.end() && nodePath == surfacePath) {
+                            for (auto at = byName.begin(); at != byName.end(); ++at) {
+                                const std::string& type = at->second->getType();
+                                if (type == "surfaceshader" || type == "volumeshader") {
+                                    node = at;
+                                    break;
+                                }
+                            }
+                        }
+                        const MaterialX::InputPtr input =
+                            node == byName.end() ? nullptr : node->second->getInput(key.substr(bar + 1));
+                        if (!input || input->hasNodeName() || input->hasNodeGraphString() ||
+                            input->hasInterfaceName()) {
+                            if (std::getenv("ATHENEA_PHASE_TIMES") != nullptr) {
+                                athenea::log::info("hdAthenea: material {}: {} is not a value of its document ({}): made again",
+                                                   id.GetString(), key,
+                                                   node == byName.end() ? "no such node" : !input ? "no such input" : "connected");
+                            }
+                            written = false;
+                            break;
+                        }
+                        input->setValueString(HdMtlxConvertToString(value));
+                    }
+                    if (written) {
+                        _values = std::move(values);
+                        clampWeightsToSpec(kept, id);
+                        engine->setMaterial(id, _kept->document);
+                        *dirtyBits = Clean;
+                        return;
+                    }
+                    // An input the document does not hold as a value: made again, below.
+                }
+                _shape = std::move(shape);
+                _values = std::move(values);
                 auto shared = std::make_shared<HdMaterialNetwork2>(std::move(network));
                 const SdfPath materialId = id;
                 _deferred = true;
-                engine->deferMaterial([engine, sceneDelegate, shared, surfacePath = SdfPath(surfacePath), materialId] {
+                engine->deferMaterial([engine, sceneDelegate, shared, surfacePath = SdfPath(surfacePath), materialId,
+                                       keep = _kept] {
                     const athenea::PhaseTime building("material.document");
                     std::shared_ptr<void> made;
                     try {
@@ -418,6 +498,7 @@ void HdAtheneaMaterial::Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* rend
                             MaterialX::writeToXmlFile(mtlx, std::string(into) + name + ".mtlx");
                         }
                         made = mtlx;
+                        keep->document = made;
                     } catch (const std::exception& e) {
                         athenea::log::warn("hdAthenea: material {}: {}", materialId.GetString(), e.what());
                     }

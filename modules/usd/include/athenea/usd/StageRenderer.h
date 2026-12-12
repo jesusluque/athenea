@@ -265,7 +265,43 @@ public:
     /// selection or a dome's sky: nothing on disk changes, and "shown" is not
     /// a forced `inherited` but no opinion at all, so a prim the stage itself
     /// made invisible stays so when a host stops hiding it.
-    [[nodiscard]] Result<void> setPrimVisible(const std::string& prim, bool visible);
+    /// `whatever` shows the prim whatever the stage authored for it (a
+    /// session `inherited`), where plain `visible` only takes the session's
+    /// own hiding away: a twin's baked demo animates the very visibility its
+    /// live state sets.
+    [[nodiscard]] Result<void> setPrimVisible(const std::string& prim, bool visible, bool whatever = false);
+    /// Where a prim's origin stands in the world now, the session's
+    /// transforms included (a twin's posed body).
+    [[nodiscard]] Result<std::array<double, 3>> primWorldPosition(const std::string& prim) const;
+
+    /// Every light of the stage brighter or dimmer, as session opinions: a
+    /// dome's `inputs:intensity` times `domes`, any other light's times
+    /// `others`, each from the intensity the stage gave it when this was
+    /// first called. 1 and 1 give the stage's own back. A light whose
+    /// intensity something else sets in the session afterwards (a twin's
+    /// light effect) keeps that.
+    [[nodiscard]] Result<void> scaleLights(double domes, double others);
+
+    /// MANY SMALL MESHES AS ONE. `meshes` -- Mesh prims under one parent,
+    /// bound to one material, their normals and texture coordinates laid out
+    /// alike -- are written as a single Mesh at `merged` in the session
+    /// layer, in their parent's space, and switched off themselves: Hydra
+    /// then holds one mesh for what was thousands (a twin's display, a prim
+    /// a pixel). `setMergedVisible` then shows and hides each by its place
+    /// in `meshes`: a hidden one's points are drawn together into one, so
+    /// only the points change, never the topology. Fails, changing nothing,
+    /// where the meshes cannot be one.
+    [[nodiscard]] Result<void> mergeMeshes(const std::vector<std::string>& meshes, const std::string& merged);
+    /// What two meshes must share to be merged, as text: the material bound,
+    /// the scheme, the winding, and how normals and texture coordinates are
+    /// laid out. Empty for a prim that is not a mesh with points.
+    [[nodiscard]] std::string meshLayout(const std::string& mesh) const;
+    [[nodiscard]] Result<void> setMergedVisible(const std::string& merged, const std::vector<uint8_t>& visible);
+
+    /// Many prims in one resync, each shown whatever the stage authored or
+    /// hidden: a twin's display of a prim a pixel. Prims that are not there
+    /// or cannot be seen are passed over; their count is returned.
+    [[nodiscard]] Result<size_t> setPrimsVisible(const std::vector<std::pair<std::string, bool>>& prims);
 
     /// Place `prim` by `localToParent` (the engine's convention: column
     /// vectors, translation in the last column) in place of the transform the
@@ -274,6 +310,15 @@ public:
     /// after that sets that op's value alone -- a matrix a frame, with no
     /// stage reopened and nothing but the transform resynced.
     [[nodiscard]] Result<void> setPrimTransform(const std::string& prim, const render::Mat4& localToParent);
+    /// A value on an attribute of the stage (`/prim/path.name`), as a session
+    /// opinion: one number for a float or a double, three for a colour or a
+    /// vector, four for a float4, sixteen (row by row, as OpenUSD writes a
+    /// matrix) for a matrix4d. An attribute the stage does not have is made
+    /// by how many numbers there are (float, color3f, float4, matrix4d).
+    /// Several in one call are one resync.
+    [[nodiscard]] Result<void> setAttributes(
+        const std::vector<std::pair<std::string, std::vector<double>>>& values);
+
     /// The transform the stage authored for `prim` back: the session's op
     /// order and matrix cleared.
     [[nodiscard]] Result<void> clearPrimTransform(const std::string& prim);

@@ -76,16 +76,21 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
     if (mesh.points == 0) {
         return Error::make(ErrorCode::InvalidArgument, "'{}': a mesh without points", in.source);
     }
+    // ONE BATCH A MESH. Every step records into it, and it is submitted where
+    // something is read back -- the totals, the bounds -- and at the end. A
+    // batch a step was nine command buffers a mesh, and a stage of 11,520
+    // small meshes (a twin's display, a prim a pixel) spent 31 s of its first
+    // frame making and committing them.
+    gpu::CommandBatch recorded(device);
 
     // Points.
     if (in.devicePositions != nullptr) {
         auto positions = deviceBuffer(device, mesh.points, 16, "mesh.positions");
         if (!positions) return std::move(positions).error();
         mesh.positions = std::move(*positions);
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         batch.encoder()->copyBuffer(mesh.positions.rhi(), 0, in.devicePositions->rhi(), 0, uint64_t{mesh.points} * 16);
         batch.markDirty();
-        ATHENEA_TRY(batch.submit(true));
     } else {
         const uint64_t words = std::max<uint64_t>((in.points.bytes.size() + 3) / 4, 1);
         auto source = deviceBuffer(device, words, 4, "mesh.points.words");
@@ -94,14 +99,13 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
         auto positions = deviceBuffer(device, mesh.points, 16, "mesh.positions");
         if (!positions) return std::move(positions).error();
         mesh.positions = std::move(*positions);
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         points_.dispatch(batch, {mesh.points, 1, 1}, [&](rhi::ShaderCursor cursor) {
             cursor["words"].setBinding(source->rhi());
             cursor["positions"].setBinding(mesh.positions.rhi());
             cursor["params"]["count"].setData(mesh.points);
             cursor["params"]["half"].setData(uint32_t{in.points.half ? 1u : 0u});
         });
-        ATHENEA_TRY(batch.submit(true));
     }
 
     // Topology: holes, counts, starts, triangles.
@@ -140,7 +144,7 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
         p["flip"].setData(uint32_t{in.leftHanded ? 1u : 0u});
     };
     if (mesh.faces > 0) {
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         // Nothing writes a zero here: meshHoles marks hole faces with a 1 and
         // leaves every other face alone, so without this the flags start as
         // whatever the device last left in that memory. Metal handed back
@@ -199,7 +203,7 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
     mesh.triangleCorners = std::move(*triangleCorners);
     mesh.triangleFaces = std::move(*triangleFaces);
     if (mesh.triangles > 0) {
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         triangulate_.dispatch(batch, {mesh.faces, 1, 1}, [&](rhi::ShaderCursor cursor) {
             cursor["faceVertexIndices"].setBinding(indices->rhi());
             cursor["faceStarts"].setBinding(faceStarts->rhi());
@@ -210,7 +214,6 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
             cursor["triangleFaces"].setBinding(mesh.triangleFaces.rhi());
             topologyParams(cursor["params"]);
         });
-        ATHENEA_TRY(batch.submit(true));
     }
 
     // GeomSubsets: faces to subsets, then triangles to their faces' subsets
@@ -233,7 +236,7 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
         if (!faceSubsets) return std::move(faceSubsets).error();
         auto triangleSubsets = deviceBuffer(device, mesh.triangles, 4, "mesh.triangleSubsets");
         if (!triangleSubsets) return std::move(triangleSubsets).error();
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         subsetClear_.dispatch(batch, {mesh.faces, 1, 1}, [&](rhi::ShaderCursor cursor) {
             cursor["cleared"].setBinding(faceSubsets->rhi());
             cursor["params"]["count"].setData(mesh.faces);
@@ -254,7 +257,6 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
             cursor["triangleSubsets"].setBinding(triangleSubsets->rhi());
             cursor["params"]["count"].setData(mesh.triangles);
         });
-        ATHENEA_TRY(batch.submit(true));
         mesh.subsets = static_cast<uint32_t>(in.subsets.size());
         mesh.triangleSubsets = std::move(*triangleSubsets);
     }
@@ -273,10 +275,9 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
             auto values = deviceBuffer(device, p.deviceCount, 16, "mesh.primvar");
             if (!values) return std::move(values).error();
             primvar.values = std::move(*values);
-            gpu::CommandBatch batch(device);
+            gpu::CommandBatch& batch = recorded;
             batch.encoder()->copyBuffer(primvar.values.rhi(), 0, p.deviceValues->rhi(), 0, uint64_t{p.deviceCount} * 16);
             batch.markDirty();
-            ATHENEA_TRY(batch.submit(true));
             authoredNormals = authoredNormals || p.name == "normals";
             mesh.primvars.push_back(std::move(primvar));
             continue;
@@ -300,7 +301,7 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
         auto values = deviceBuffer(device, count, 16, "mesh.primvar");
         if (!values) return std::move(values).error();
         primvar.values = std::move(*values);
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         expand_.dispatch(batch, {count, 1, 1}, [&](rhi::ShaderCursor cursor) {
             cursor["words"].setBinding(source->rhi());
             cursor["indices"].setBinding(primvarIndices->rhi());
@@ -312,7 +313,6 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
             q["indexed"].setData(uint32_t{p.indices.empty() ? 0u : 1u});
             q["values"].setData(static_cast<uint32_t>(elements));
         });
-        ATHENEA_TRY(batch.submit(true));
         authoredNormals = authoredNormals || p.name == "normals";
         mesh.primvars.push_back(std::move(primvar));
     }
@@ -344,7 +344,7 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
             p["corners"].setData(mesh.corners);
             p["flip"].setData(uint32_t{in.leftHanded ? 1u : 0u});
         };
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         cornerKeys_.dispatch(batch, {mesh.corners, 1, 1}, [&](rhi::ShaderCursor cursor) {
             cursor["faceStarts"].setBinding(faceStarts->rhi());
             cursor["faceVertexIndices"].setBinding(indices->rhi());
@@ -375,7 +375,6 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
             cursor["normals"].setBinding(normals->rhi());
             normalParams(cursor["params"]);
         });
-        ATHENEA_TRY(batch.submit(true));
         GpuPrimvar primvar;
         primvar.name = "normals";
         primvar.interpolation = Interpolation::Vertex;
@@ -398,7 +397,7 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
             cursor["params"]["chunkSize"].setData(kChunk);
             cursor["params"]["chunkCount"].setData(chunks);
         };
-        gpu::CommandBatch batch(device);
+        gpu::CommandBatch& batch = recorded;
         boundsChunks_.dispatch(batch, {chunks, 1, 1}, [&](rhi::ShaderCursor cursor) {
             cursor["positions"].setBinding(mesh.positions.rhi());
             cursor["extents"].setBinding(extents->rhi());
@@ -415,6 +414,7 @@ Result<GpuMesh> MeshBuilder::build(const MeshInput& in) {
         mesh.bounds.min = {extent[0], extent[1], extent[2]};
         mesh.bounds.max = {extent[4], extent[5], extent[6]};
     }
+    ATHENEA_TRY(recorded.submit());
     log::debug("{}: {} points, {} faces, {} triangles", mesh.source, mesh.points, mesh.faces, mesh.triangles);
     return mesh;
 }

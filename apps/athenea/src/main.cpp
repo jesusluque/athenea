@@ -65,6 +65,7 @@ int main(int argc, char** argv) {
     athenea::cli::addVdb2Splat(app);
     athenea::cli::addFlatten(app);
     athenea::cli::addStream(app);
+    athenea::cli::addTwin(app);
     athenea::cli::addVideo(app);
     athenea::cli::addLightmap(app);
     athenea::cli::addVisibility(app);

@@ -317,6 +317,17 @@ elseif(ATHENEA_FETCH_CODECS)
     message(STATUS "libwebp: built from source (1.5.0)")
 endif()
 
+# QuickJS runs the logic a flexo digital twin carries in its USD (modules/twin).
+# Only its library: the interpreter's own programs and tests are left unbuilt.
+FetchContent_Declare(quickjs
+    GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
+    GIT_TAG        v0.18.0
+    GIT_SHALLOW    TRUE
+    EXCLUDE_FROM_ALL
+    SYSTEM)
+set(QJS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(quickjs)
+
 # tinyexr writes the renders. Its own miniz, compiled here, so EXR's zip
 # compression needs nothing from the system.
 FetchContent_Declare(tinyexr

@@ -23,6 +23,7 @@
 #include <random>
 
 #include "athenea/core/Hash.h"
+#include "athenea/core/PhaseTime.h"
 #include "athenea/core/Platform.h"
 #include "athenea/gpu/CommandBatch.h"
 #include "athenea/gpu/Device.h"
@@ -33,9 +34,17 @@
 #include "athenea/render/Camera.h"
 #include "athenea/technique/Denoiser.h"
 #include "athenea/technique/DisplayTransform.h"
+#include "athenea/twin/Apply.h"
 #include "athenea/usd/Export.h"
 
 namespace athenea::mcp {
+
+/// A twin's frame onto the stage (below, with the twins' tools).
+void showTwin(Session& session, const std::string& id);
+
+/// The twins' clock on (defined with the twin tools below): `render` may ask for it first.
+nlohmann::json twinStep(Session& session, const nlohmann::json& args);
+
 namespace {
 
 using nlohmann::json;
@@ -92,6 +101,28 @@ void applySettings(Session& session, const json& args) {
         (void)r.setDefaultLights(args["defaultLights"].get<bool>());
     }
     if (args.contains("motionBuckets")) r.setMotionBuckets(args["motionBuckets"].get<uint32_t>());
+    // The stage's lights dimmed or brightened: the domes, and the rest.
+    if (args.contains("skyIntensity") || args.contains("lightScale")) {
+        session.skyIntensity = args.value("skyIntensity", session.skyIntensity);
+        session.lightScale = args.value("lightScale", session.lightScale);
+        (void)r.scaleLights(session.skyIntensity, session.lightScale);
+    }
+    // What the twins' emissive effects write, times this: the frames again.
+    if (args.contains("emissionScale") && args["emissionScale"].get<double>() != session.emissionScale) {
+        session.emissionScale = args["emissionScale"].get<double>();
+        for (const auto& [id, object] : session.twins.objects) {
+            showTwin(session, id);
+        }
+    }
+    // The raster mesh layer's own settings, as `athenea stage` takes them.
+    if (args.contains("meshAntialias")) r.setMeshAntialias(args["meshAntialias"].get<uint32_t>());
+    if (args.contains("meshLightSamples")) r.setMeshLightSamples(args["meshLightSamples"].get<uint32_t>());
+    if (args.contains("screenSpaceReflections")) {
+        r.setScreenSpaceReflections(args["screenSpaceReflections"].get<bool>());
+    }
+    if (args.contains("screenSpaceRefraction")) {
+        r.setScreenSpaceRefraction(args["screenSpaceRefraction"].get<bool>());
+    }
     if (args.contains("cloudShadows")) r.setCloudShadows(args["cloudShadows"].get<bool>());
     if (args.contains("cloudShadowTexels")) r.setCloudShadowResolution(args["cloudShadowTexels"].get<uint32_t>());
     if (args.contains("cloudShadowTerms")) r.setCloudShadowTerms(args["cloudShadowTerms"].get<uint32_t>());
@@ -352,6 +383,14 @@ json deviceInfo(Session& session, const json& args) {
 
 json renderTool(Session& session, const json& args) {
     if (auto ready = ensureStage(session, args); !ready) return textAnswer(errorText(ready.error()), true);
+    // The twins' clock on first, in the same call: a player's frame is one request.
+    if (args.contains("twinFrames") || args.contains("twinSeconds")) {
+        json step = json::object();
+        if (args.contains("twinFrames")) step["frames"] = args["twinFrames"];
+        if (args.contains("twinSeconds")) step["seconds"] = args["twinSeconds"];
+        const json stepped = twinStep(session, step);
+        if (stepped.value("isError", false)) return stepped;
+    }
     applySettings(session, args);
     usd::StageRenderer& renderer = *session.renderer;
     const InFlightPause waitsForItsFrame(renderer);
@@ -1334,6 +1373,245 @@ json subscriptionStatus(Session& session, const json& args) {
     return textAnswer(subscriptionStats(session).dump());
 }
 
+// ---- flexo's digital twins (modules/twin): kami's tools, on the stage this session draws
+
+/// The twin's frame set on the stage that is open, where that stage is the
+/// twin's own package: the next `render` shows it.
+void showTwin(Session& session, const std::string& id) {
+    auto found = session.twins.objects.find(id);
+    if (found == session.twins.objects.end() || !session.open() || !session.twins.host) {
+        return;
+    }
+    twin::Player::Object& object = found->second;
+    if (object.at.empty() && std::filesystem::path(object.twin.file) != session.stage) {
+        return;
+    }
+    const PhaseTime phase("twin.show");
+    auto frame = session.twins.host->call("frame", json{{"object", id}, {"light", true}}.dump());
+    if (frame) {
+        (void)twin::applyFrame(object.twin, *frame, *session.renderer, &object.shown, object.at, session.emissionScale);
+    }
+}
+
+/// The stage of the twins drawn together: each package referenced under
+/// /World/t_<id> at its place, its Env switched off where it was asked to be.
+Result<void> stageTwins(Session& session) {
+    // A new file each time: OpenUSD keeps a layer it has open by its path, and
+    // the stage being replaced still holds the last one -- written over, the
+    // new stage opened the old twins (a second twin never appeared).
+    static uint32_t made = 0;
+    std::error_code ignored;
+    if (!session.twinStage.empty()) {
+        std::filesystem::remove(session.twinStage, ignored);
+    }
+    session.twinStage = std::filesystem::temp_directory_path() /
+                        ("athenea-twins-" + std::to_string(platform::processId()) + "-" + std::to_string(++made) +
+                         ".usda");
+    {
+        std::ofstream out(session.twinStage);
+        out << "#usda 1.0\n(\n    upAxis = \"Z\"\n    metersPerUnit = 1\n    defaultPrim = \"World\"\n)\n"
+               "def Xform \"World\"\n{\n";
+        for (const Session::PlacedTwin& t : session.placedTwins) {
+            out << "    def Xform \"t_" << t.id << "\" (\n        references = @"
+                << std::filesystem::absolute(t.package).generic_string() << "@\n    )\n    {\n"
+                << "        double3 xformOp:translate = (" << t.position[0] << ", " << t.position[1] << ", "
+                << t.position[2] << ")\n        float xformOp:rotateZ = " << t.yaw << "\n"
+                << "        uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateZ\"]\n";
+            if (!t.env) {
+                out << "        over \"Env\" (\n            active = false\n        )\n        {\n        }\n";
+            }
+            out << "    }\n";
+        }
+        out << "}\n";
+        if (!out) {
+            return Error::make(ErrorCode::IoFailure, "cannot write {}", session.twinStage.string());
+        }
+    }
+    auto opened = usd::StageRenderer::open(session.twinStage);
+    if (!opened) return std::move(opened).error();
+    session.renderer = std::move(*opened);
+    session.stage = session.twinStage;
+    for (const Session::PlacedTwin& t : session.placedTwins) {
+        twin::Player::Object& object = session.twins.objects.at(t.id);
+        object.at = "/World/t_" + t.id;
+        object.shown = {};
+        showTwin(session, t.id);
+    }
+    return ok();
+}
+
+json twinOpen(Session& session, const json& args) {
+    const std::string package = args.value("package", std::string{});
+    if (package.empty()) {
+        return textAnswer("twin_open wants 'package': a flexo package's root layer, <id>.usda.", true);
+    }
+    auto frame = session.twins.open(package, args.value("physics", std::string("auto")));
+    if (!frame) return textAnswer(errorText(frame.error()), true);
+    const std::string id = session.twins.last;
+    std::string camera;
+    if (args.value("show", true)) {
+        Session::PlacedTwin placed;
+        placed.id = id;
+        placed.package = package;
+        const bool where = args.contains("position") || args.contains("yaw") || args.contains("env");
+        if (args.contains("position") && args["position"].is_array() && args["position"].size() == 3) {
+            for (size_t k = 0; k < 3; ++k) placed.position[k] = args["position"][k].get<double>();
+        }
+        placed.yaw = args.value("yaw", 0.0);
+        // The first twin brings its floor, lights and camera; the ones after it stand on those.
+        placed.env = args.value("env", session.placedTwins.empty());
+        session.placedTwins.push_back(placed);
+        if (session.placedTwins.size() == 1 && !where) {
+            // One twin where its package put it: the package is the stage.
+            auto opened = usd::StageRenderer::open(package);
+            if (!opened) return textAnswer(errorText(opened.error()), true);
+            session.renderer = std::move(*opened);
+            session.stage = package;
+            session.twins.objects.at(id).shown = {};
+            showTwin(session, id);
+        } else {
+            if (auto staged = stageTwins(session); !staged) return textAnswer(errorText(staged.error()), true);
+        }
+        // A camera the stage has: the first under the Env of a twin that brought one, else the stage's first.
+        const std::vector<std::string> cameras = session.renderer->cameras();
+        for (const Session::PlacedTwin& t : session.placedTwins) {
+            if (!t.env || !camera.empty()) continue;
+            const twin::Player::Object& placedObject = session.twins.objects.at(t.id);
+            const std::string env = (placedObject.at.empty() ? placedObject.twin.root : placedObject.at) + "/Env/";
+            for (const std::string& path : cameras) {
+                if (path.rfind(env, 0) == 0) {
+                    camera = path;
+                    break;
+                }
+            }
+        }
+        if (camera.empty() && !cameras.empty()) {
+            camera = cameras.front();
+        }
+    }
+    auto described = session.twins.host->call("tool", json{{"object", id}, {"name", "list_controls"}}.dump());
+    auto manifest = session.twins.host->call("manifest", json{{"object", id}}.dump());
+    json out{{"object", id}, {"frame", json::parse(*frame, nullptr, false)}};
+    if (described) out["controls"] = json::parse(*described, nullptr, false).value("controls", json::array());
+    if (manifest) {
+        json names = json::array();
+        for (const auto& tool : json::parse(*manifest, nullptr, false).value("tools", json::array())) {
+            names.push_back(tool.value("name", std::string{}));
+        }
+        out["tools"] = std::move(names);
+    }
+    const twin::Player::Object& object = session.twins.objects.at(id);
+    out["physics"] = object.physics ? "dynamic: " + object.physics->description() : std::string("kinematic");
+    out["camera"] = camera;
+    out["stage"] = session.stage.string();
+    out["root"] = object.at.empty() ? object.twin.root : object.at;
+    return textAnswer(out.dump());
+}
+
+/// One call through to the twins' host, and the stage brought up to date.
+json twinDoor(Session& session, const std::string& method, const json& arguments, bool moves) {
+    if (!session.twins.host) {
+        return textAnswer("no twin is open: call twin_open with a package.", true);
+    }
+    std::optional<PhaseTime> calling;
+    calling.emplace("twin.call");
+    auto result = session.twins.host->call(method, arguments.dump());
+    calling.reset();
+    if (!result) return textAnswer(errorText(result.error()), true);
+    if (moves) {
+        // One clock: every twin moved.
+        for (const auto& [id, object] : session.twins.objects) {
+            showTwin(session, id);
+        }
+    }
+    return textAnswer(*result);
+}
+
+json twinCall(Session& session, const json& args) {
+    const std::string name = args.value("name", std::string{});
+    if (name.empty()) {
+        return textAnswer("twin_call wants 'name': one of the twin's tools (twin_open lists them), or advance, "
+                          "run_script, type_keys, get_state, reset, describe, list_controls, toggle_on, toggle_off, "
+                          "open, close, fill, empty.", true);
+    }
+    json call{{"name", name}, {"arguments", args.value("arguments", json::object())}};
+    if (args.contains("object")) call["object"] = args["object"];
+    const bool reads = name == "get_state" || name == "describe" || name == "list_controls";
+    return twinDoor(session, "tool", call, !reads);
+}
+
+json twinOperate(Session& session, const json& args) { return twinDoor(session, "operate", args, true); }
+/// twin_sound: the sources as the twin evaluates them, each with where it stands in the world of the stage drawn.
+json twinSound(Session& session, const json& args) {
+    if (!session.twins.host) {
+        return textAnswer("no twin is open: call twin_open with a package.", true);
+    }
+    auto result = session.twins.host->call("sound", args.dump());
+    if (!result) return textAnswer(errorText(result.error()), true);
+    json out = json::parse(*result, nullptr, false);
+    const auto found = session.twins.objects.find(out.value("object", std::string{}));
+    if (found != session.twins.objects.end() && out.contains("sources")) {
+        const twin::Player::Object& object = found->second;
+        const std::string root = object.at.empty() ? object.twin.root : object.at;
+        const bool drawn = session.open() &&
+                           (!object.at.empty() || std::filesystem::path(object.twin.file) == session.stage);
+        for (json& source : out["sources"]) {
+            const std::string prim = source.contains("pos") && source["pos"].is_string()
+                                         ? root + "/" + source["pos"].get<std::string>() : root;
+            if (drawn) {
+                if (auto where = session.renderer->primWorldPosition(prim); where) {
+                    source["pos_world"] = {(*where)[0], (*where)[1], (*where)[2]};
+                    continue;
+                }
+                if (auto where = session.renderer->primWorldPosition(root); where) {
+                    source["pos_world"] = {(*where)[0], (*where)[1], (*where)[2]};
+                }
+            }
+        }
+    }
+    return textAnswer(out.dump());
+}
+
+json twinSchedule(Session& session, const json& args) { return twinDoor(session, "schedule", args, false); }
+json twinStep(Session& session, const json& args) { return twinDoor(session, "step", args, true); }
+json twinFrame(Session& session, const json& args) { return twinDoor(session, "frame", args, false); }
+json twinList(Session& session, const json&) { return twinDoor(session, "list_objects", json::object(), false); }
+json twinPorts(Session& session, const json& args) { return twinDoor(session, "twin_ports", args, false); }
+json twinConnect(Session& session, const json& args) { return twinDoor(session, "twin_connect", args, false); }
+json twinDisconnect(Session& session, const json& args) { return twinDoor(session, "twin_disconnect", args, false); }
+json twinLinks(Session& session, const json&) { return twinDoor(session, "twin_links", json::object(), false); }
+
+/// A twin out of the world, and out of what is drawn: the twins left are
+/// staged again without it; the last one closed leaves no stage open.
+json twinClose(Session& session, const json& args) {
+    if (!session.twins.host) {
+        return textAnswer("no twin is open: call twin_open with a package.", true);
+    }
+    auto closed = session.twins.close(args.value("object", std::string{}));
+    if (!closed) return textAnswer(errorText(closed.error()), true);
+    json out = json::parse(*closed, nullptr, false);
+    const std::string gone = out.is_object() ? out.value("closed", std::string{}) : std::string{};
+    const size_t before = session.placedTwins.size();
+    std::erase_if(session.placedTwins, [&](const Session::PlacedTwin& t) { return t.id == gone; });
+    if (session.placedTwins.size() != before) {
+        if (session.placedTwins.empty()) {
+            session.renderer.reset();
+            session.stage.clear();
+        } else {
+            // The floor, lights and camera were the first twin's: the first left brings its own.
+            if (std::none_of(session.placedTwins.begin(), session.placedTwins.end(),
+                             [](const Session::PlacedTwin& t) { return t.env; })) {
+                session.placedTwins.front().env = true;
+            }
+            if (auto staged = stageTwins(session); !staged) return textAnswer(errorText(staged.error()), true);
+        }
+    }
+    if (out.is_object()) out["stage"] = session.stage.string();
+    return textAnswer(out.dump());
+}
+
+// ---- end of the twins' tools
+
 json textAnswer(std::string text, bool isError) {
     json answer{{"content", json::array({json{{"type", "text"}, {"text", std::move(text)}}})}};
     if (isError) {
@@ -1433,6 +1711,23 @@ const std::vector<ToolEntry>& toolTable() {
                      {"denoise", field("boolean", "rt: denoise once the total is reached (OIDN)")},
                      {"defaultLights", field("boolean", "a dome and a sun for a stage that carries no light")},
                      {"motionBuckets", field("integer", "rt: shutter slices")},
+                     {"skyIntensity", field("number", "every dome's intensity times this (1 is the stage's own); "
+                                                      "remembered")},
+                     {"lightScale", field("number", "every other light's intensity times this; a light a twin's "
+                                                    "effect drives keeps the twin's value")},
+                     {"emissionScale", field("number", "what the open twins' emissive effects write (screens and lamps, in "
+                                                       "cd/m2), times this; remembered. Emission a material carries "
+                                                       "of its own is not scaled")},
+                     {"twinFrames", field("integer", "move the open twins' clock on by this many frames before "
+                                                     "drawing (twin_step in the same call)")},
+                     {"twinSeconds", field("number", "or by this many seconds")},
+                     {"meshAntialias", field("integer", "raster: samples a pixel the mesh layer's edges are resolved "
+                                                        "from: 0 (one sample), 4, 8 or 16, as `athenea stage "
+                                                        "--mesh-antialias`")},
+                     {"meshLightSamples", field("integer", "raster: samples a light on a mesh, as `athenea stage "
+                                                           "--mesh-light-samples`")},
+                     {"screenSpaceReflections", field("boolean", "raster: meshes reflect what the frame holds")},
+                     {"screenSpaceRefraction", field("boolean", "raster: glass bends what the frame holds behind it")},
                      {"shutter", json{{"type", "array"}, {"items", {{"type", "number"}}},
                                       {"description", "[open, close] in frames: what a cloud's motion blur is "
                                                       "integrated over (0.5 is a 180 degree shutter)"}}},
@@ -1440,6 +1735,103 @@ const std::vector<ToolEntry>& toolTable() {
                      {"refine", field("integer", "subdivision levels")},
                      {"visibility", field("string", "how meshes are found: automatic | raster | rays | bvh")}}),
              renderTool});
+        // Flexo's digital twins, as kami's player offers them.
+        tools.push_back({"twin_open",
+                         "Open a flexo digital twin (a package's <id>.usda): its logic runs as its USD carries it, "
+                         "its bodies under MuJoCo where its rig allows. Opens the package as the stage that "
+                         "'render' draws, and answers with its controls, its tools' names and its camera. Several "
+                         "twins share one world and one clock.",
+                         object({{"package", field("string", "path to the package's root layer, <id>.usda")},
+                                 {"physics", field("string", "auto (default) | dynamic | kinematic")},
+                                 {"show", field("boolean", "false keeps the stage that is open instead of opening "
+                                                           "the package")},
+                                 {"position", json{{"type", "array"}, {"items", {{"type", "number"}}},
+                                                   {"description", "where the twin stands, metres (x y z, Z up); "
+                                                                   "given, or with a second twin, the stage drawn is "
+                                                                   "one of every twin opened, each at its place"}}},
+                                 {"yaw", field("number", "degrees it is turned about +Z")},
+                                 {"env", field("boolean", "whether it brings its own floor, lights and camera; by "
+                                                          "default the first twin does and the others do not")}},
+                                {"package"}),
+                         twinOpen});
+        tools.push_back({"twin_call",
+                         "Call one of a twin's tools: a control's own (press_<id>, toggle_<id>, set_<id>), advance "
+                         "{seconds}, run_script {script, settle, duration}, type_keys {keys}, get_state {names, "
+                         "effects}, reset, describe {lang}, list_controls, or a compatibility action (toggle_on, "
+                         "toggle_off, open {openness}, close, fill {liquid}, empty). The clock moves only with "
+                         "these calls; the stage 'render' draws follows.",
+                         object({{"name", field("string", "the tool")},
+                                 {"arguments", json{{"type", "object"}, {"description", "its arguments"}}},
+                                 {"object", field("string", "which twin; the last opened by default")}},
+                                {"name"}),
+                         twinCall});
+        tools.push_back({"twin_operate",
+                         "Operate a twin's control by id: press, set, toggle or release.",
+                         object({{"control", field("string", "the control's id")},
+                                 {"action", field("string", "press | set | toggle | release; by the control's kind "
+                                                            "when omitted")},
+                                 {"value", field("number", "set: the value, in the control's units")},
+                                 {"over", field("number", "set: seconds the move takes")},
+                                 {"on", field("boolean", "toggle: which end")},
+                                 {"hold_seconds", field("number", "press: how long")},
+                                 {"settle", field("number", "seconds the clock runs on after it, 0.5")},
+                                 {"object", field("string", "which twin")}},
+                                {"control"}),
+                         twinOperate});
+        tools.push_back({"twin_sound",
+                         "A twin's declared sound (twin:sound, flexo SPEC 9a, sound_api 0) at the clock's time now: "
+                         "each source with wave, freq (Hz), level_db (SPL at 1 m) and on evaluated over the twin's "
+                         "states, its env, partials, sample and sample_hz where declared, its pos (the prim it is "
+                         "attached to, relative to the twin's root) and pos_world (where that prim stands in the "
+                         "stage drawn, the body's pose included; the twin's root where it has none). A twin that "
+                         "declares no sound answers with no sources. Read only.",
+                         object({{"object", field("string", "which twin")},
+                                 {"declaration", json{{"description", "a twin:sound declaration of the caller's "
+                                                                      "({sound_api, sources}, an object or its JSON) "
+                                                                      "to evaluate over this twin's states in place "
+                                                                      "of the package's own"}}}}),
+                         twinSound});
+        tools.push_back({"twin_schedule",
+                         "Start a twin's actions now and return at once, the clock where it was: the controls move as "
+                         "the clock is then moved (twin_step, or render's twinSeconds), frame by frame. Takes a "
+                         "'script' of actions, or a tool's 'name' and 'arguments' as twin_call does (a control's own, "
+                         "type_keys, run_script). Answers {t, end, seconds, settle, settled, actions}: 'end' is the clock's time at "
+                         "which the last action is over, and 'settled' that time plus 'settle' (the arguments', else the "
+                         "tool's own: 0.5 s, 1 s for run_script) -- where twin_call would have left the clock.",
+                         object({{"script", field("string", "actions: press, set ... over, toggle, type, wait ...")},
+                                 {"name", field("string", "or a tool: press_<id>, toggle_<id>, set_<id>, type_keys")},
+                                 {"arguments", json{{"type", "object"}, {"description", "that tool's arguments"}}},
+                                 {"settle", field("number", "seconds twin_call would run on after the actions")},
+                                 {"object", field("string", "which twin")}}),
+                         twinSchedule});
+        tools.push_back({"twin_step",
+                         "Move the twins' clock on with no report: one frame by default, or 'frames', or 'seconds'. "
+                         "Answers {t, frame}; the stage 'render' draws follows. What a player calls every frame "
+                         "between the calls that operate a control.",
+                         object({{"frames", field("integer", "frames of the twins' clock (twin:fps, 30 a second)")},
+                                 {"seconds", field("number", "or seconds, rounded to frames")}}),
+                         twinStep});
+        tools.push_back({"twin_frame",
+                         "What a twin shows now, as numbers: states, controls, effects by name, joint values "
+                         "(degrees or millimetres), each body's pose (4 x 4, row-major, column vectors, before the "
+                         "body's rest transform), and the arrays its cables and drawn lines follow.",
+                         object({{"object", field("string", "which twin")}}), twinFrame});
+        tools.push_back({"twin_list", "The twins open in this session, and the selected one.", object({}), twinList});
+        tools.push_back({"twin_ports", "The ports of the open twins, and their links.",
+                         object({{"object", field("string", "one twin only")}}), twinPorts});
+        tools.push_back({"twin_connect", "Link an out-port to an in-port of the same kind: \"<id>.<port>\".",
+                         object({{"from", field("string", "<id>.<out port>")}, {"to", field("string", "<id>.<in port>")}},
+                                {"from", "to"}),
+                         twinConnect});
+        tools.push_back({"twin_disconnect", "Unlink an in-port.",
+                         object({{"to", field("string", "<id>.<in port>")}}, {"to"}), twinDisconnect});
+        tools.push_back({"twin_links", "The links between the open twins.", object({}), twinLinks});
+        tools.push_back({"twin_close",
+                         "Take a twin out of the world: its links go with it, its physics is freed, and the twins "
+                         "left are drawn without it (the last one closed leaves no stage open). The clock goes on "
+                         "for the rest; a world left empty starts again at 0.",
+                         object({{"object", field("string", "which twin; the selected one by default")}}), twinClose});
+        // End of the twins' tools.
         tools.push_back({"pick", "What the last frame drew at a pixel: the prim, and which instance of it.",
                          object({{"x", field("integer", "from the left")}, {"y", field("integer", "from the top")}},
                                 {"x", "y"}),

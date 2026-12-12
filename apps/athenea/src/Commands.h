@@ -62,6 +62,7 @@ void addSplatTransfer(CLI::App& app);
 void addLights(CLI::App& app);
 void addLive(CLI::App& app);
 void addStream(CLI::App& app);
+void addTwin(CLI::App& app);
 void addVideo(CLI::App& app);
 void addAthzCensus(CLI::App& app);
 void addAthzCompare(CLI::App& app);
