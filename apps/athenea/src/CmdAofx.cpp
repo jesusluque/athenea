@@ -105,20 +105,20 @@ void addAofx(CLI::App& app) {
         // The handshake, first: the ABI this program speaks and the tag its
         // toolchain wrote, which is what a bundle must match to load here --
         // and what another program hosting the same bundles prints beside it.
-        std::printf("host: AOFX ABI %d, %s\n", aofx::kAbiVersion, aofx::buildTag());
-        std::printf("capabilities:");
+        out("host: AOFX ABI %d, %s\n", aofx::kAbiVersion, aofx::buildTag());
+        out("capabilities:");
         for (const std::string& name : aofx_host::capabilities().names()) {
-            std::printf(" %s", name.c_str());
+            out(" %s", name.c_str());
         }
-        std::printf("\n");
-        std::printf("search path:\n");
+        out("\n");
+        out("search path:\n");
         for (const auto& path : registry.searchPaths()) {
-            std::printf("  %s\n", path.string().c_str());
+            out("  %s\n", path.string().c_str());
         }
         for (const auto& report : registry.reports()) {
-            std::printf("%s %s\n", report.loaded ? "loaded " : "refused", report.path.string().c_str());
+            out("%s %s\n", report.loaded ? "loaded " : "refused", report.path.string().c_str());
             if (!report.loaded) {
-                std::printf("    %s\n", report.reason.c_str());
+                out("    %s\n", report.reason.c_str());
             }
             for (const std::string& id : report.effects) {
                 const auto found = registry.descriptions().find(id);
@@ -126,25 +126,25 @@ void addAofx(CLI::App& app) {
                     continue;
                 }
                 const aofx::EffectDesc& desc = found->second;
-                std::printf("    %s  \"%s\" (%s)\n", desc.identifier.c_str(), desc.label.c_str(),
+                out("    %s  \"%s\" (%s)\n", desc.identifier.c_str(), desc.label.c_str(),
                             desc.grouping.c_str());
                 for (const aofx::ClipDesc& clip : desc.inputs) {
                     if (!clip.hostWired) {
-                        std::printf("      input %s%s\n", clip.name.c_str(), clip.optional ? " (optional)" : "");
+                        out("      input %s%s\n", clip.name.c_str(), clip.optional ? " (optional)" : "");
                     }
                 }
                 for (const aofx::ParamDesc& param : desc.params) {
-                    std::printf("      param %s: %s", param.name.c_str(), typeName(param.type));
+                    out("      param %s: %s", param.name.c_str(), typeName(param.type));
                     if (param.dimension > 1) {
-                        std::printf("[%d]", param.dimension);
+                        out("[%d]", param.dimension);
                     }
                     if (!param.defaults.empty()) {
-                        std::printf(" =");
+                        out(" =");
                         for (double v : param.defaults) {
-                            std::printf(" %g", v);
+                            out(" %g", v);
                         }
                     }
-                    std::printf("\n");
+                    out("\n");
                 }
             }
         }
@@ -258,7 +258,7 @@ void addAofx(CLI::App& app) {
         if (auto written = io::writeExr(run->output, width, height, rgba, {}, false); !written) {
             cli::fail(written.error());
         }
-        std::printf("%s: wrote %s (%ux%u)\n", run->effect.c_str(), run->output.c_str(), width, height);
+        cli::out("%s: wrote %s (%ux%u)\n", run->effect.c_str(), run->output.c_str(), width, height);
     });
 }
 

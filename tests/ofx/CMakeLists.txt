@@ -41,3 +41,21 @@ athenea_set_target_defaults(athenea_ofx_host)
 # HostSupport's headers do not hold to this project's warnings.
 target_compile_options(athenea_ofx_host PRIVATE "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-old-style-cast;-Wno-shadow;-Wno-overloaded-virtual;-Wno-unused-parameter>")
 add_dependencies(athenea_ofx_host athenea_ofx)
+
+# The node against `athenea stage` through the same stage camera: rasterised
+# and path traced (the path tracer's frames hold the same paths, from the same
+# seeds, so they agree as closely as the raster's).
+if(TARGET athenea)
+    foreach(_technique raster rt)
+        add_test(NAME ofx_node_against_stage_${_technique}
+                 COMMAND ${CMAKE_COMMAND}
+                         -DHOST=$<TARGET_FILE:athenea_ofx_host> -DBUNDLE_DIR=${CMAKE_BINARY_DIR}/ofx
+                         -DATHENEA=$<TARGET_FILE:athenea> -DSTAGE=${CMAKE_CURRENT_SOURCE_DIR}/lit_square.usda
+                         -DCAMERA=/World/Camera -DTECHNIQUE=${_technique} -DPATHS=16
+                         -DOUT=${CMAKE_CURRENT_BINARY_DIR}/against_stage -DMAX_P99=2
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/OfxAgainstStage.cmake)
+        set_tests_properties(ofx_node_against_stage_${_technique} PROPERTIES
+                             ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}" LABELS "gpu;ofx"
+                             TIMEOUT 1800)
+    endforeach()
+endif()

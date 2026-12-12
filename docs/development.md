@@ -866,7 +866,9 @@ read.
 ### 4.6 A CLI subcommand
 
 `apps/athenea/src/Cmd<Name>.cpp` with a `void add<Name>(CLI::App&)`, declared in
-`Commands.h` and called from `main.cpp`. Options are registered on the
+`Commands.h` and called from `main.cpp`; the file goes into the
+`athenea_commands` library (`apps/athenea/CMakeLists.txt`), which the
+`athenea` program is `main.cpp` over and `athenea-mcp` links too. Options are registered on the
 subcommand and read in its callback; an error is printed to stderr and the
 callback throws `CLI::RuntimeError(1)`. Then document it: an option that is
 not in [`operations.md`](operations.md) does not exist for whoever runs the
@@ -875,10 +877,12 @@ engine.
 A command prints through `cli::out` and `cli::err` (`Output.h`), printf's
 format, not `std::printf`: in the binary they are stdout and stderr, and run
 inside another program they go to that host's sink. `athenea mesh2splat`,
-`athenea flatten` and `athenea compare` are built into hdAthenea as well
-when `ATHENEA_HYDRA_COMMANDS` is on (the default for the Blender build):
-`Embedded.cpp` exports `athenea_embedded_abi()` (2), and
-`athenea_mesh2splat`, `athenea_flatten` and `athenea_compare`, each
+`athenea flatten`, `athenea compare`, `athenea neural-scene`, `athenea
+convert` and `athenea aofx` are built into hdAthenea as well when
+`ATHENEA_HYDRA_COMMANDS` is on (the default for the Blender build):
+`Embedded.cpp` exports `athenea_embedded_abi()` (3), and
+`athenea_mesh2splat`, `athenea_flatten`, `athenea_compare`,
+`athenea_neural_scene`, `athenea_convert` and `athenea_aofx`, each
 `(argc, argv, sink, user)`: the command's arguments without `athenea
 <command>`, its exit code back (2 when another command is already running,
 4 when it was stopped), its lines to `sink(error, text, user)`.
@@ -929,7 +933,7 @@ Nineteen binaries, one per area, all under `tests/`.
 | `athenea_volume_tests` | volumes |
 | `athenea_usd_tests` | the delegate end to end |
 | `athenea_storm_oracle_tests` | Storm as the geometry oracle; its own process and device, and `HDX_MSAA_SAMPLE_COUNT=1` |
-| `athenea_mcp_tests` | the JSON-RPC server and its tools; the bridge: handles by token, fences shared, frames read in place, and athenea-mcp started as a second process and fed and read |
+| `athenea_mcp_tests` | the JSON-RPC server and its tools; the bridge: handles by token, fences shared, frames read in place, and athenea-mcp started as a second process and fed and read; `[formats]`: a capture, a `.athc` and a `.aths` drawn as the stage or command they are made through |
 | `athenea_host_tests` | the plugin through `UsdImagingGLEngine`; **links no `athenea::usd` on purpose** |
 | `athenea_view_tests` | the viewer; label `display` |
 | `athenea_gpu_host_tests` | gpe adopting slang-rhi's device; label `gpe` |

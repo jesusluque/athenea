@@ -28,7 +28,7 @@ import sys
 
 import bpy
 
-from . import convert, export, look
+from . import convert, export, look, neural, importer
 
 # The OpenUSD hdAthenea is compiled against: Blender's (its libusd_ms, in its
 # own namespace). The target is Blender's development build, whose USD can
@@ -546,7 +546,7 @@ def _reference_cloud(stage, xform, file):
         print(f"athenea_hydra: {xform.GetPath()}: the cloud {path} is not there; not referenced")
         return
     at = xform.GetPath().AppendChild("cloud")
-    if path.endswith(".athc"):
+    if path.endswith((".athc", ".athz")):
         prim = stage.DefinePrim(at, "ParticleField3DGaussianSplat")
         prim.AddAppliedSchema("AtheneaStreamedAssetAPI")
         primvar = UsdGeom.PrimvarsAPI(prim).CreatePrimvar(
@@ -627,6 +627,8 @@ def register():
     convert.register()
     export.register()
     look.register()
+    neural.register()
+    importer.register()
     problem = usd_mismatch()
     if problem:
         # Registered all the same, so the panel can say it; nothing loads.
@@ -640,6 +642,8 @@ def register():
 def unregister():
     for panel in _panels():
         panel.COMPAT_ENGINES.discard(AtheneaHydraRenderEngine.bl_idname)
+    importer.unregister()
+    neural.unregister()
     look.unregister()
     export.unregister()
     convert.unregister()

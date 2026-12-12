@@ -908,7 +908,9 @@ un módulo que nadie puede leer.
 ### 4.6 Un subcomando
 
 `apps/athenea/src/Cmd<Nombre>.cpp` con un `void add<Nombre>(CLI::App&)`, declarado
-en `Commands.h` y llamado desde `main.cpp`. Las opciones se registran en el
+en `Commands.h` y llamado desde `main.cpp`; el fichero va a la librería
+`athenea_commands` (`apps/athenea/CMakeLists.txt`), sobre la que el programa
+`athenea` es `main.cpp` y que también enlaza `athenea-mcp`. Las opciones se registran en el
 subcomando y se leen en su callback; un error se imprime en stderr y el
 callback lanza `CLI::RuntimeError(1)`. Y luego se documenta: una opción que no
 esté en [`operations.es.md`](operations.es.md) no existe para quien ejecuta el
@@ -917,11 +919,12 @@ motor.
 Un comando imprime con `cli::out` y `cli::err` (`Output.h`), con el formato
 de printf, no con `std::printf`: en el binario son stdout y stderr, y
 ejecutado dentro de otro proceso van al sumidero de ese host. `athenea
-mesh2splat`, `athenea flatten` y `athenea compare` también se compilan dentro
-de hdAthenea cuando `ATHENEA_HYDRA_COMMANDS` está activo (lo está por
-defecto en la compilación para Blender): `Embedded.cpp` exporta
-`athenea_embedded_abi()` (2), y `athenea_mesh2splat`, `athenea_flatten` y
-`athenea_compare`, cada uno `(argc, argv, sink, user)`: los argumentos del
+mesh2splat`, `athenea flatten`, `athenea compare`, `athenea neural-scene`,
+`athenea convert` y `athenea aofx` también se compilan dentro de hdAthenea cuando
+`ATHENEA_HYDRA_COMMANDS` está activo (lo está por defecto en la compilación
+para Blender): `Embedded.cpp` exporta `athenea_embedded_abi()` (3), y
+`athenea_mesh2splat`, `athenea_flatten`, `athenea_compare`,
+`athenea_neural_scene`, `athenea_convert` y `athenea_aofx`, cada uno `(argc, argv, sink, user)`: los argumentos del
 comando sin `athenea <comando>`, que devuelve su código de salida (2 si ya
 hay otro comando en curso, 4 si se le paró) y manda sus líneas a
 `sink(error, text, user)`. `athenea_request_cancel()` pide desde cualquier
@@ -973,7 +976,7 @@ Diecinueve binarios, uno por área, todos bajo `tests/`.
 | `athenea_volume_tests` | volúmenes |
 | `athenea_usd_tests` | el delegate de punta a punta |
 | `athenea_storm_oracle_tests` | Storm como oráculo de geometría; su propio proceso y dispositivo, y `HDX_MSAA_SAMPLE_COUNT=1` |
-| `athenea_mcp_tests` | el servidor JSON-RPC y sus herramientas; el puente: handles por token, fences compartidos, frames leídos donde están, y athenea-mcp arrancado como segundo proceso, alimentado y leído |
+| `athenea_mcp_tests` | el servidor JSON-RPC y sus herramientas; el puente: handles por token, fences compartidos, frames leídos donde están, y athenea-mcp arrancado como segundo proceso, alimentado y leído; `[formats]`: una captura, un `.athc` y un `.aths` dibujados como la escena o el comando por el que se hacen |
 | `athenea_host_tests` | el plugin por `UsdImagingGLEngine`; **no enlaza `athenea::usd` a propósito** |
 | `athenea_view_tests` | el viewer; etiqueta `display` |
 | `athenea_gpu_host_tests` | gpe adoptando el dispositivo de slang-rhi; etiqueta `gpe` |

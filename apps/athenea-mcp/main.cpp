@@ -12,6 +12,7 @@
 #include <iostream>
 #include <string>
 
+#include "RunCommand.h"
 #include "athenea/mcp/Server.h"
 
 int main(int argc, char** argv) {
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
         }
     }
     athenea::mcp::Server server;
+    server.setCommandRunner(athenea::cli::runEmbedded);
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line.empty()) {
