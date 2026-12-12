@@ -7220,6 +7220,10 @@ four values a gaussian and a buffer of eight floats each -- **137 MB** for that
 bird -- none of which changes between instants. It is now rebuilt only when the
 cloud was uploaded.
 
+*Later* ("A rig's joints, packed on the device" below): the host does not
+interleave them at all. The two arrays go up as the file holds them and a
+kernel pairs and packs them, to 16 bytes a gaussian.
+
 Measured on the viewer, 400 frames playing at 1280x720:
 
 | | before | after |
@@ -7234,6 +7238,73 @@ The rasteriser is at 75 fps on 4.27 M skinned gaussians. The traced route
 improves in the median and not in its warm frame, so its remaining cost is
 elsewhere -- the proxies and the acceleration structure the posed cloud is
 traced through, which is the next thing to look at.
+
+## A rig's joints, packed on the device
+
+What R9 left was the interleave itself: on every upload of a skinned cloud the
+host walked `jointIndices` and `jointWeights` and wrote a `(joint, weight)`
+float pair for each influence -- a `std::vector` of **137 MB** for the
+sparrow's 4 269 858 gaussians, uploaded as 137 MB more and then packed to the
+gaussians validation kept by `keptOnly`. That is a CPU loop over data, which
+this codebase does not do, and twice the bytes the influences need.
+
+**The arrays go up as their bytes.** `Engine::carryCloud` hands the two
+`VtArray`s' storage to `scene::InfluencePacker` (`SplatInfluences.h`), which
+copies them into two device buffers and runs one kernel,
+`scene/splat_influences.slang` (`splatInfluencesPack`), one thread a kept
+gaussian. It reads the record the gaussian came from through
+`GpuSplats::origin` -- the interleave and `keptOnly` in one pass -- takes
+`k % held` as the host's loop did (a constant binding is one set for all),
+makes a negative index joint 0 (UsdSkel pads with -1 and weight 0), and
+writes the layout below.
+
+**Packed: a word an influence**, joint u16 in the low half and the weight as
+unorm16 in the high (`common/influences.slang`, shifts on a `uint`, since a
+16-bit type in a structured buffer is not portable between Metal and CUDA).
+Four influences are **16 bytes a gaussian against 32**: on the sparrow 68 MB
+on the device instead of 137, and nothing on the host instead of 137. A
+skeleton past 65536 joints cannot name its joints in 16 bits and keeps the
+float pairs, made by the same kernel (`InfluencePacker::layoutFor`); the
+skinner and the bake's `visPartOf` read either (`SplatSkinInput::layout`).
+
+**The weights' running sum is what is rounded**, not each weight: a weight's
+steps are `round(65535 S_k) - round(65535 S_{k-1})` with `S_k` the sum of the
+first `k`. Each is within one step (1.5e-5) of its float, and a gaussian's add
+up to its sum within half a step -- so weights that summed to one still sum to
+exactly one. Rounding each would let the sum drift by up to two steps, and the
+blend `sum w_j X_j q`, which is not divided by the sum, would pull the point
+toward the skeleton's origin by that fraction of its distance: 30 µm at a
+metre. A weight's step moves a point by the step times how far its joint
+disagrees with the blend -- under a micrometre on the sparrow's wing, whose
+joints disagree by centimetres.
+
+**What a file gets wrong is counted, not read past.** An index at or past the
+skeleton's joint count used to index past the transforms' buffer; it now
+holds nothing (joint 0, weight 0), is counted on the device and logged once a
+cloud, and `StageRenderer::jointsOutOfRange` returns the total. A weight
+outside [0, 1] is counted and logged too; the packed layout holds it clamped.
+
+The weights' gradients (task 18) are untouched: they were already uploaded as
+the file holds them and packed by `keptOnly`, and the skinner pairs them with
+the k-th influence as before. They now count toward a cloud's device bytes in
+the stage report, which left them out.
+
+**Tests.** `tests/scene/test_loading.cpp`: "a rig's influences are packed on the device
+as the host paired them" -- 50 000 kept gaussians of 100 000 records, four
+influences of 609 joints, against the old loop run as a kernel and the real
+`keptOnly`: joints equal, each weight within a step, each gaussian's sum within
+half, the pairs layout bit for bit, a pad as joint 0, one joint past the
+skeleton held as nothing and counted, a set a record and the constant binding.
+"a cloud skinned from packed influences is where the pairs put it" -- 16 384
+gaussians between four of 60 joints, with and without gradients, positions
+within 5e-4 of a cloud four units across and each gaussian's covariance within
+2e-2 of its own size (one step of the frame's quantisation; sizes and axes
+compared apart flag the one gaussian in some thousands whose in-plane sizes
+meet or whose Jacobian nearly flattens it). `tests/usd/test_usd.cpp`: "a skinned cloud's
+influences are packed on the device, and it draws as the pairs drew" -- the
+same file under three joints (packed) and under 65537 (pairs): frames p99 0,
+no pixel over 2 code values, the device bytes halved, the bad joint counted
+once each.
 
 ## A cloud shadows itself by part: baked once, read every frame, no ray
 
@@ -32473,3 +32544,109 @@ The sculptures themselves, at the capture's depth, fray.
 - No test: the kernels were checked on this one scene. ctest was not run.
 - A disc's width is the pixel's at the face's view depth, not along its ray: at
   a face's corner it is 1.7 times what the ray's own pixel is.
+
+## A ParticleField read as OpenUSD writes one
+
+Proposal 017, its USD part (P017U). Checked against OpenUSD 26.08's own source
+(`~/tools/src/OpenUSD-26.08`), not its documentation alone:
+
+- **The DC is the raw coefficient.** `usdVol/schema.usda` says only that a
+  missing array is "a SH coefficient corresponding to a DC signal of (0.5,
+  0.5, 0.5)". The reference code settles it: `py3dgsPlyToUsd.py` copies
+  `f_dc_*` into coefficient 0 unchanged, and makes one from an RGB vertex as
+  `(rgb / 255 - 0.5) / SH_C0`; `hdParticleField`'s `gsRenderer.cpp` evaluates
+  `sum(c_k Y_k) + 0.5`, clamped to [0, 1], and its fallback is the coefficient
+  0. So a ParticleField holds what 3DGS fits, as glTF's
+  `KHR_gaussian_splatting` does (`SH0 * c + 0.5`), and that is what athenea
+  read and wrote (`splat_export.slang` writes `(colour - 0.5) / SH0`,
+  `streams.slang` reads the coefficient, its absence 0). No change.
+- **Opacity and scale are linear** (the schema's words: "not specified in
+  log-format", "not ... a sigmoid"); the converter applies `exp` and the
+  sigmoid on the way in. As athenea had them. Quaternions are real first in
+  USD and `GfQuatf`'s memory is imaginary first, which is what `streams.slang`
+  reads.
+- **The degree falls back to 3.** `uniform int
+  radiance:sphericalHarmonicsDegree = 3`. usdImaging hands a delegate only an
+  authored value (`UsdImagingDataSourceCustomPrimvars` asks
+  `HasAuthoredValue`), and the delegate took an absent degree for 0: a
+  degree-3 array then read a particle's DC from the next particle's
+  harmonics. Fixed: absent is 3, and an array that holds fewer than sixteen a
+  particle is read at the highest whole degree it holds, which is plainly
+  what was written and which the schema would otherwise throw away.
+  `readParticleFieldRecords` already had the fallback (`UsdAttribute::Get`
+  returns it).
+- **A short array is ignored, not the cloud.** Orientations, scales and
+  opacities "too short ... will be ignored"; the loader refused the whole
+  cloud ("splat arrays of the wrong lengths"). `splatStreams` now drops the
+  array, with a warning, and the default stands.
+- **The colour space is UsdColorSpaceAPI's, and the schema says nothing of
+  it.** No ParticleField schema names a space; `UsdColorSpaceAPI` (usd core)
+  is how any prim says one -- `colorSpace:name` inherited down the hierarchy,
+  or `colorSpace` metadata on an attribute -- and with none USD means linear
+  Rec.709. The reference renderer applies no transform at all and clamps to
+  display range, i.e. treats the values as display-referred; Blender 5.3
+  assumes sRGB. athenea keeps its own rule for a field that says nothing --
+  a capture, sRGB -- because that is what every trainer fits and what every
+  other reader assumes, and now reads a declaration where there is one
+  (`fieldColoursLinear`: athenea's primvar first, then the resolved space).
+  The catch is Hydra: `UsdImagingDataSourcePrimvars` resolves a colour space
+  only for a primvar of colour role, and the harmonics are `float3[]`, so the
+  declaration never reaches a delegate. `StageRenderer` reads it off the
+  stage and authors `primvars:athenea:splat:linear` in the session layer,
+  as it already applied `MaterialBindingAPI`; a host that loads the plugin
+  alone sees the primvar only. The writer says both: the primvar where the
+  colours are light, and `colorSpace:name` always (`lin_rec709_scene` or
+  `srgb_rec709_scene`), with `lin_rec709_scene` on `emission`'s attribute so
+  a capture's sRGB does not reach it by inheritance.
+
+Tests (`tests/usd/test_particlefield.cpp`): the names, the resolution order on
+an in-memory stage, the degree and short-array bookkeeping, and on the GPU the
+exported stage's declaration and three frames -- degree unauthored, space
+said only by `UsdColorSpaceAPI`, as written -- that must be the same image
+(max 0), with a control said to be sRGB that must not.
+
+### A material bound to the field, as the standard place for a gaussian's surface
+
+The schema's hook ("a renderer may opt to use the material description
+instead of the locally defined radiance") is read, not invented: the bound
+material's surface (`UsdPreviewSurface`, OpenPBR Surface, Standard Surface)
+input by input (`usd::splatMaterialChannels`, over the `HdMaterialNetwork2`
+the delegate already gets). A primvar reader's primvar is one value a
+particle; an input's value is one for all, which the stream kernel reads as
+the first element (`StreamParams::oneForAll`) rather than the CPU filling an
+array; the base colour replaces the DC, turned back into the coefficient on
+the device (`(c - 0.5) / SH0`) by a kernel of its own after the streams
+(`splatBaseColour` in `scene/splat_hardness.slang`: `streams.slang` binds
+every buffer Metal gives a kernel and has no stream bit left). Which array is which is the
+only thing decided on the CPU. Precedence is the material where it says
+something, then AtheneaSplatLightingAPI, then the defaults; a material that
+says anything relights a field that does not author `relight`. That keeps
+AtheneaSplat*API as the extension -- transmission under UsdPreviewSurface,
+the transfer, `litBody`, `ior`, thin walls, Cryptomatte, the rig -- and the
+material as the place another renderer looks.
+
+**The writer binds nothing.** The branch this came from also made the writer
+bind a `UsdPreviewSurface` to every cloud with PBR, a normal or an emission,
+with the DC's colour as `displayColor` (twelve bytes a gaussian). That half is
+not in: it changes what every conversion writes and how the engine's own files
+are read back (the DC through `displayColor` rather than the harmonics), which
+the slow gates over the converted assets are what would check.
+
+Not done:
+- the layers over the base that came later (`specularWeight` to
+  `coatDarkening`, the Schlick metal, the material's own roughness) are read
+  from the AtheneaSplat primvars only, not from OpenPBR's inputs;
+- a material's network edited in place is seen at the field's next primvar
+  or binding change; the rprim is not dirtied by its material's sprim;
+- OpenPBR's and Standard Surface's emission (a colour times a luminance or a
+  weight) are not read; UsdPreviewSurface's `emissiveColor` is;
+- a texture-connected input is not read (a gaussian has no UV);
+- a constant normal is ignored; a normal primvar is in the field's space,
+  not a tangent frame.
+
+Tests: the network reading and the stream bookkeeping without a device; on
+the GPU a base colour as a value against the same colour as a primvar a
+particle (and against the cloud's own DC, which must differ), and the same
+relit cloud with its arrays under its own names read only through the
+material against the AtheneaSplat primvars, with a control of one roughness
+for all.

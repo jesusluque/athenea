@@ -104,6 +104,7 @@ Result<CloudLoader> CloudLoader::create(gpu::ShaderLibrary& library) {
     ATHENEA_TRY(make(loader.pointStreams_, "athenea/scene/streams", "pointStreams"));
     ATHENEA_TRY(make(loader.splatHardness_, "athenea/scene/splat_hardness", "splatHardness"));
     ATHENEA_TRY(make(loader.splatMaterialRoughness_, "athenea/scene/splat_hardness", "splatMaterialRoughness"));
+    ATHENEA_TRY(make(loader.splatBaseColour_, "athenea/scene/splat_hardness", "splatBaseColour"));
     ATHENEA_TRY(make(loader.boundsChunks_, "athenea/scene/bounds_chunks", "boundsChunks"));
     ATHENEA_TRY(make(loader.boundsReduce_, "athenea/scene/bounds_reduce", "boundsReduce"));
     ATHENEA_TRY(make(loader.lightLayerPack_, "athenea/scene/light_layers", "lightLayerPack"));
@@ -949,7 +950,7 @@ constexpr uint32_t kPositions = 1, kRotations = 2, kScales = 4, kOpacities = 8, 
 Result<GpuSplats> CloudLoader::upload(const SplatStreams& in, uint32_t maxDegree) {
     const uint32_t n = in.count;
     const auto holds = [&](const FloatStream& stream, uint64_t perElement) {
-        return stream.empty() || stream.values() >= uint64_t{n} * perElement;
+        return stream.empty() || stream.values() >= (stream.uniform ? 1 : uint64_t{n}) * perElement;
     };
     const bool shapes = in.coefficients == 0 || in.coefficients == 1 || in.coefficients == 4 ||
                         in.coefficients == 9 || in.coefficients == 16;
@@ -963,7 +964,7 @@ Result<GpuSplats> CloudLoader::upload(const SplatStreams& in, uint32_t maxDegree
                     plane.half == in.shPlanes.front().half && (!plane.half || (uint64_t{n} * 3) % 2 == 0);
     }
     if (n == 0 || in.positions.values() < uint64_t{n} * 3 || !holds(in.rotations, 4) || !holds(in.scales, 3) ||
-        !holds(in.opacities, 1) || !holds(in.radianceBase, 4) || !shapes || !planesFit ||
+        !holds(in.opacities, 1) || !holds(in.radianceBase, 4) || !holds(in.baseColour, 3) || !shapes || !planesFit ||
         (!planes && !holds(in.sh, uint64_t{in.coefficients} * 3))) {
         return Error::make(ErrorCode::InvalidArgument, "'{}': splat arrays of the wrong lengths", in.source);
     }
@@ -1003,9 +1004,10 @@ Result<GpuSplats> CloudLoader::upload(const SplatStreams& in, uint32_t maxDegree
                                  : in.shadowBits.values() >= uint64_t{n} * 8  ? 8u
                                                                                : 2u;
     // The shading normal, three floats a gaussian, where the stage carries it.
-    const bool haveNormals = !in.normals.empty() && in.normals.values() >= uint64_t{n} * 3;
+    const bool haveNormals = !in.normals.empty() && in.normals.values() >= (in.normals.uniform ? 1 : uint64_t{n}) * 3;
     // The radiance it gives off, three floats a gaussian, where the stage carries it.
-    const bool haveEmission = !in.emission.empty() && in.emission.values() >= uint64_t{n} * 3;
+    const bool haveEmission =
+        !in.emission.empty() && in.emission.values() >= (in.emission.uniform ? 1 : uint64_t{n}) * 3;
     // The layers over the base, one array each: each is read where it is
     // whole, and the cloud carries them where any one is.
     const auto whole = [n](const FloatStream& stream, uint32_t per) {
@@ -1073,9 +1075,11 @@ Result<GpuSplats> CloudLoader::upload(const SplatStreams& in, uint32_t maxDegree
 
     uint32_t present = kPositions;
     uint32_t halves = in.positions.half ? kPositions : 0;
+    uint32_t uniform = 0;
     const auto note = [&](const FloatStream& stream, uint32_t bit) {
         present |= stream.empty() ? 0 : bit;
         halves |= (!stream.empty() && stream.half) ? bit : 0;
+        uniform |= (!stream.empty() && stream.uniform) ? bit : 0;
     };
     note(in.rotations, kRotations);
     note(in.scales, kScales);
@@ -1138,6 +1142,8 @@ Result<GpuSplats> CloudLoader::upload(const SplatStreams& in, uint32_t maxDegree
     if (!sh) return std::move(sh).error();
     auto radianceBase = streamBuffer(in.radianceBase, "splats.stream.radianceBase");
     if (!radianceBase) return std::move(radianceBase).error();
+    auto baseColour = streamBuffer(in.baseColour, "splats.stream.baseColour");
+    if (!baseColour) return std::move(baseColour).error();
     auto none = streamBuffer({}, "splats.stream.none");
     if (!none) return std::move(none).error();
 
@@ -1249,6 +1255,7 @@ Result<GpuSplats> CloudLoader::upload(const SplatStreams& in, uint32_t maxDegree
                 p["count"].setData(count);
                 p["first"].setData(first);
                 p["planeLength"].setData(n);
+                p["oneForAll"].setData(uniform);
                 p["stride"].setData(e.floatsPerRecord);
                 p["keep"].setData(keep);
                 p["coefficients"].setData(in.coefficients);
@@ -1275,6 +1282,20 @@ Result<GpuSplats> CloudLoader::upload(const SplatStreams& in, uint32_t maxDegree
                     p["first"].setData(first);
                     p["stride"].setData(e.floatsPerRecord);
                     p["half"].setData(uint32_t{in.hardness.half ? 1u : 0u});
+                });
+            }
+            if (!in.baseColour.empty()) {
+                // After the streams, as the hardness is: the colour a bound
+                // material gives, as the DC's coefficient.
+                splatBaseColour_.dispatch(batch, {count, 1, 1}, [&](rhi::ShaderCursor cursor) {
+                    cursor["records"].setBinding(records->rhi());
+                    cursor["baseColour"].setBinding(baseColour->rhi());
+                    rhi::ShaderCursor p = cursor["params"];
+                    p["count"].setData(count);
+                    p["first"].setData(first);
+                    p["stride"].setData(e.floatsPerRecord);
+                    p["half"].setData(uint32_t{in.baseColour.half ? 1u : 0u});
+                    p["oneForAll"].setData(uint32_t{in.baseColour.uniform ? 1u : 0u});
                 });
             }
             if (haveOwnRoughness) {

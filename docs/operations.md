@@ -3206,7 +3206,86 @@ darkening's bit). `athenea mesh2splat` writes all nine where some material of
 the stage layers anything (52 bytes a gaussian in the file, twelve on the
 device). The levels of detail and a `.athc` carry them with the material
 (bit 4), a merged group taking one gaussian's.
- — the joints that carry a cloud.
+
+**The ParticleField itself** — what `UsdVolParticleField3DGaussianSplat`
+holds, read as OpenUSD 26.08 defines it (its `schema.usda`, and the PLY and SPZ
+converters and the reference renderer `hdParticleField` in its
+`extras/imaging/examples`):
+
+| What | As the file holds it | Where it says nothing |
+|---|---|---|
+| `opacities` | linear, 0 to 1 (no sigmoid) | opaque |
+| `scales` | linear standard deviations (no `exp`) | unit |
+| `orientations` | quaternion, real first | identity |
+| `radiance:sphericalHarmonicsCoefficients` | the coefficients as 3DGS fits them, DC first, `(degree + 1)^2` a particle: the colour of the DC is `0.5 + 0.2820948 * dc` | DC 0, a grey of 0.5 |
+| `radiance:sphericalHarmonicsDegree` | 0 to 3 | 3, the schema's; read as the highest whole degree the array holds for every particle |
+| the colour space | `UsdColorSpaceAPI`: `colorSpace:name` on the prim or an ancestor, or the harmonics' own `colorSpace` | a capture's, sRGB (below) |
+
+An orientation, scale or opacity array shorter than the positions is
+ignored, with a warning, and its default stands in, as the schema says; a
+harmonics array shorter than its degree asks is ignored too. A longer one is
+read up to the particles.
+
+The space the colours are in is said two ways, and athenea's wins where both
+are: `primvars:athenea:splat:linear`, then the colour space USD resolves for the
+harmonics. `lin_rec709_scene` is linear light, `srgb_rec709_scene` is sRGB;
+any other name is warned of and the colours are taken for sRGB. A field that
+says neither is taken for a capture's sRGB, which is what a trainer fits,
+although USD takes a prim that says nothing for linear Rec.709. Hydra carries
+no colour space for the harmonics (they are `float3[]`, not a colour), so the
+USD declaration is read by `athenea stage`, `view`, `render` and the MCP
+server, which open the stage themselves; an application that loads only the
+plugin (usdview, Blender) sees `primvars:athenea:splat:linear` alone. A cloud
+athenea writes says both: the primvar where it is light, and `colorSpace:name`
+always, `lin_rec709_scene` or `srgb_rec709_scene`; its `emission` says
+`lin_rec709_scene` on the attribute.
+
+**A material bound to a ParticleField** — the standard place to say what a
+gaussian is made of. OpenUSD: "if a material is bound to a ParticleField
+location, a renderer may opt to use the material description instead of the
+locally defined radiance". The engine reads the bound material's surface --
+`UsdPreviewSurface`, OpenPBR Surface or Standard Surface, in the `surface`
+terminal -- input by input. An input connected to a primvar reader
+(`UsdPrimvarReader_*`'s `varname`, MaterialX `geompropvalue`'s `geomprop`)
+reads that primvar of the field, one value a particle; an input that is a
+value stands for every particle; an input connected to anything else (a
+texture, a graph) is not read, with a message, since a gaussian has no
+coordinates to look a texture up with.
+
+| Channel | UsdPreviewSurface | OpenPBR Surface | Standard Surface | What it replaces |
+|---|---|---|---|---|
+| base colour | `diffuseColor` | `base_color` | `base_color` | the DC: the colour, back into the coefficient on the device |
+| metallic | `metallic` | `base_metalness` | `metalness` | `primvars:athenea:splat:metallic` |
+| roughness | `roughness` | `specular_roughness` | `specular_roughness` | `primvars:athenea:splat:roughness` |
+| transmission | — | `transmission_weight` | `transmission` | `primvars:athenea:splat:transmission` |
+| normal | `normal` (primvar only) | `geometry_normal` (primvar only) | `normal` (primvar only) | `primvars:athenea:splat:normal` |
+| emission | `emissiveColor` | — | — | `primvars:athenea:splat:emission` |
+
+Precedence, channel by channel: what the bound material says -- a primvar
+long enough for every particle, or a value -- then the AtheneaSplat primvar,
+then the default (metallic 0, roughness 1, transmission 0, the frame's normal,
+no emission, the harmonics' DC). A primvar the material names that is shorter
+than the particles is warned of and the AtheneaSplat one stands. A field with
+a material that says anything is relit unless it authors
+`primvars:athenea:splat:relight` itself; a material that says nothing a
+gaussian uses (a surface of another kind, every input a texture) changes
+nothing. What became of a bound material is logged once a field:
+`hdAthenea: <prim>: its bound material <material> (<surface>) says what its
+gaussians are made of`, `... says nothing a gaussian is made of`, or `the
+surface of its bound material <material> is not one a gaussian is read from;
+not read`. The base colour is in the space USD resolves for its primvar (a
+colour primvar carries one; none is linear Rec.709); where that is not the
+harmonics' space the cloud takes the colour's and the rest of the harmonics
+are dropped. A normal is read as a direction in the field's own space, not
+in a tangent frame; a value for every particle is ignored. The emission
+weights of OpenPBR and Standard Surface are not folded into a radiance, so
+their emission is not read. Editing the bound material's network is seen
+the next time the field's own primvars or binding change.
+
+athenea's own writer binds no material: a cloud it writes says what it is made
+of with the AtheneaSplat primvars alone.
+
+**`AtheneaSplatSkinningAPI`** — the joints that carry a cloud.
 
 | Attribute | Type | Note |
 |---|---|---|
@@ -3216,6 +3295,18 @@ device). The levels of detail and a `.athc` carry them with the material
 | `primvars:athenea:splat:skinningXforms` | matrix4d[] | one a joint, the only thing that changes over time |
 | `primvars:athenea:splat:jointWeightGradients` | half[] | six a gaussian: the first three joints' weight gradients along its two rest axes, per unit of the cloud's space; the fourth's is minus their sum. Optional |
 | `primvars:athenea:splat:skeleton` | string | where it came from |
+
+On the device the joints and weights take 4 bytes an influence (16 a
+gaussian of four) where the skeleton has at most 65536 joints, and 8 past
+that. A weight is held to 1/65535 and in [0, 1]; a gaussian's weights keep
+their sum to half that step. An index of -1 is joint 0. An index the skeleton
+does not have holds nothing, and each cloud that has any logs
+
+```
+'<prim>': <n> influences name a joint the skeleton's <joints> have not; they hold nothing
+```
+
+and a weight outside [0, 1] logs `'<prim>': <n> joint weights outside [0, 1]`.
 
 **`AtheneaSplatVisibilityAPI`** — what a skinned cloud casts, baked by part.
 

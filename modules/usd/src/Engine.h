@@ -47,6 +47,7 @@
 #include "athenea/technique/SplatVisibility.h"
 #include "athenea/io/Vdb.h"
 #include "athenea/world/VolumeSet.h"
+#include "athenea/scene/SplatInfluences.h"
 #include "athenea/scene/SplatSkinner.h"
 #include "athenea/world/GpuScene.h"
 #include "athenea/world/Instancing.h"
@@ -113,12 +114,15 @@ struct StreamedAsset {
 /// actually changed. `skinningXforms` is deliberately not among them -- it is
 /// the one array that does change every frame, and no decode depends on it.
 struct CloudIdentity {
-    std::array<const void*, 17> data{};
-    std::array<size_t, 17>      bytes{};
+    std::array<const void*, 20> data{};
+    std::array<size_t, 20>      bytes{};
     int                         shDegree = -1;
+    /// What says how the arrays are read: which a material's value filled,
+    /// and the spaces the colours are in.
+    uint32_t                    flags = 0;
 
     [[nodiscard]] bool operator==(const CloudIdentity& other) const noexcept {
-        return data == other.data && bytes == other.bytes && shDegree == other.shDegree;
+        return data == other.data && bytes == other.bytes && shDegree == other.shDegree && flags == other.flags;
     }
 };
 
@@ -196,8 +200,13 @@ struct SplatEntry {
     /// frame draws. Its buffers outlive the frame, so the cloud a renderer
     /// holds never changes identity between them.
     std::unique_ptr<scene::GpuSplats>   posed;
-    gpu::Buffer                         influences;   ///< float2 (joint, weight), `perSplat` a gaussian
+    /// `perSplat` influences a kept gaussian, packed on the device from the
+    /// file's two arrays (scene::InfluencePacker): a word each (joint u16 |
+    /// weight unorm16), or a float2 pair each for a skeleton past 65536
+    /// joints.
+    gpu::Buffer                         influences;
     uint32_t                            perSplat = 4; ///< influences a gaussian (SkelBindingAPI's elementSize)
+    scene::InfluenceLayout              influenceLayout = scene::InfluenceLayout::Packed;
     /// The weights' gradients across each gaussian, `perSplat - 1` words of
     /// two halves a kept gaussian; empty for a cloud converted without them.
     gpu::Buffer                         weightGradients;
@@ -828,6 +837,11 @@ public:
         lod::StreamingPool::Status  status;
     };
     [[nodiscard]] std::vector<LiveStatus> liveStatus() const;
+    /// What the skinned clouds' influences hold on the device now, in bytes,
+    /// over every cloud; and the influences their files named a joint the
+    /// skeleton has not, over every upload (held as weight 0).
+    [[nodiscard]] uint64_t skinInfluenceBytes() const;
+    [[nodiscard]] uint64_t jointsOutOfRange() const noexcept { return jointsOutOfRange_.load(); }
     [[nodiscard]] const std::map<std::string, uint32_t>& cryptoManifest() const noexcept {
         return cryptoManifest_;
     }
@@ -934,6 +948,7 @@ private:
     /// Measures the frame's factors into `into`, once, for either route.
     [[nodiscard]] Result<void> measureVisibility(render::SplatLights& into);
     std::optional<scene::SplatSkinner>        splatSkinner_;
+    std::optional<scene::InfluencePacker>     influencePacker_;
     std::optional<technique::VisibilityRaster> visibilityRaster_;   ///< each made on first use
     std::optional<world::RayTracingScene>      rayTracingScene_;
     std::optional<technique::VisibilityTrace>  visibilityTrace_;
@@ -1076,6 +1091,7 @@ private:
     /// frame with the same key reads it again.
     std::vector<uint64_t>                     cloudShadowKey_;
     std::atomic<uint64_t>                     cloudUploads_{0};
+    std::atomic<uint64_t>                     jointsOutOfRange_{0};
     std::atomic<bool>                         splatReflections_{false};
     /// `setLightWeights`'s, under `guard_`, and how many times they changed.
     std::map<std::string, std::array<float, 3>> lightWeights_;
