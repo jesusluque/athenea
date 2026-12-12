@@ -186,8 +186,11 @@ Result<MaterialPrograms> MaterialPrograms::create(gpu::ShaderLibrary& library) {
 }
 
 Result<void> MaterialPrograms::setModules(std::span<const material::CompiledMaterial> modules,
-                                          std::span<const material::CompiledMaterial> opacities) {
-    std::string signature;
+                                          std::span<const material::CompiledMaterial> opacities,
+                                          bool definedLocals) {
+    // The module with defined locals is another module: its kernels are
+    // other kernels, in the library and in the shader cache.
+    std::string signature = definedLocals ? "locals defined;" : "";
     for (const material::CompiledMaterial& m : modules) {
         signature += m.module + ";";
     }
@@ -261,7 +264,7 @@ Result<void> MaterialPrograms::setModules(std::span<const material::CompiledMate
     }
     std::array<char, 40> name{};
     std::snprintf(name.data(), name.size(), "athenea_materials_%016llx", static_cast<unsigned long long>(hash));
-    auto loaded = library_->loadSource(name.data(), source, {});
+    auto loaded = library_->loadSource(name.data(), source, {}, {}, definedLocals);
     if (!loaded) return std::move(loaded).error();
     module_ = name.data();
     signature_ = signature;

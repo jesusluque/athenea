@@ -33342,3 +33342,66 @@ skipped, that case the one) pass otherwise.
 **Not done.** The local that the kernel with media leaves unwritten, found. The kernel made smaller -- its context of node parameters, the `Found` kept five times, the
 shading state copied -- which is what both the warm and the cold times wait on. The OptiX pipeline is kept
 for `ATHENEA_PATH_PIPELINE=1`.
+
+## A stage with media has every kernel compiled with its locals defined (12 Dec)
+
+`[repeat]`'s "paths through a medium" differed between two renderers on Metal (273 to 597 floats of
+8,294,400, 17 to 28 codes at most, another count each run), as "The kernel with media reads no unwritten
+local" (22 Nov) left it: right by the arrangement of its text alone, and `ATHENEA_METAL_LOCALS=zero` the
+switch that holds it whatever the text. That section's untried remedy was the kernel with media alone
+linked with the flag (`linkWithOptions`, Slang's `DownstreamArgs` for `metal`).
+
+**Tried, on the tree of the 0.7.0 merge (Apple M5 Pro, Metal), each from an empty shader cache:**
+
+| what is linked with `-ftrivial-auto-var-init=zero` | the frame through a fog, twice |
+|---|---|
+| nothing | differs |
+| the kernel with media alone | differs (293 to 469 floats) |
+| it and one group of the shader tree (`light/`, `volume/`, `technique/`, the rest) | differs, each |
+| it and the materials' modules (`athenea_mat_*`), or their kernels by suffix, or the dispatch module alone | differs, each |
+| it, the dispatch module and every kernel named after it | the same, 4 runs of 4 |
+| the same set, the dispatch module under another name (its text otherwise the same) | differs (286 to 597 floats) |
+| every kernel the stage's library links | the same, 3 runs of 3; and 3 of 3 on a cache the plain cases filled first |
+
+So a set of kernels that holds one text does not hold the next: the fifth row passed by its arrangement,
+as the kernel did before. Slang's own diagnostics on the generated kernels (E41035, E41017) and Apple's
+compiler's (`-Wuninitialized`, `-Wsometimes-uninitialized`, `-Wconditional-uninitialized` on the Metal
+text of each kernel) name no read: the globals the material runtime writes before reading, `Surface s`
+behind `seen.x != 0`, a march's `next` behind its own test, and the bake's coefficients, which the frame
+does not run.
+
+**What is done.** From the first volume a stage hands the engine (`Engine::setVolume`), its
+`ShaderLibrary` links every kernel with the flag (`ShaderLibrary::defineLocals`), keyed apart in the
+library. The materials' dispatch module of a stage with media is named apart (its signature carries it),
+so the kernels named after it are made again where they were made before the volume came; a kernel made
+from a file before then stays as it was linked. A kernel so linked is composed with a module of one
+export, `athenea_locals_defined`, so its hash in the shader cache is not the one of the kernel linked
+without: a cache filled by stages with no media gives the stage with media nothing stale (the last row).
+Where `ATHENEA_METAL_LOCALS` is set it rules, as before. Vulkan and CUDA link as they did.
+
+**What it costs**, the fog stage of the test (`materials_medium.usda`, eleven lobes, glass, an emitter, a
+fog), 1920x1080, `athenea stage --frames 20`, medians of 19 frames, the merged tree's build against the
+same with this:
+
+| | before | with it |
+|---|---|---|
+| path traced, 8 paths a frame | 1121.6 ms | 1221.6 ms (+8.9 %) |
+| path traced, first frame from an empty cache | 37.0 s | 29.6 s |
+| raster | 54.3 ms | 56.0 ms (+3.0 %) |
+| raster, first frame from an empty cache | 13.1 s | 12.4 s |
+| `athenea_usd_tests "[repeat]"`, six cases, empty cache / warm | 203 s / 101 s | 216 s / 100 s |
+
+A stage with no media compiles and runs what it did.
+
+**The clock's tests under a background job.** `a clock running free wakes on each frame` and the PTP
+case asked a wake within a millisecond and woke 177 to 196 ms late when run by the GPU queue, whose jobs
+are started with `taskpolicy -b`: the kernel holds a background process's timers back. The tests call
+`platform::leaveBackground()` first (macOS: `setpriority(PRIO_DARWIN_PROCESS, 0, 0)` where
+`getpriority` says background; nothing elsewhere), and wake 0.099 ms late at most in the same queue.
+
+Tests, Metal, through the queue: `athenea_usd_tests "[repeat]"` 43 assertions in 6 cases, three times;
+`athenea_usd_tests "[volume]"` 246 in 16; `athenea_sched_tests` 68 in 7.
+
+Not done: why Apple's compiler makes of these texts kernels that part (22 Nov's question, unchanged); a
+kernel made from a file before the first volume, made again; the same frame on Vulkan and CUDA, which
+have no such flag and were not run.

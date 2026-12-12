@@ -51,8 +51,8 @@ std::string keyOf(const std::string& module, const std::vector<std::string>& ent
 Result<std::shared_ptr<const Program>> ShaderLibrary::load(const std::string& module,
                                                             const std::vector<std::string>& entries,
                                                             const std::vector<LinkConstant>& constants) {
-    const std::string key = keyOf(module, entries, constants);
     const std::lock_guard<std::mutex> held(guard_);
+    const std::string key = keyOf(module, entries, constants) + (allDefined_ ? "|locals" : "");
     if (auto found = programs_.find(key); found != programs_.end()) {
         return found->second;
     }
@@ -231,9 +231,10 @@ slang::IModule* ShaderLibrary::loadGenerated(const std::string& name, const std:
 
 Result<std::shared_ptr<const Program>> ShaderLibrary::loadSource(const std::string& name, const std::string& source,
                                                                   const std::vector<std::string>& entries,
-                                                                  const std::vector<LinkConstant>& constants) {
-    const std::string key = keyOf(name, entries, constants);
+                                                                  const std::vector<LinkConstant>& constants,
+                                                                  bool definedLocals) {
     const std::lock_guard<std::mutex> held(guard_);
+    const std::string key = keyOf(name, entries, constants) + (allDefined_ ? "|locals" : "");
     if (auto known = sources_.find(name); known != sources_.end() && known->second != source) {
         return Error::make(ErrorCode::InvalidArgument, "generated module '{}' loaded again with other source", name);
     }
@@ -256,13 +257,14 @@ Result<std::shared_ptr<const Program>> ShaderLibrary::loadSource(const std::stri
         std::ofstream out(std::filesystem::path(dump) / (name + ".slang"));
         out << source;
     }
-    return link(key, loaded, name, entries, constants);
+    return link(key, loaded, name, entries, constants, definedLocals);
 }
 
 Result<std::shared_ptr<const Program>> ShaderLibrary::link(const std::string& key, slang::IModule* loaded,
                                                             const std::string& module,
                                                             const std::vector<std::string>& entries,
-                                                            const std::vector<LinkConstant>& constants) {
+                                                            const std::vector<LinkConstant>& constants,
+                                                            bool definedLocals) {
     slang::ISession* session = device_->slangSession();
     rhi::ComPtr<slang::IBlob> diag;
     std::vector<rhi::ComPtr<slang::IEntryPoint>> entryPoints;
@@ -293,6 +295,28 @@ Result<std::shared_ptr<const Program>> ShaderLibrary::link(const std::string& ke
         components.push_back(exports);
     }
 
+    // A kernel that asks for defined locals -- its own asking, or the
+    // library's for every kernel (defineLocals) -- is linked with Apple's
+    // compiler told to zero each local before it is written. Not where
+    // ATHENEA_METAL_LOCALS already says how every kernel's are filled: Slang
+    // keeps one DownstreamArgs entry per downstream compiler. A module of
+    // one export goes into the program with it, so the kernel is another
+    // program to the shader cache than the one linked without.
+    const bool zeroed = (definedLocals || allDefined_) && device_->backend() == Backend::Metal &&
+                        platform::env("ATHENEA_METAL_LOCALS").empty();
+    if (zeroed) {
+        if (localsMark_ == nullptr) {
+            localsMark_ = session->loadModuleFromSourceString(
+                "athenea_locals_defined", "athenea_locals_defined.slang",
+                "export static const uint kAtheneaLocalsDefined = 1;\n", diag.writeRef());
+            if (localsMark_ == nullptr) {
+                return Error::make(ErrorCode::ShaderFailure, "cannot make the mark of defined locals:\n{}",
+                                   diagnostics(diag.get()));
+            }
+        }
+        components.push_back(localsMark_);
+    }
+
     rhi::ComPtr<slang::IComponentType> composed;
     if (SLANG_FAILED(session->createCompositeComponentType(
             components.data(), static_cast<SlangInt>(components.size()), composed.writeRef(),
@@ -301,7 +325,13 @@ Result<std::shared_ptr<const Program>> ShaderLibrary::link(const std::string& ke
                            diagnostics(diag.get()));
     }
     auto program = std::make_shared<Program>();
-    if (SLANG_FAILED(composed->link(program->linked.writeRef(), diag.writeRef()))) {
+    slang::CompilerOptionEntry locals{};
+    locals.name = slang::CompilerOptionName::DownstreamArgs;
+    locals.value.kind = slang::CompilerOptionValueKind::String;
+    locals.value.stringValue0 = "metal";
+    locals.value.stringValue1 = "-ftrivial-auto-var-init=zero";
+    if (SLANG_FAILED(zeroed ? composed->linkWithOptions(program->linked.writeRef(), 1, &locals, diag.writeRef())
+                            : composed->link(program->linked.writeRef(), diag.writeRef()))) {
         return Error::make(ErrorCode::ShaderFailure, "cannot link '{}':\n{}", module,
                            diagnostics(diag.get()));
     }

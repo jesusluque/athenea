@@ -213,6 +213,14 @@ size_t removeStaleSharedMemory(const std::string& prefix) noexcept;
 /// timer slack goes to 1 ns.
 void sleepPrecisely(std::chrono::nanoseconds duration);
 
+/// Takes this process out of the background it was started in, where it was:
+/// macOS gives a process at background priority (`taskpolicy -b`,
+/// PRIO_DARWIN_BG) its timers late -- a sleep of 40 ms woke 180 ms after its
+/// time, the time constraint policy of `sleepPrecisely` notwithstanding --
+/// so a program that has to wake on a frame's alignment point cannot stay
+/// there. Returns whether it was in the background. Nothing elsewhere.
+bool leaveBackground() noexcept;
+
 /// An OpenGL 4.5 context made current on this thread with no window shown,
 /// for a library that draws with OpenGL itself -- USD's Storm and
 /// UsdImagingGLEngine, whose HgiGL expects one current. On Linux through EGL

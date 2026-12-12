@@ -925,6 +925,10 @@ void Engine::setVolume(const pxr::SdfPath& id, VolumeArrays arrays) {
     const std::lock_guard<std::mutex> held(guard_);
     volumes_[id] = std::move(arrays);
     ++volumesVersion_;
+    // A STAGE WITH MEDIA HAS EVERY KERNEL COMPILED WITH ITS LOCALS DEFINED
+    // (docs/decisions.md, under that name): two loads of a frame through a
+    // fog part otherwise, on Metal.
+    library_->defineLocals();
 }
 
 Engine::VolumeCacheCounts Engine::volumeCacheCounts() const {
@@ -2233,7 +2237,8 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
         }
     }
     scene_->setExtraPrimvarSlots(names);
-    if (!materialsChanged_ && names == materialSlotNames_ && materialRecords_.valid()) {
+    if (!materialsChanged_ && names == materialSlotNames_ && materialRecords_.valid() &&
+        materialLocals_ == !volumes_.empty()) {
         return ok();
     }
     // One module per distinct structure; a row and blob words per material.
@@ -2356,7 +2361,11 @@ Result<void> Engine::prepareMaterials(const std::vector<std::string>& aovPrimvar
     if (!words) return std::move(words).error();
     materialRecords_ = std::move(*records);
     materialBlob_ = std::move(*words);
-    ATHENEA_TRY(materialPrograms_->setModules(modules, opacities));
+    // A stage with media names its materials' module apart, so the kernels
+    // made of it before the first volume came are made again, with their
+    // locals defined (setVolume).
+    materialLocals_ = !volumes_.empty();
+    ATHENEA_TRY(materialPrograms_->setModules(modules, opacities, materialLocals_));
     ATHENEA_TRY(materialShading_->setPrograms(*materialPrograms_));
     materialsChanged_ = false;
     materialSlotNames_ = std::move(names);

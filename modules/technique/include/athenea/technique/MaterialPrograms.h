@@ -83,8 +83,12 @@ public:
     /// `opacities`, where given, is beside `modules` one for one: the
     /// opacity alone of a module a cut-out uses, or an empty module where
     /// there is none. It makes `evaluateOpacity`, which shadow rays ask.
+    /// `definedLocals` (a stage with media): the module is named apart, so
+    /// every kernel named after it is made again, by a library that now
+    /// links with defined locals (ShaderLibrary::defineLocals).
     [[nodiscard]] Result<void> setModules(std::span<const material::CompiledMaterial> modules,
-                                          std::span<const material::CompiledMaterial> opacities = {});
+                                          std::span<const material::CompiledMaterial> opacities = {},
+                                          bool definedLocals = false);
 
     /// What to import: named after the set it dispatches to, so one module
     /// serves every pass and every frame that shows the same materials.

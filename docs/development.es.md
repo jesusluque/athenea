@@ -518,6 +518,32 @@ cinco minutos de compilación donde eran 50 s. La caché de shaders no sabe
 nada de él, así que pide un `ATHENEA_SHADER_CACHE` vacío. Y Vulkan y CUDA no
 tienen esa red: un kernel tiene que estar bien sin ella.
 
+**Una escena con medios compila todos sus kernels con las locales
+definidas.** Desde el primer volumen que una escena entrega al motor, su
+`ShaderLibrary` enlaza cada kernel con `-ftrivial-auto-var-init=zero` en
+Metal (`ShaderLibrary::defineLocals`, que pide `Engine::setVolume`), y el
+módulo de dispatch de los materiales toma otro nombre, de modo que los
+kernels que se llaman como él se hacen de nuevo. Un kernel enlazado así se
+compone con un módulo de un solo export (`athenea_locals_defined`) y es para
+la caché de shaders otro programa que el enlazado sin ello. Es el
+interruptor de arriba, limitado a las escenas cuyos frames lo necesitan: el
+kernel con medios compilado así él solo (`definedLocals` de `loadSource`)
+seguía separándose entre dos cargas, y también con los kernels de los
+materiales a su lado; el frame de `[repeat]` a través de una niebla sale bit
+a bit con todos los kernels de la escena compilados así
+(`docs/decisions.md`, «A stage with media has every kernel compiled with its
+locals defined», que recoge lo que cuesta). Una escena sin medios compila lo
+que compilaba. Un kernel que su dueño hizo antes de llegar el primer volumen
+se queda como se enlazó.
+
+**Un test que mide tiempo sale del segundo plano.** Un test lanzado por un
+trabajo que corre en segundo plano (`taskpolicy -b`, como los de la cola de
+la GPU) ve sus temporizadores retrasados decenas de milisegundos, y uno que
+pide despertar dentro de un milisegundo falla solo por eso.
+`platform::leaveBackground()` devuelve el proceso a la banda de primer plano
+donde lo pusieron en segundo plano, y no hace nada en otro caso; los tests
+del reloj de frames lo llaman al empezar.
+
 **`Result<T>` y `ATHENEA_TRY`, sin excepciones.** Un renderer que lanza a través
 de un command buffer deja el dispositivo en un estado que nadie sabe
 describir. Donde una dependencia lanza — OpenUSD lo hace — la excepción se

@@ -1192,6 +1192,7 @@ private:
     [[nodiscard]] uint32_t categoryBit(const std::string& name);
     [[nodiscard]] uint64_t categoryMask(const std::vector<pxr::TfToken>& names);
     bool                                      materialsChanged_ = true;
+    bool                                      materialLocals_ = false;   ///< the materials' module was made for a stage with media
     bool                                      materialCutouts_ = false;   ///< a material in the frame cuts samples away
     bool                                      materialTransmits_ = false;   ///< a material in the frame transmits (kMaterialTransmits)
     bool                                      materialGlass_ = false;     ///< a material in the frame lets a shadow ray through, tinted (kMaterialGlassShadow)

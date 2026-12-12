@@ -1259,6 +1259,7 @@ static const bool kEmissive = true;
 StructuredBuffer<float>        emissiveTable;
 uniform uint                   emissiveOn;
 float emissiveWord(uint i) { return emissiveTable[i]; }
+// This kernel is compiled with its locals defined (ShaderLibrary::loadSource).
 static const bool kVolumes = true;
 StructuredBuffer<uint> volumeWords;   // world::VolumeSet's words: header, records, grids, leaf maxima
 /// The first real collision along the ray among the frame's volumes before
@@ -4362,7 +4363,11 @@ Result<void> PathTracer::setPrograms(const MaterialPrograms& programs, bool grou
     if (pipeline) {
         entries.insert(entries.end(), {"pathNearestMiss", "pathNearestHit", "pathShadowMiss", "pathShadowAnyHit"});
     }
-    auto program = library_->loadSource(name, source, entries);
+    // The kernel with media is compiled with its locals defined, as every
+    // kernel of a stage with media is (docs/decisions.md, "A stage with
+    // media has every kernel compiled with its locals defined"): two loads
+    // of a frame through a fog part otherwise, on Metal. `[repeat]` holds it.
+    auto program = library_->loadSource(name, source, entries, {}, volumes);
     if (!program) return std::move(program).error();
     if (pipeline) {
         gpu::RayTracingDesc desc;
