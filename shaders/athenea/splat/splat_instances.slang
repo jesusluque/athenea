@@ -25,7 +25,7 @@
 //                    the total ahead of the records
 module splat_instances;
 
-import frame;
+import athenea.splat.frame;
 
 struct InstancesParams {
     uint   count;           // instances
