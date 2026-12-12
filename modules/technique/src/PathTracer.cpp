@@ -15,6 +15,9 @@ namespace athenea::technique {
 
 namespace {
 
+/// The words of `moments` a kept path's entry takes: kKeptWords in the kernel.
+constexpr uint64_t kKeptEntryWords = 34;
+
 /// The same lights, lobes and surface the raster shading uses, plus a bounce.
 /// Written as a generated kernel for the same reason MaterialShading is: it
 /// dispatches to whatever materials the frame compiled.
@@ -150,6 +153,15 @@ struct PathParams {
     uint  seenBase;
     uint  seenCells;
     float seenCell;
+    // WHEN A PATH STOPS BEFORE ITS TOTAL (technique::PathLimits).
+    // Russian roulette past this many bounces; 0: none.
+    uint  rouletteDepth;
+    // Bounces a path may take of each kind; 0xFFFFFFFF: as many as the
+    // total allows.
+    uint  diffuseBounces;
+    uint  glossyBounces;
+    uint  transmissionBounces;
+    uint  volumeBounces;
 };
 
 Texture2D<uint4>               visibility;   // (instance + 1, triangle); row 0 on top
@@ -1307,12 +1319,13 @@ float3 hgSample(float3 wo, float g, float2 u) { return -wo; }
 ///   density of the direction that reached here; 12-14 where it was drawn;
 ///   15-17 the normal there; 18-19 its categories; 20-24 the hit (instance
 ///   + 1, triangle, t, barycentrics); 25-27 where the ray left; 28-30 along
-///   what.
+///   what; 31 the bounces taken of each kind, a byte each; 32 the part of
+///   11's density that was allowed to go on (pdfGoingOn).
 /// And once it has gone on: 4-6 its colour times its opacity, 7 the square
 /// of that luminance, 8-31 what it added to each light group.
 const char* kKept = R"(
 static const bool kKeptBuilt = true;
-static const uint kKeptWords = 32u;
+static const uint kKeptWords = 34u;
 
 uint keptHeadAt(uint at) { return 2u * camera.width * camera.height + at; }
 uint keptCountAt() { return 3u * camera.width * camera.height; }
@@ -1336,7 +1349,7 @@ float3 keptGet3(uint e) {
 /// Where no path is kept: a ray tracing pipeline's kernel.
 const char* kNoKept = R"(
 static const bool kKeptBuilt = false;
-static const uint kKeptWords = 32u;
+static const uint kKeptWords = 34u;
 uint keptHeadAt(uint at) { return 0u; }
 uint keptCountAt() { return 0u; }
 uint keptEntryAt(uint slot) { return 0u; }
@@ -2384,7 +2397,119 @@ bool pathGoesOn(uint charged, uint crossed, __constref Shaded sh, float3 wi) {
     return charged < path.bounces || (crossed < kFreeCrossings && throughGlass(sh, wi));
 }
 
-float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, uint crossed, uint mask, out uint group) {
+/// The limits and the roulette are kept out of the kernel with media, which
+/// stays the text `[repeat]` holds on Metal (docs/development.md §2): there
+/// the total and the free crossings decide alone, as before.
+static const bool kPathLimits = !kVolumes;
+
+/// THE KINDS OF BOUNCE A PATH COUNTS, after Falcor's PathState
+/// (Source/RenderPasses/PathTracer/PathState.slang, BSD-3, NVIDIA): a
+/// direction that crosses the surface is a transmission whatever lobe drew
+/// it; otherwise a diffuse lobe's is diffuse and every other lobe's --
+/// glossy, specular, sheen, a fibre's -- glossy. A medium's scattering is a
+/// volume bounce. `taken` holds the four counts in that order.
+static const uint kBounceDiffuse = 0;
+static const uint kBounceGlossy = 1;
+static const uint kBounceTransmission = 2;
+static const uint kBounceVolume = 3;
+static const uint kBounceUnlimited = 0xFFFFFFFFu;
+
+uint bounceLimit(uint kind) {
+    switch (kind) {
+    case kBounceDiffuse: return path.diffuseBounces;
+    case kBounceGlossy: return path.glossyBounces;
+    case kBounceTransmission: return path.transmissionBounces;
+    default: return path.volumeBounces;
+    }
+}
+
+/// Whether any kind has a limit of its own; without one, the total and the
+/// free crossings decide alone and nothing below costs a thing.
+bool kindsLimited() {
+    return kPathLimits && (path.diffuseBounces & path.glossyBounces & path.transmissionBounces) != kBounceUnlimited;
+}
+
+uint bounceKindOf(__constref Lobe lobe, bool crosses) {
+    if (crosses) {
+        return kBounceTransmission;
+    }
+    const bool diffuse = lobe.kind == kLobeOrenNayar || lobe.kind == kLobeBurley || lobe.kind == kLobeTranslucent;
+    return diffuse ? kBounceDiffuse : kBounceGlossy;
+}
+
+/// The lobes a path may still leave `sh` by along `wi`, bit k for lobe k.
+uint lobesGoingOn(__constref Shaded sh, float3 wi, uint4 taken) {
+    const bool crosses = dot(sh.inputs.normalWorld, wi) < 0.0;
+    uint lobes = 0;
+    for (uint k = 0; k < sh.stack.count; ++k) {
+        const uint kind = bounceKindOf(sh.stack.lobes[k], crosses);
+        if (taken[kind] < bounceLimit(kind)) {
+            lobes |= 1u << k;
+        }
+    }
+    return lobes;
+}
+
+/// THE MATERIAL'S DENSITY FOR `wi`, COUNTING ONLY WHAT GOES ON: zero where
+/// the path is out of bounces that way, the density of the lobes still under
+/// their kind's limit otherwise. It is the density with which the material's
+/// strategy reaches a light along `wi`, so it is what next event estimation
+/// is weighed against (and what misMaterial weighs the other side by). With
+/// no limit of a kind this is stackPdf, and the weights are the power
+/// heuristic as before.
+float pdfGoingOn(__constref Shaded sh, float3 wi, uint charged, uint crossed, uint4 taken) {
+    if (!pathGoesOn(charged, crossed, sh, wi)) {
+        return 0.0;
+    }
+    if (!kindsLimited()) {
+        return stackPdf(sh.stack, sh.toEye, wi);
+    }
+    const uint lobes = lobesGoingOn(sh, wi, taken);
+    if (lobes == 0) {
+        return 0.0;
+    }
+    return stackPdfMasked(sh.stack, sh.toEye, wi, lobes);
+}
+
+/// THE WEIGHT OF A LIGHT THE MATERIAL'S RAY MET, drawn with density `pdf`
+/// of which `goingOn` was allowed to go on, against next event estimation's
+/// `other`. With no limit of a kind, goingOn is pdf and this is the power
+/// heuristic. With one, the lobes still going on stand in for the direct
+/// light the others would have reached: the light next event estimation
+/// leaves to the material is counted once, whole, as it is at a vertex that
+/// is out of bounces altogether (where next event estimation keeps it all).
+/// What the limits cut is what lies beyond that light, never the light.
+float misMaterial(float pdf, float goingOn, float other) {
+    if (!kPathLimits) {
+        return pdf * pdf / (pdf * pdf + other * other);
+    }
+    const float denominator = goingOn * goingOn + other * other;
+    return denominator > 0.0 ? pdf * goingOn / denominator : 0.0;
+}
+
+/// RUSSIAN ROULETTE, after pbrt-v4 (`rrBeta`, Apache-2.0) and Falcor's
+/// PathTracer: past `rouletteDepth` bounces, a path whose throughput has
+/// fallen below one survives with that probability -- its largest channel --
+/// and is weighed up by its inverse. Unbiased: the mean of what survives,
+/// weighed, is the mean of what would have gone on. A path at or above one
+/// is never cut, so a furnace's white paths run their whole length.
+bool rouletteSurvives(inout float3 throughput, uint bounce, uint2 pixel, uint sample) {
+    if (!kPathLimits || path.rouletteDepth == 0 || bounce < path.rouletteDepth) {
+        return true;
+    }
+    const float keep = max(max(throughput.x, throughput.y), throughput.z);
+    if (keep >= 1.0) {
+        return true;
+    }
+    if (!(keep > 0.0) || random(pixel, sample, bounce, 97u) >= keep) {
+        return false;
+    }
+    throughput /= keep;
+    return true;
+}
+
+float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, uint crossed, uint4 taken, uint mask,
+                   out uint group) {
     group = 0;
 )"
     R"(    if (lightCount == 0) {
@@ -2473,10 +2598,15 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
     // with no complement at all, and a white furnace under an imageless dome
     // -- the dome's density and the Lambert lobe's the same function -- read
     // 0.5453 of what it should; the complement is what makes it whole.
+    // The material's density here is only what goes on from this vertex
+    // (pdfGoingOn): out of bounces of the kind a lobe would take, its share
+    // reaches no light and weighs nothing.
     float weight = 1.0;
-    if (!ls.delta && pathGoesOn(bounce - crossed, crossed, sh, ls.wi) && misWeighs(light)) {
-        const float other = stackPdf(sh.stack, sh.toEye, ls.wi);
-        weight = density * density / (density * density + other * other);
+    if (!ls.delta && misWeighs(light)) {
+        const float other = pdfGoingOn(sh, ls.wi, bounce - crossed, crossed, taken);
+        if (other > 0.0) {
+            weight = density * density / (density * density + other * other);
+        }
     }
     // Lit: as much of it as got through, drawn as one number so that the
     // count is whole.
@@ -2791,6 +2921,8 @@ R"(
         bool   mediumResume = false;   // the light point was a medium collision's, and the path goes on from it
         bool   mediumEnds = false;     // or ends there
         float  previousPdf = 0.0;     // the material's density for the direction that reached `found`
+        float  previousGoingOn = 0.0; // and the part of it that was allowed to go on (pdfGoingOn)
+        uint4  taken = uint4(0, 0, 0, 0);   // bounces by kind: diffuse, glossy, transmission, volume
         bool   previousBroad = false;  // and whether it was drawn from a broad lobe: what it meets may be read from the cache
         bool   previousWeighs = false;   // and whether emission met there is weighed against it
         // Where that direction was drawn: the last vertex that sampled its
@@ -2834,6 +2966,9 @@ R"(
             previousNormal = keptGet3(keptAt + 15u);
             previousLo = moments[keptAt + 18u];
             previousHi = moments[keptAt + 19u];
+            const uint kinds = moments[keptAt + 31u];
+            taken = uint4(kinds & 0xFFu, (kinds >> 8u) & 0xFFu, (kinds >> 16u) & 0xFFu, kinds >> 24u);
+            previousGoingOn = asfloat(moments[keptAt + 32u]);
             vertexSeen = true;
             foundByRay = true;
             resumed = true;
@@ -2861,7 +2996,9 @@ R"(
                     // L_e (1 - exp(-tau)), as a glowing gas does.
                     carried += throughput * glow * (float3(1.0) - albedo);
                     throughput *= albedo;
-                    const bool mediumGoesOn = bounce - crossed < path.bounces && kTraces;
+                    // A scattering is a volume bounce, and stops at that kind's limit.
+                    bool mediumGoesOn = bounce - crossed < path.bounces && kTraces &&
+                                        (!kPathLimits || taken[kBounceVolume] < path.volumeBounces);
                     // THE EMITTING TRIANGLES FROM A MEDIUM, as from a surface:
                     // their share of the choice draws a point on one, the
                     // phase stands for the lobes, and the shadow ray is
@@ -2908,6 +3045,13 @@ R"(
                             if (path.groupsIndirect == 0u) addGroup(groups, group, throughput * direct * opacity);
                         }
                     }
+                    // A dim path past the roulette's depth ends here as one
+                    // out of bounces does: what next event estimation gathered
+                    // above stands, weighed as it was, since what survives is
+                    // weighed up by what the roulette cut.
+                    if (mediumGoesOn && !rouletteSurvives(throughput, bounce, tid, sample)) {
+                        mediumGoesOn = false;
+                    }
                     if (!mediumGoesOn) {
                         if (towardEmitter) {
                             mediumResume = true;
@@ -2915,6 +3059,9 @@ R"(
                             continue;
                         }
                         break;
+                    }
+                    if (kPathLimits) {
+                        taken[kBounceVolume] += 1;
                     }
                     const float3 wo = -d;
                     d = hgSample(wo, g, float2(mediumRandom(rng), mediumRandom(rng)));
@@ -2930,6 +3077,7 @@ R"(
                     // against the draw above, where that drew any.
                     previousWeighs = share > 0.0;
                     previousPdf = hgPhase(dot(wo, d), g);
+                    previousGoingOn = previousPdf;
                     previousFrom = p;
                     previousNormal = float3(0.0);
                     if (bounce == 0) {
@@ -3149,7 +3297,7 @@ R"(                    }
                                     if (previousWeighs && misWeighs(light)) {
                                         const float other = lightChoiceProbability(k, previousFrom, previousNormal) *
                                                             lightPdfImaged(light, previousFrom, previousNormal, d);
-                                        weight = previousPdf * previousPdf / (previousPdf * previousPdf + other * other);
+                                        weight = misMaterial(previousPdf, previousGoingOn, other);
                                     }
                                     const float3 reachedLight = throughput * lh.radiance * weight;
                                     carried += reachedLight;
@@ -3232,7 +3380,7 @@ R"(
                 float emissionWeight = 1.0;
                 if (previousWeighs && any(cur.stack.emission > float3(0.0))) {
                     const float other = emissivePdfAt(found.s, found.positionWorld, previousFrom, previousNormal);
-                    emissionWeight = previousPdf * previousPdf / (previousPdf * previousPdf + other * other);
+                    emissionWeight = misMaterial(previousPdf, previousGoingOn, other);
                 }
                 if (!transferMode) {
                     carried += throughput * cur.stack.emission * emissionWeight;
@@ -3275,9 +3423,11 @@ R"(
                                 : float3(0.0);
                         if (any(glassThrough > float3(0.0))) {
                             float weight = 1.0;
-                            if (pathGoesOn(bounce - crossed, crossed, cur, lp.wi) && path.mis != 0) {
-                                const float other = stackPdf(cur.stack, cur.toEye, lp.wi);
-                                weight = lp.weighPdf * lp.weighPdf / (lp.weighPdf * lp.weighPdf + other * other);
+                            if (path.mis != 0) {
+                                const float other = pdfGoingOn(cur, lp.wi, bounce - crossed, crossed, taken);
+                                if (other > 0.0) {
+                                    weight = lp.weighPdf * lp.weighPdf / (lp.weighPdf * lp.weighPdf + other * other);
+                                }
                             }
                             const float throughSplats =
                                 kSplatShadows ? splatVisibility(cur.inputs.positionWorld,
@@ -3303,7 +3453,7 @@ R"(
                         }
                     }
                 } else if (!transferMode) {
-                    const float3 direct = gatherLight(cur, tid, sample, bounce, crossed, mask, group);
+                    const float3 direct = gatherLight(cur, tid, sample, bounce, crossed, taken, mask, group);
                     carried += throughput * direct;
                     if (kLightGroups) {
                         if (path.groupsIndirect == 0u) addGroup(groups, group, throughput * direct * opacity);
@@ -3453,6 +3603,20 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
     R"(            if (!pathGoesOn(bounce - crossed, crossed, cur, ms.wi)) {
                 break;
             }
+            // And only while the kind of bounce the lobe takes is under its
+            // limit. A transfer's first step is a white Lambert's.
+            const uint kind = transferMode && bounce == 0
+                                  ? kBounceDiffuse
+                                  : bounceKindOf(cur.stack.lobes[ms.lobe], dot(cur.inputs.normalWorld, ms.wi) < 0.0);
+            if (kPathLimits && taken[kind] >= bounceLimit(kind)) {
+                break;
+            }
+            // What of the material's density goes on this way, for the weight
+            // a light or an emitter this ray meets is given: ms.pdf itself
+            // unless a kind has a limit.
+            const float goingOn = ms.delta || !kindsLimited() || (transferMode && bounce == 0)
+                                      ? ms.pdf
+                                      : pdfGoingOn(cur, ms.wi, bounce - crossed, crossed, taken);
             // A reflection under the triangle (underTriangle) goes nowhere.
             const bool sided = triangleSided(cur);
             if (!through && underTriangle(cur, sided, ms.wi)) {
@@ -3474,6 +3638,12 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
             throughput *= ms.weight;
             if (!any(throughput > float3(0.0))) {
                 break;
+            }
+            if (!rouletteSurvives(throughput, bounce, tid, sample)) {
+                break;
+            }
+            if (kPathLimits) {
+                taken[kind] += 1;
             }
             const float3 p = cur.inputs.positionWorld;
             const float3 n = cur.inputs.normalWorld;
@@ -3543,11 +3713,11 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
                     float weight = 1.0;
                     if (!ms.delta) {
                         const float other = lightChoiceProbability(k, p, n) * lightPdfImaged(light, p, n, d);
-                        weight = ms.pdf * ms.pdf / (ms.pdf * ms.pdf + other * other);
+                        weight = misMaterial(ms.pdf, goingOn, other);
                     } else if (glassCarried) {
                         const float other = lightChoiceProbability(k, previousFrom, previousNormal) *
                                             lightPdfImaged(light, previousFrom, previousNormal, d);
-                        weight = previousPdf * previousPdf / (previousPdf * previousPdf + other * other);
+                        weight = misMaterial(previousPdf, previousGoingOn, other);
                     }
                     const float3 reachedLight = throughput * lh.radiance * weight;
                     carried += reachedLight;
@@ -3568,6 +3738,7 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
                 ++glassLayers;   // the draw, its density and where it was made stand
             } else {
                 previousPdf = ms.pdf;
+                previousGoingOn = goingOn;
                 previousBroad = !ms.delta && ms.pdf < 1.0;
                 previousWeighs = path.mis != 0 && !ms.delta;
                 previousFrom = p;
@@ -3617,6 +3788,9 @@ R"(            // deep before the ray is out again, and at the default of one
             moments[e + 24u] = asuint(foundBy.barycentrics.y);
             keptPut3(e + 25u, foundFrom);
             keptPut3(e + 28u, foundAlong);
+            moments[e + 31u] = min(taken.x, 255u) | (min(taken.y, 255u) << 8u) | (min(taken.z, 255u) << 16u) |
+                               (min(taken.w, 255u) << 24u);
+            moments[e + 32u] = asuint(previousGoingOn);
             keptHead = keptSlot + 1u;
             hitDepth = depthHere;
             alpha += opacity;
@@ -4356,7 +4530,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         moments.bytes = pixels * 4 * 2;
         if (keptCapacity != 0) {
             // The heads' plane, the count, the entries (kKeptWords).
-            moments.bytes = (pixels * 3 + 1 + uint64_t{keptCapacity} * 32) * 4;
+            moments.bytes = (pixels * 3 + 1 + uint64_t{keptCapacity} * kKeptEntryWords) * 4;
         }
         moments.bytes += seenWords * 2 * 4;
         moments.elementBytes = 4;
@@ -4402,7 +4576,7 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         });
         cacheRevision_ = settings.cacheRevision;
     }
-    const uint64_t seenBase = keptRoom_ != 0 ? pixels * 3 + 1 + uint64_t{keptRoom_} * 32 : pixels * 2;
+    const uint64_t seenBase = keptRoom_ != 0 ? pixels * 3 + 1 + uint64_t{keptRoom_} * kKeptEntryWords : pixels * 2;
     if (seenWords != 0) {
         if (!seenStep_.has_value()) {
             auto made = gpu::ComputeKernel::create(*library_, "athenea/technique/light_seen", "lightSeenStep");
@@ -4549,6 +4723,11 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         setCamera(cursor["camera"], projection, width, height);
         cursor["path"]["samples"].setData(samples);
         cursor["path"]["bounces"].setData(settings.bounces);
+        cursor["path"]["rouletteDepth"].setData(settings.limits.rouletteDepth);
+        cursor["path"]["diffuseBounces"].setData(settings.limits.diffuse);
+        cursor["path"]["glossyBounces"].setData(settings.limits.glossy);
+        cursor["path"]["transmissionBounces"].setData(settings.limits.transmission);
+        cursor["path"]["volumeBounces"].setData(settings.limits.volume);
         cursor["path"]["seed"].setData(settings.seed);
         cursor["path"]["accumulated"].setData(already);
         const bool tree = frame.chooseLights && frame.lightBvh && frame.lights != nullptr && frame.lights->hasBvh();

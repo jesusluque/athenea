@@ -1695,6 +1695,10 @@ a million samples each), a cone in its own solid angle and an area light on
 its own surface; a round trip checks the mapping without statistics; and
 `lightCdf` checks the table itself -- every sum non-decreasing from zero,
 each step of the marginal its row's total.
+And in the path tracer, with MIS: a plane under a sky with a sun in it, one
+bounce, gathered by the image's distribution and around the surface -- at
+4096 paths the frames' means must agree within 5e-3, and at 16 paths the
+image's must be the less noisy against the deep frame.
 
 ### The cylinder, added with M6
 
@@ -2586,6 +2590,83 @@ shutter slice (the table is the frame's). From inside media they are now
 (M9, *Emitting triangles from a medium*). A table of
 millions of triangles accumulates in float: a triangle whose power is below
 the running total's precision is sampled with a rounded probability.
+
+### Fewer rays a path: Russian roulette and bounce limits by kind (proposal 021)
+
+From the `p021-pt-speed` branch of 3 Oct, brought onto the path tracer of 12 Dec (the kept paths, the light
+choice, the glass a shadow ray passes). Its first step is the dome sampled by its image (the lights section, "The
+dome").
+
+**Russian roulette** (`technique::PathLimits::rouletteDepth`, `athenea:rouletteDepth`, `--roulette-depth`), after
+pbrt-v4's `rrBeta` (Apache-2.0) and Falcor's PathTracer (BSD-3): past that many bounces a path whose throughput has
+fallen below one survives with probability its largest channel and is divided by it. The mean is unchanged -- what
+survives, weighed up, is what would have gone on -- and a path that keeps its energy (a white furnace, a mirror) is
+never cut. After a lobe's sample and before its ray, and after a medium's collision before its phase sample; a
+collision whose path the roulette ends still shades the emitter its next event estimation chose, as one out of
+bounces does.
+
+- **Off by default** (`technique::kDefaultRouletteDepth` = 0), where the branch had 3: every figure a bake or a
+  frame is validated by here was measured without it, and a transfer bake's paths are counted and shared out. The
+  constant is the one place the default is said.
+- **Roulette and MIS**: next event estimation's weight assumes the material's ray goes on; roulette ends that ray
+  with probability 1 - q and weighs the survivors by 1/q, so in expectation it does go on, and the weights still
+  sum to one.
+- **Checked**: the closed emissive shell's series stays exact with roulette off, and with it on at depths 1 and 3
+  over 8 bounces the frame's mean is the series within 5e-3.
+
+**Bounce limits by kind** (`technique::PathLimits`, `athenea:diffuseBounces`, `athenea:glossyBounces`,
+`athenea:transmissionBounces`, `athenea:volumeBounces`, and the same as `--diffuse-bounces` and so on), after
+Falcor's PathState (BSD-3): a path counts its diffuse reflections, its glossy and specular ones, its transmissions
+and its scatterings in a medium, and leaves a vertex by a lobe only while that kind is under its limit. Within the
+total, which still decides first, with the glass's free crossings; a transmission limit caps those too.
+
+- **Which kind a bounce is**: a direction that crosses the surface is a transmission whatever lobe drew it;
+  otherwise an Oren-Nayar, Burley or translucent lobe's is diffuse and every other lobe's -- dielectric and
+  conductor reflections, Schlick, sheen, a fibre's -- glossy. `stackSample` says which lobe drew a sample
+  (`LobeSample::lobe`).
+- **MIS with a limit.** Where some lobes may go on and others not, the material's strategy reaches a light along a
+  direction with the density of the lobes going on (`stackPdfMasked`), and that is what next event estimation is
+  weighed against (`pdfGoingOn`). A light or an emitter the material's ray meets, drawn with the whole stack's
+  density p of which g went on, is weighed p g / (g^2 + q^2) against next event estimation's q (`misMaterial`): the
+  two weights then sum to one over the direct light, which is counted once and whole. What a limit cuts is what
+  lies past that light. With no limit of a kind g is p and this is the power heuristic, as before; a path that
+  went straight on through glass a shadow ray passes carries its vertex's g with its p.
+- **A kept path** (kKept) carries the four counts and g in its entry, which is 34 words where it was 32.
+- **Unlimited by default**, so no frame changes unless asked.
+- **Checked**, exactly, on the closed shell (a diffuse lobe, no roulette): six bounces of which two may be diffuse
+  read the series to two; none diffuse, the emission alone; and limits on the kinds the shell never bounces by --
+  glossy, transmission, volume -- cut nothing.
+
+**Kept out of the kernel with media** (`kPathLimits`, which is `!kVolumes`): there the total and the free
+crossings decide alone, so a frame with media takes neither the roulette nor a limit by kind, and
+`athenea:volumeBounces` is read and has no effect yet. `docs/development.md` §2 asks it of whatever the path
+tracer's kernel gains, until `[repeat]` passes with it in.
+
+**Measured** on Metal (Apple M5 Pro, release preset), `athenea stage tests/data/validate/two_balls.usda --technique
+rt --size 960x540 --path-samples 8 --path-bounces 8 --frames 9 --no-readback`, three rounds alternated between
+main's binary (708d11c3) and this one, the median of the three medians:
+
+| | ms a frame | against main |
+|---|---|---|
+| main (v0.6.0) | 347.68 | -- |
+| this, as it defaults (no roulette, no limit) | 301.75 | 0.87 |
+| this, `--roulette-depth 3` | 196.19 | 0.56 |
+
+The frame as it defaults is main's bit for bit (`athenea compare`: relMSE 0, max 0); what it gains is the lighter
+`Surface` of "The bake on CUDA through the compute BVH". With the roulette the means agree (0.0979043 against
+0.0979036 in red, the others equal) and the frame of 8 paths differs from the one without by relMSE 3.1e-5.
+
+**`[repeat]` on Metal.** "A path traced frame through a medium is the same frame from two renderers" passes on
+main and fails here: 432 floats of 2,073,600 pixels differ between two loads (126 pixels over two codes, max 14),
+with the mean main's; under `ATHENEA_METAL_LOCALS=zero` it is bit for bit. It fails with the roulette and the
+limits out of the tree as well (68,965 floats), so it comes with any change to the text that kernel imports -- the
+`Surface`, the dome's distribution -- as "The kernel with media reads no unwritten local" (22 Nov) describes. The
+other five `[repeat]` cases pass.
+
+**Not done.** The kernel with media compiled alone with its locals initialised, which would hold `[repeat]`
+whatever the text. The proposal's later steps (texture LOD past the first hit, a wavefront with material queues, a
+software SAH BVH). A limit by kind on a stage with glass, a medium or emitting triangles is checked by no test:
+the shell is diffuse alone. The limits were not run on CUDA.
 
 ## Complete USD: animation and movement (M7)
 
@@ -32141,12 +32222,14 @@ The BVH route's median rose from 4.1 to 8.0 ms over the rounds while the ray rou
   that route.
 - The ray pipeline's cutout pass (an any-hit program over the materials' `opacityThreshold`).
 
-## The bake on CUDA through the compute BVH, on main; where its time goes (30 Nov)
+## The bake on CUDA through the compute BVH: where its time goes (30 Nov; on main 12 Dec)
 
-The compute BVH route of 24 Oct (*Path tracing on CUDA through the compute BVH*) was on a branch that never
-reached main: on main a CUDA bake still went through the OptiX pipeline, and under WSL2, which loads no OptiX
-(its `libnvoptix.so.1` is a 14 KB stub), it was refused. It is brought onto main here, with the ray margin
-main gained since (`path.leave`, in place of the route's fixed millimetre).
+From the `perf-bake` branch of 30 Nov, which stood on the compute BVH route of 24 Oct (*Path tracing on CUDA
+through the compute BVH*, already on main). What it added is here: the path tracer compiles only the kernel a
+frame traces with, a `Surface` reads its records where they are asked for, the compute BVH's mesh walk goes front
+to back, the driver's JIT can be held to a number of registers (`ATHENEA_CUDA_MAX_REGISTERS`, 128 for a bake),
+and `ATHENEA_PATH_PIPELINE=1` keeps the OptiX pipeline for measuring. Every CUDA figure below is the branch's,
+measured on 30 Nov; none was measured again on main of 12 Dec, which was put together on a Mac (Metal).
 
 The stage throughout: the OpenChessSet pawn, its two meshes (45 100 triangles), three UsdLux lamps (a
 distant key, a sphere fill, a rect rim) and no dome; `mesh2splat --resolution 256 --max-splats 200000
@@ -32226,10 +32309,11 @@ size. Slang and nvrtc together take about 20 s. On Windows a cold bake is slower
 236 s under WSL2 on the same laptop.
 
 **On Metal**, the lighter `Surface` moves the kernel with media's text, and `[repeat]`'s "paths through
-a medium" differs between two loads again (273 floats, max 43): the unwritten local of 19 Nov, which that
-kernel had been right by its arrangement alone. With `ATHENEA_METAL_LOCALS=zero` it is bit for bit. The
-technique tests (64 of 65, one skipped), `[scene]` (14) and the usd tests of paths, glass, lights,
-emission and bakes (81 of 82, that case the one) pass otherwise.
+a medium" differs between two loads again (273 floats, max 43, on the branch; 432 floats, max 14, on main of
+12 Dec with the dome's distribution and the path limits beside it): the kernel had been right by its
+arrangement alone. With `ATHENEA_METAL_LOCALS=zero` it is bit for bit. On main of 12 Dec the technique tests
+(65 of 66, one skipped) and the usd tests of paths, glass, lights, emission and bakes (111 of 114, two
+skipped, that case the one) pass otherwise.
 
 **Not done.** The local that the kernel with media leaves unwritten, found. The kernel made smaller -- its context of node parameters, the `Found` kept five times, the
 shading state copied -- which is what both the warm and the cold times wait on. The OptiX pipeline is kept

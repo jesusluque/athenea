@@ -996,6 +996,11 @@ athenea solidify clouds/M_Pawn_Body_W.usdc ssf/M_Pawn_Body_W.usdc
 | `--visibility` | `automatic` \| `raster` \| `rays` \| `bvh` | `automatic` | cómo se ven las mallas |
 | `--path-samples` | entero | `1` | rt: caminos por píxel en cada pasada |
 | `--path-bounces` | entero | `1` | rt: rebotes tras el primer impacto; atravesar un vidrio (entrar en él, salir de él, dentro de él) no es uno, hasta 8 por camino |
+| `--roulette-depth` | entero | `0` | rt: rebotes antes de que la ruleta rusa pueda terminar un camino cuyo throughput es menor que uno; `0`, el valor por defecto, nunca. No en un frame con medios, cuyo kernel no toma ni la ruleta ni los límites por tipo |
+| `--diffuse-bounces` | entero | sin poner: sin límite propio | rt: reflexiones difusas que puede tomar un camino; dentro de `--path-bounces` |
+| `--glossy-bounces` | entero | sin poner: sin límite propio | rt: reflexiones glossy y especulares (todos los lóbulos menos los difusos) |
+| `--transmission-bounces` | entero | sin poner: sin límite propio | rt: direcciones que cruzan una superficie, sea cual sea el lóbulo; limita también los 8 cruces de vidrio gratuitos |
+| `--volume-bounces` | entero | sin poner: sin límite propio | rt: dispersiones en un medio. Se lee y aún no tiene efecto: el kernel con medios no toma ningún límite por tipo |
 | `--path-total` | entero | `1` | rt: caminos por píxel hasta los que se dibuja |
 | `--quiet` | flag | apagado | rt: sin línea de progreso en la salida de error. Sin él, una imagen cuyo `--path-total` pasa de uno imprime `stage: 24 of 64 paths a pixel, pass 6, 3.1 s, about 5.2 s left` tras sus pasadas -- redibujada en el sitio dos veces por segundo en un terminal, una línea cada diez segundos en un fichero o una tubería, y una vez cuando la imagen tiene su total; con `--frames` o `--cameras` dice qué imagen. `ATHENEA_PROGRESS=0` hace lo mismo |
 | `--ray-margin` | float | el de `athenea:rayMargin` | rt: cuánto se separa un rayo de una superficie, como fracción de su distancia al origen (`athenea:rayMargin`) |
@@ -1073,6 +1078,8 @@ están en §5.
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, muestras por píxel de las que se resuelven los bordes de las mallas; 0 es una muestra por píxel |
 | `--path-samples` | entero | `1` | rt: caminos por píxel y frame |
 | `--path-bounces` | entero | `4` | atravesar un vidrio no es un rebote, hasta 8 por camino |
+| `--roulette-depth` | entero | `0` | como el de `athenea stage` |
+| `--diffuse-bounces`, `--glossy-bounces`, `--transmission-bounces`, `--volume-bounces` | entero | sin poner: sin límite propio | como los de `athenea stage` |
 | `--path-total` | entero | `64` | dónde el frame cuenta como convergido, y se denoisea |
 | `--denoise` | flag | apagado | |
 | `--no-default-lights` | flag | luces por defecto encendidas | una escena sin luces se queda a oscuras |
@@ -2985,6 +2992,11 @@ en un panel; el segundo se lee donde se encuentre y no sale.
 | `athenea:lightChoice` | string | `seen` | rt: por qué se elige la única luz que un camino pide en cada vértice. `power`: la potencia del frame, sea cual sea el punto. `reach`: lo que cada luz deja en el punto sin nada en medio. `seen`: eso, por cuánto de cada luz han visto llegar allí los propios caminos de la imagen -- contado por celdas de un sesentaicuatroavo del alcance de la escena, con los primeros caminos de la imagen dibujados en partes de 1, 1, 2, 4 para que el resto se elija por ellos (una pasada sigue añadiendo `athenea:pathSamples`). La misma luz de media con las tres, y con `seen` la misma imagen dos veces. `reach` y `seen` son para de 2 a 16 luces y un frame sin volumen; en otro caso, y donde `athenea:chooseLights` tiene un árbol de luces, la elección es la que era |
 | `athenea:pathSamples` | int | `1` | rt: caminos por píxel y pasada |
 | `athenea:pathBounces` | int | `1` | rt: rebotes tras el primer impacto; hasta 8 cruces de un vidrio por camino no cuentan |
+| `athenea:rouletteDepth` | int | `0` | rt: rebotes antes de la ruleta rusa; `0`, el valor por defecto, ninguna. Sin sesgo: la media se queda, los caminos tenues paran. No en un frame con medios, cuyo kernel no toma ni la ruleta ni los límites por tipo |
+| `athenea:diffuseBounces` | int | `-1` | rt: reflexiones difusas que puede tomar un camino; negativo: sin límite propio, decide `athenea:pathBounces` |
+| `athenea:glossyBounces` | int | `-1` | rt: reflexiones glossy y especulares, igual |
+| `athenea:transmissionBounces` | int | `-1` | rt: transmisiones, igual; limita también los cruces de vidrio gratuitos |
+| `athenea:volumeBounces` | int | `-1` | rt: dispersiones en un medio, igual. Se lee y aún no tiene efecto: el kernel con medios no toma ningún límite por tipo |
 | `athenea:pathTotal` | int | `1` | rt: caminos por píxel hasta converger |
 | `athenea:pathAdaptive` | bool | `false` | parar un píxel cuando su error baja lo suficiente |
 | `athenea:pathError` | float | `0.02` | el error estándar relativo en que para |

@@ -971,6 +971,11 @@ athenea solidify clouds/M_Pawn_Body_W.usdc ssf/M_Pawn_Body_W.usdc
 | `--visibility` | `automatic` \| `raster` \| `rays` \| `bvh` | `automatic` | how meshes are seen |
 | `--path-samples` | integer | `1` | rt: paths a pixel each pass |
 | `--path-bounces` | integer | `1` | rt: bounces after the first hit; going through a glass (into it, out of it, inside it) is not one, up to 8 a path |
+| `--roulette-depth` | integer | `0` | rt: bounces before Russian roulette may end a path whose throughput is under one; `0`, the default, never. Not in a frame with media, whose kernel takes neither the roulette nor the limits by kind |
+| `--diffuse-bounces` | integer | unset: no limit of its own | rt: diffuse reflections a path may take; within `--path-bounces` |
+| `--glossy-bounces` | integer | unset: no limit of its own | rt: glossy and specular reflections (every lobe but the diffuse ones) |
+| `--transmission-bounces` | integer | unset: no limit of its own | rt: directions that cross a surface, whatever lobe; caps the 8 free glass crossings too |
+| `--volume-bounces` | integer | unset: no limit of its own | rt: scatterings in a medium. Read and not yet in effect: the kernel with media takes no limit by kind |
 | `--path-total` | integer | `1` | rt: paths a pixel the image is drawn until it holds |
 | `--quiet` | flag | off | rt: no progress line on standard error. Without it an image whose `--path-total` is above one prints `stage: 24 of 64 paths a pixel, pass 6, 3.1 s, about 5.2 s left` after its passes -- redrawn in place twice a second on a terminal, a line every ten seconds in a file or a pipe, and once when the image holds its total; with `--frames` or `--cameras` it says which image. `ATHENEA_PROGRESS=0` does the same |
 | `--ray-margin` | float | `athenea:rayMargin`'s | rt: how far a ray leaves a surface, as a share of its distance from the origin (`athenea:rayMargin`) |
@@ -1047,6 +1052,8 @@ Present only in a build with the viewer. The window's controls are in §5.
 | `--mesh-antialias` | `0`, `4`, `8`, `16` | `4` | raster: `athenea:meshAntialias`, samples a pixel the meshes' edges are resolved from; 0 is one sample a pixel |
 | `--path-samples` | integer | `1` | rt: paths a pixel each frame |
 | `--path-bounces` | integer | `4` | going through a glass is not a bounce, up to 8 a path |
+| `--roulette-depth` | integer | `0` | as `athenea stage`'s |
+| `--diffuse-bounces`, `--glossy-bounces`, `--transmission-bounces`, `--volume-bounces` | integer | unset: no limit of its own | as `athenea stage`'s |
 | `--path-total` | integer | `64` | where the frame counts as converged, and is denoised |
 | `--denoise` | flag | off | |
 | `--no-default-lights` | flag | default lights on | a stage with no lights stays unlit |
@@ -2890,6 +2897,11 @@ found and does not.
 | `athenea:lightChoice` | string | `seen` | rt: what a path's one light a vertex is chosen by. `power`: the frame's power, whatever the point. `reach`: what each light lays at the point with nothing between. `seen`: that, by how much of each light the image's own paths have seen get through there -- counted a cell of a sixty-fourth of the scene's reach, the image's first paths drawn in parts of 1, 1, 2, 4 so the rest are chosen by them (a pass still adds `athenea:pathSamples`). The same light on average by all three, and by `seen` the same image twice. `reach` and `seen` are for 2 to 16 lights and a frame without a volume; otherwise, and where `athenea:chooseLights` has a light tree, the choice is as it was |
 | `athenea:pathSamples` | int | `1` | rt: paths a pixel each pass |
 | `athenea:pathBounces` | int | `1` | rt: bounces after the first hit; up to 8 crossings of a glass a path are not counted |
+| `athenea:rouletteDepth` | int | `0` | rt: bounces before Russian roulette; `0`, the default, none. Unbiased: the mean stays, the dim paths stop. Not in a frame with media, whose kernel takes neither the roulette nor the limits by kind |
+| `athenea:diffuseBounces` | int | `-1` | rt: diffuse reflections a path may take; negative: no limit of its own, `athenea:pathBounces` decides |
+| `athenea:glossyBounces` | int | `-1` | rt: glossy and specular reflections, the same way |
+| `athenea:transmissionBounces` | int | `-1` | rt: transmissions, the same way; it caps the free glass crossings too |
+| `athenea:volumeBounces` | int | `-1` | rt: scatterings in a medium, the same way. Read and not yet in effect: the kernel with media takes no limit by kind |
 | `athenea:pathTotal` | int | `1` | rt: paths a pixel to converge to |
 | `athenea:pathAdaptive` | bool | `false` | stop a pixel once its error is low enough |
 | `athenea:pathError` | float | `0.02` | the relative standard error it stops at |
