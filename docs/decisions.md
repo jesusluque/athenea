@@ -30604,6 +30604,50 @@ paths, 2 bounces, 480×270; 72 s the first time with its kernels compiled, 4.7 s
 s), brought in (1.1 s) and drawn alone by F12 as gaussians; `tx_module.spz` imported (converted inside Blender) and
 drawn; `aofx list` and the Invert effect over the render.
 
+### On 0.6.0 (12 Dec)
+
+The branch was merged onto 0.6.0, which already held `lod-stagger`, `athz` and the fix for a medium's gaussians.
+What changed where the two met:
+
+- **`stage_camera` answers main's `StageRenderer::stageCamera`**: the camera to world with its scale removed, and
+  the stage's metres per unit beside the lens. The branch's own reader, which kept the scale, is gone; its guard is
+  kept, so a path with no prim at it answers "no camera" (asking a null prim its type throws).
+- **The server keeps its frame loop, streams and subscriptions.** What a file is drawn as (`resolveStage`,
+  `renderScene`, the `athenea` and `stage_camera` tools) is functions of its own ahead of `ensureStage`; the session
+  holds the file asked for, the video's variant and the command runner beside what it held.
+- **`shoot` is told whether to denoise.** `neural-scene shoot` denoises unless `--no-denoise` since 8 Dec, so the
+  node's and the add-on's *Denoise* pass `--denoise` or `--no-denoise`, not `--denoise` or nothing.
+- **hdAthenea's commands carry `Equirect.cpp`**: `CmdStage.cpp` is compiled into the plug-in for `convert`, and
+  `athenea stage` in it calls `renderEquirect`.
+- **The bundle is installed and carried.** Main's install rules (the plugin and its licences under `ofx/`) stand
+  beside `athenea_ofx_carry`, which copies the server, the shaders and the effects into the build tree's bundle.
+
+Checked on Metal (M5 Pro, release): the 21 cases of `athenea_mcp_tests` with the four `[formats]` ones (the `.athv`
+one encoded by VideoToolbox), `ofx_node_against_stage_raster` and `_rt`, the quads against the tiles and the three
+tests of a medium's gaussians pass. The bridge's end-to-end case failed once on `seen.interpolated > 0` (no frame
+fell between two camera reports) and passed three runs after, as 0.6.0's binary does. In Blender 5.3 in the
+background the plug-in answers ABI 3 and carries `athenea_neural_scene`, `athenea_aofx` and `athenea_convert`; the factory cube is shot into a `.aths` (8 paths,
+1 bounce, 320×180: 57 s with the kernels compiled), drawn (1.7 s), brought in as a `.athc` (2.3 s) and drawn alone
+by F12; `aofx list` finds the six bundles. The add-on's own tests pass (`tests/blender/run.sh cpu` and `gpu`).
+Natron 2.6 in the background (`Natron -b`, a script that makes the node and a Write node) writes the lit square
+through its stage camera at 1920×1080, rasterised and path traced (16 paths): the plugin loaded there is the one
+built on the branch in November, driving this tree's server through `ATHENEA_MCP`.
+
+A frame at 640×360 through the server, written as an EXR, timed around the call under the GPU queue's background
+priority:
+
+| File | First frame | Each frame after (median) |
+|---|---|---|
+| `.aths` (a square under a sky, shot at 96×64) | 2330 ms | 113 ms |
+| the same by `athenea neural-scene render` run as a program each frame (0.6.0) | 4024 ms | 3319 ms |
+| `.athv` (three frames of 192 gaussians, asked for in turn) | 2384 ms | 344 ms |
+| `.ply` (192 gaussians; the stage made of it kept) | 2426 ms | 367 ms |
+
+A video's frame costs what a capture's does: the variant selected is not what the frame's time is.
+
+Not checked: the Windows build of the node and of the add-on, Nuke, the node inside Natron's own interface, and
+this tree's own plugin binary inside Natron (it is the one `ofx_node_against_stage_*` loads).
+
 ## .athz: pages a GPU decodes (research 101, core and E1, 25 Oct)
 
 A second container beside `.athc`, holding the same thing -- each merged level's groups and the cloud's own
