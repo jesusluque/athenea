@@ -201,7 +201,7 @@ lo que ve.
 | Open Image Denoise | `--denoise` y `athenea:denoise` no hacen nada; un frame trazado se queda como lo reunió. |
 | libwebp | Nada por defecto: donde el sistema no la tiene se descarga y se compila como biblioteca estática (1.5.0, `ATHENEA_FETCH_CODECS`, activa por defecto). Con la opción apagada, las nubes `.sog` se rechazan al leerlas. |
 | OpenVDB | los campos de volumen `.vdb` se rechazan al leerlos. El path tracer sigue necesitando `nanovdb/PNanoVDB.h` de NanoVDB, solo cabecera: un prefijo de USD que no la tiene nombra un directorio que la contiene con `-DATHENEA_NANOVDB_INCLUDE=<dir>`, o el configure avisa de que los kernels del path tracer no compilarán. |
-| Cabeceras de OptiX (CUDA) | el ray tracing por pipeline en CUDA: la visibilidad de las mallas por rayos (`--visibility rays`) y la ruta por hardware del trazador de splats. El path tracer y los horneados trazan allí por el BVH por compute, estén o no. |
+| Cabeceras de OptiX (CUDA) | el ray tracing por pipeline en CUDA: la visibilidad de las mallas por rayos (`--visibility rays`, y `automatic` allí en un frame que no es path traced y cuyos materiales no recortan nada; sin las cabeceras `automatic` es el BVH por compute) y la ruta por hardware del trazador de splats. El path tracer y los horneados trazan allí por el BVH por compute, estén o no. |
 | zstd | Nada por defecto: se descarga y se compila como libwebp (1.5.7). Con `ATHENEA_FETCH_CODECS=OFF`, las nubes `.spz` se rechazan, con `this build reads no .spz`. |
 | Dawn (`ATHENEA_WEBGPU` apagado, por defecto) | el backend WebGPU: `ATHENEA_BACKEND=webgpu` informa `WebGPU (not built in)`. Nada más. |
 

@@ -32094,6 +32094,50 @@ progress, the counts in the delegate's `GetRenderStats` for a host (usdview, Ble
 viewer, a rate that leaves the stage's load out, and a held image not being traced a pass past its total.
 
 
+## A still set seen by a moving camera on CUDA: automatic visibility takes the pipeline (23 Oct; on main 12 Dec)
+
+From the `static-fast` branch of 23 Oct. Its first half, a ray tracing top level that stands while only the camera
+moves, reached main by another commit the day after ("What a frame still waited for", 24 Oct:
+`GpuScene::placementRevision`). What that left out is here.
+
+A set of 162 lightmapped meshes drawn unlit (`news_studio.usda`, 1920x1080, `--no-readback`, `--drift 0.01`) spent
+most of a CUDA frame on visibility. Automatic visibility took the compute BVH on CUDA, which has neither inline rays
+nor a rasteriser, and the BVH's tree of instances is in view space: a camera that moves builds that tree every
+frame. OptiX traces the hardware structure in a pipeline (`VisibilityTrace`), and its top level stands.
+
+- **Automatic takes the pipeline where there is no inline ray and no rasteriser** (CUDA), before the compute BVH.
+  The pipeline has no cutout pass, so a frame whose materials cut samples away, or whose meshes hide faces, still
+  goes to the BVH; that is decided after the scene's update, before anything is built for the route. A path traced
+  frame keeps the BVH there too: its rays walk the compute BVH on CUDA ("Path tracing on CUDA through the compute
+  BVH"), which is then built whatever the visibility, and serves it.
+- **A frame of unlit meshes alone builds no structure for shadow rays.** `shadeUnlit` draws such a frame on its own
+  and casts no shadow ray; the structure was still built on a device that traces inline where the visibility was
+  not the rays'. A path traced frame builds it as before.
+- **`RayTracingScene::topBuilds()`** counts the top level's builds. "the ray route and the compute BVH see the same
+  triangles" reads it after a camera move (none) and after a square moved (one); the ids of both routes agree in
+  all three views.
+
+Measured on the branch, 23 Oct, before main's top level stood (RTX 3070 laptop, CUDA, median of 299 frames, the
+fastest in brackets; four rounds run in turn on a GPU other jobs were using and that warmed as the rounds went on):
+
+| `news_studio.usda` | round 0 | round 1 | round 2 | round 3 |
+|---|---|---|---|---|
+| before, automatic (compute BVH) | 4.07 (3.68) ms | 5.44 (3.86) | 7.99 (4.19) | 7.96 (4.30) |
+| before, `--visibility rays` (top level built each frame) | 4.02 (2.59) | 4.01 (2.69) | 4.04 (2.91) | 4.43 (3.70) |
+| after, automatic (rays, the top level kept) | 4.01 (2.49) | 4.01 (2.43) | 4.02 (2.61) | 4.02 (2.74) |
+| after, `--visibility bvh` | 4.64 (3.90) | 6.99 (4.02) | 7.96 (4.36) | 8.02 (5.89) |
+
+The BVH route's median rose from 4.1 to 8.0 ms over the rounds while the ray route's stayed at 4.0. With
+`ATHENEA_STAGES=1` on the first runs, the mesh layer's visibility was 3.6 ms before and 1.0 ms after.
+
+### Not done
+
+- None of this was run on CUDA on main of 12 Dec: it was brought on a Mac, whose Metal device traces inline and
+  never takes the changed branch of the choice. The figures above are the branch's.
+- The compute BVH still builds its tree of instances each frame a camera moves; a frame with cutouts on CUDA takes
+  that route.
+- The ray pipeline's cutout pass (an any-hit program over the materials' `opacityThreshold`).
+
 ## The bake on CUDA through the compute BVH, on main; where its time goes (30 Nov)
 
 The compute BVH route of 24 Oct (*Path tracing on CUDA through the compute BVH*) was on a branch that never

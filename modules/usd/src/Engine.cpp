@@ -3587,12 +3587,26 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         ATHENEA_TRY(applyExposure(projection.exposure, settings.width, settings.height, targets));
         return ok();
     }
+    // Whether automatic took the ray pipeline (CUDA's OptiX), which has no
+    // cutout pass: a frame that needs one goes to the compute BVH instead,
+    // once the scene says (below).
+    bool automaticPipeline = false;
     if (visibility == MeshVisibility::Automatic) {
         // Rays first: a draw costs the host a few microseconds to record, and
         // Kitchen_set's 1800 of them outweigh a frame of rays at any size
-        // measured (docs/decisions.md, M2).
+        // measured (docs/decisions.md, M2). A device that traces only in a
+        // pipeline (CUDA) takes the pipeline before the compute BVH: the
+        // hardware's walk, and a top level that stands while only the camera
+        // moves, where the BVH builds its tree of instances each frame the
+        // view changes (docs/decisions.md, "A still set seen by a moving
+        // camera on CUDA"). Not a path traced frame: its rays walk the
+        // compute BVH there, which is then built anyway and serves the
+        // visibility too.
+        automaticPipeline = !(caps.rayQuery && caps.accelerationStructure) && !caps.rasterization &&
+                            caps.rayTracing && caps.accelerationStructure && technique != Technique::RayTraced;
         visibility = caps.rayQuery && caps.accelerationStructure ? MeshVisibility::Rays
                      : caps.rasterization                         ? MeshVisibility::Raster
+                     : automaticPipeline                          ? MeshVisibility::Rays
                                                                   : MeshVisibility::Bvh;
     }
     if (drawMeshes && visibility == MeshVisibility::Raster && !caps.rasterization) {
@@ -3756,6 +3770,9 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             ATHENEA_TRY(scene_->update(meshInstances, projection, meshSets, motionBuckets, shutterOpen, shutterClose,
                                    lightsMove));
         }
+        if (automaticPipeline && (materialCutouts_ || scene_->anyHidden())) {
+            visibility = MeshVisibility::Bvh;   // the pipeline has no cutout pass
+        }
         // The frame's lights, and what a shadow ray traces against: rays
         // shadow whatever route found the visibility, so the structure is
         // built even where the rasteriser drew. All of this uploads and
@@ -3878,7 +3895,11 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
         // form, the ratio's few rays.
         const bool meshLightsCast = meshLightInputs.on && meshLights_->clusters() > 0;
         const bool skyOcclusion = skyOcclusion_.load() && !pathTracing;
-        if (((lightTable_->anyShadow() || meshLightsCast || skyOcclusion) && inlineRays) ||
+        // A frame of unlit meshes alone casts no shadow ray (shadeUnlit draws
+        // it on its own), so nothing is built for one; the visibility pass
+        // still builds what its route traces.
+        const bool unlitAlone = !anyLit && anyUnlit && materialUnlit_.valid();
+        if (((lightTable_->anyShadow() || meshLightsCast || skyOcclusion) && inlineRays && !unlitAlone) ||
             (pathTracing && (inlineRays || (!bvhRays && device_->caps().rayTracing)))) {
             if (!rayTracingScene_.has_value()) {
                 auto accel = world::RayTracingScene::create(*library_);

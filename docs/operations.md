@@ -198,7 +198,7 @@ Everything here is found at configure time, and the effect is felt at run time.
 | Open Image Denoise | `--denoise` and `athenea:denoise` do nothing; a path traced frame stays as it gathered. |
 | libwebp | Nothing by default: where the system has none it is fetched and built as a static library (1.5.0, `ATHENEA_FETCH_CODECS`, on by default). With the option off, `.sog` clouds are refused when read. |
 | OpenVDB | `.vdb` volume fields are refused when read. The path tracer still needs NanoVDB's `nanovdb/PNanoVDB.h`, header-only: a USD prefix without it names a directory holding it with `-DATHENEA_NANOVDB_INCLUDE=<dir>`, or the configure warns that the path tracer's kernels will not compile. |
-| OptiX headers (CUDA) | ray tracing by pipeline on CUDA: mesh visibility by rays (`--visibility rays`) and the splat ray tracer's hardware route. The path tracer and the bakes trace through the compute BVH there whether or not it is present. |
+| OptiX headers (CUDA) | ray tracing by pipeline on CUDA: mesh visibility by rays (`--visibility rays`, and `automatic` there for a frame that is not path traced and whose materials cut nothing away; without the headers `automatic` is the compute BVH) and the splat ray tracer's hardware route. The path tracer and the bakes trace through the compute BVH there whether or not it is present. |
 | zstd | Nothing by default: fetched and built like libwebp (1.5.7). With `ATHENEA_FETCH_CODECS=OFF`, `.spz` clouds are refused, with `this build reads no .spz`. |
 | Dawn (`ATHENEA_WEBGPU` off, the default) | the WebGPU backend: `ATHENEA_BACKEND=webgpu` reports `WebGPU (not built in)`. Nothing else. |
 
