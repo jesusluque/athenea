@@ -4117,7 +4117,7 @@ Standard output carries protocol only; logging goes to standard error.
 | `stage_tree` | what is under a prim path: name, type, whether it has children |
 | `variants` | the variant sets the stage carries, and makes a selection |
 | `device_info` | the GPU opened and what it can do |
-| `render` | render the open stage; answers with a preview image and timings. Settings are sticky between calls |
+| `render` | render the open stage; answers with a preview image and timings. Settings are sticky between calls. The raster mesh layer's own, as `athenea stage` takes them: `meshAntialias` (0, 4, 8 or 16), `meshLightSamples`, `screenSpaceReflections`, `screenSpaceRefraction`. `skyIntensity` multiplies every dome's intensity and `lightScale` every other light's, from what the stage gave them (1 gives it back; remembered). `exposure` is the answered image's alone: `raw` holds the frame's own numbers, which the lights' scale changes and it does not |
 | `render_products` | render a `UsdRenderSettings` prim's products to EXR |
 | `pick` | what the last frame drew at a pixel |
 | `bounds` | where what the last frame drew is, in world space |

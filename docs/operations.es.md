@@ -4254,7 +4254,7 @@ La salida estándar lleva solo protocolo; el log va a la de error.
 | `stage_tree` | qué hay bajo una ruta de prim: nombre, tipo, si tiene hijos |
 | `variants` | los conjuntos de variantes de la escena, y hace una selección |
 | `device_info` | la GPU abierta y qué sabe hacer |
-| `render` | renderiza la escena abierta; responde con una vista previa y los tiempos. Los ajustes se pegan entre llamadas |
+| `render` | renderiza la escena abierta; responde con una vista previa y los tiempos. Los ajustes se pegan entre llamadas. Los propios de la capa de mallas del raster, como los toma `athenea stage`: `meshAntialias` (0, 4, 8 o 16), `meshLightSamples`, `screenSpaceReflections`, `screenSpaceRefraction`. `skyIntensity` multiplica la intensidad de cada dome y `lightScale` la de las demás luces, a partir de la que les dio el stage (1 la devuelve; se recuerda). `exposure` es solo de la imagen de la respuesta: `raw` lleva los números propios del frame, que la escala de las luces cambia y ella no |
 | `render_products` | renderiza los productos de un prim `UsdRenderSettings` a EXR |
 | `pick` | qué dibujó el último frame en un píxel |
 | `bounds` | dónde está, en mundo, lo que dibujó el último frame |
