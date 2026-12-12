@@ -1066,7 +1066,8 @@ public float3 splatPolish(SplatSurface s, float nDotV) {
 /// given 0.0097 of opacity and a gain of 25 where it needs 205, and every
 /// sheet under 1.5 reflected that much too little.
 ///
-/// THE INDEX IS THE ONE THE REFLECTION IS WORKED OUT WITH: the gaussian's own
+/// THE INDEX, IN A CLOUD THAT GIVES NONE, IS THE ONE THE REFLECTION IS WORKED
+/// OUT WITH: the gaussian's own
 /// specular index (`s.lobes.specularIor`, 1.5 where the cloud carries no
 /// layers), which is what the polish, the lamps' lobe and the conversion's
 /// opacity all take. It was the cloud's index (`s.ior`), which only a SOLID
@@ -1078,6 +1079,14 @@ public float3 splatPolish(SplatSurface s, float nDotV) {
 public float thinWallGain(SplatSurface s) {
     if (!s.thinWalled) {
         return 1.0;
+    }
+    // Where the cloud does give an index (solid glass beside the sheets, the
+    // Corvette's), the sheets keep it, as they were converted: with the
+    // specular index there the windshield and the headlight's cover came out
+    // of the Corvette's gate (5.41 against 3.71 and 4.65 against 2.20, 12 Dec).
+    if (s.ior > 1.0) {
+        const float r = (s.ior - 1.0) / (s.ior + 1.0);
+        return 1.0 / max(r * r, 1.0e-3);
     }
     return 1.0 / max(dielectricF0(s.lobes.specularIor), 1.0e-3);
 }
