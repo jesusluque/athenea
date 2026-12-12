@@ -38,6 +38,9 @@
 #include <pxr/imaging/hd/sceneIndex.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/mesh.h>
+#include <pxr/usd/usdGeom/primvarsAPI.h>
+#include <pxr/usd/usdGeom/boundable.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usd/usdGeom/tokens.h>
@@ -93,6 +96,13 @@ namespace athenea::usd {
 
 struct StageRenderer::Impl {
     UsdStageRefPtr                         stage;
+    /// mergeMeshes': a merged mesh's points as they stand shown, and where each source's begin.
+    struct Merged {
+        VtVec3fArray        points;
+        std::vector<size_t> starts;   ///< one past the last, too
+    };
+    std::map<std::string, Merged>          merged;
+    std::map<std::string, float>           lightBase;          ///< scaleLights': a light's own intensity
     std::vector<std::string>               groupOutputs;       ///< the light groups asked for as outputs, in order
     std::function<uint64_t()>              liveClock;          ///< setLiveClock's, handed over at execute
     std::function<void(const RenderProgress&)> progress;       ///< setProgress's listener
@@ -3014,7 +3024,306 @@ Result<void> StageRenderer::clearPrimTransform(const std::string& prim) {
     return ok();
 }
 
-Result<void> StageRenderer::setPrimVisible(const std::string& prim, bool visible) {
+Result<void> StageRenderer::setAttributes(const std::vector<std::pair<std::string, std::vector<double>>>& values) {
+    Impl& impl = *impl_;
+    std::string failed;
+    {
+        const UsdEditContext session(impl.stage, impl.stage->GetSessionLayer());
+        for (const auto& [where, numbers] : values) {
+            const SdfPath path(where);
+            if (!path.IsPropertyPath() || numbers.empty()) {
+                failed = where;
+                continue;
+            }
+            const UsdPrim prim = impl.stage->GetPrimAtPath(path.GetPrimPath());
+            if (!prim) {
+                failed = where;
+                continue;
+            }
+            UsdAttribute attribute = prim.GetAttribute(path.GetNameToken());
+            if (!attribute) {
+                const SdfValueTypeName type = numbers.size() == 1    ? SdfValueTypeNames->Float
+                                              : numbers.size() == 3  ? SdfValueTypeNames->Color3f
+                                              : numbers.size() == 4  ? SdfValueTypeNames->Float4
+                                              : numbers.size() == 16 ? SdfValueTypeNames->Matrix4d
+                                                                     : SdfValueTypeName();
+                if (!type) {
+                    failed = where;
+                    continue;
+                }
+                attribute = prim.CreateAttribute(path.GetNameToken(), type, false);
+            }
+            const SdfValueTypeName type = attribute.GetTypeName();
+            const size_t n = numbers.size();
+            bool set = false;
+            if (type == SdfValueTypeNames->Float && n >= 1) set = attribute.Set(float(numbers[0]));
+            else if (type == SdfValueTypeNames->Double && n >= 1) set = attribute.Set(numbers[0]);
+            else if (type == SdfValueTypeNames->Int && n >= 1) set = attribute.Set(int(numbers[0]));
+            else if (type == SdfValueTypeNames->Bool && n >= 1) set = attribute.Set(numbers[0] > 0.5);
+            else if (type.GetType() == TfType::Find<GfVec3f>() && n >= 3)
+                set = attribute.Set(GfVec3f(float(numbers[0]), float(numbers[1]), float(numbers[2])));
+            else if (type.GetType() == TfType::Find<GfVec3d>() && n >= 3)
+                set = attribute.Set(GfVec3d(numbers[0], numbers[1], numbers[2]));
+            else if (type.GetType() == TfType::Find<GfVec4f>() && n >= 4)
+                set = attribute.Set(GfVec4f(float(numbers[0]), float(numbers[1]), float(numbers[2]), float(numbers[3])));
+            else if (type.GetType() == TfType::Find<GfMatrix4d>() && n >= 16) {
+                GfMatrix4d m;
+                for (int r = 0; r < 4; ++r) {
+                    for (int c = 0; c < 4; ++c) m[r][c] = numbers[size_t(r * 4 + c)];
+                }
+                set = attribute.Set(m);
+            }
+            if (!set) {
+                failed = where;
+            }
+        }
+    }
+    impl.sceneIndices.stageSceneIndex->ApplyPendingUpdates();
+    if (!failed.empty()) {
+        return Error(ErrorCode::InvalidArgument, "cannot set " + failed);
+    }
+    return ok();
+}
+
+Result<std::array<double, 3>> StageRenderer::primWorldPosition(const std::string& prim) const {
+    const UsdPrim at = impl_->stage->GetPrimAtPath(SdfPath(prim));
+    if (!at) {
+        return Error(ErrorCode::NotFound, "no prim at " + prim);
+    }
+    GfMatrix4d world(1.0);
+    for (UsdPrim up = at; up && !up.IsPseudoRoot(); up = up.GetParent()) {
+        if (const UsdGeomXformable xformable{up}) {
+            world = xformable.ComputeLocalToWorldTransform(UsdTimeCode::Default());
+            break;
+        }
+    }
+    // A mesh whose points carry where it is (no transform of its own): the middle of its extent.
+    GfVec3d local(0.0);
+    VtVec3fArray extent;
+    if (const UsdGeomBoundable boundable{at}; boundable && boundable.GetExtentAttr().Get(&extent) && extent.size() == 2) {
+        local = 0.5 * (GfVec3d(extent[0]) + GfVec3d(extent[1]));
+    }
+    const GfVec3d origin = world.Transform(local);
+    return std::array<double, 3>{origin[0], origin[1], origin[2]};
+}
+
+Result<void> StageRenderer::scaleLights(double domes, double others) {
+    Impl& impl = *impl_;
+    const TfToken intensityName("inputs:intensity");
+    {
+        const UsdEditContext session(impl.stage, impl.stage->GetSessionLayer());
+        for (const UsdPrim& prim : impl.stage->Traverse()) {
+            if (!prim.HasAPI<UsdLuxLightAPI>()) {
+                continue;
+            }
+            const std::string path = prim.GetPath().GetString();
+            auto base = impl.lightBase.find(path);
+            if (base == impl.lightBase.end()) {
+                float authored = 1.0F;
+                if (const UsdAttribute attribute = prim.GetAttribute(intensityName)) {
+                    attribute.Get(&authored, UsdTimeCode::Default());
+                }
+                base = impl.lightBase.emplace(path, authored).first;
+            }
+            const double scale = prim.IsA<UsdLuxDomeLight>() ? domes : others;
+            prim.CreateAttribute(intensityName, SdfValueTypeNames->Float, false).Set(float(double(base->second) * scale));
+        }
+    }
+    impl.sceneIndices.stageSceneIndex->ApplyPendingUpdates();
+    return ok();
+}
+
+std::string StageRenderer::meshLayout(const std::string& path) const {
+    const UsdGeomMesh mesh(impl_->stage->GetPrimAtPath(SdfPath(path)));
+    VtVec3fArray points;
+    if (!mesh || !mesh.GetPointsAttr().Get(&points) || points.empty()) {
+        return {};
+    }
+    SdfPathVector bound;
+    mesh.GetPrim().GetRelationship(TfToken("material:binding")).GetTargets(&bound);
+    TfToken scheme;
+    mesh.GetSubdivisionSchemeAttr().Get(&scheme);
+    TfToken orientation;
+    mesh.GetOrientationAttr().Get(&orientation);
+    VtVec3fArray normals;
+    mesh.GetNormalsAttr().Get(&normals);
+    const UsdGeomPrimvar st = UsdGeomPrimvarsAPI(mesh.GetPrim()).GetPrimvar(TfToken("st"));
+    return (bound.empty() ? std::string() : bound.front().GetString()) + "|" + scheme.GetString() + "|" +
+           orientation.GetString() + "|" + (normals.empty() ? std::string() : mesh.GetNormalsInterpolation().GetString()) +
+           "|" + (st && st.HasValue() ? st.GetInterpolation().GetString() : std::string());
+}
+
+Result<void> StageRenderer::mergeMeshes(const std::vector<std::string>& meshes, const std::string& merged) {
+    Impl& impl = *impl_;
+    if (meshes.size() < 2) {
+        return Error(ErrorCode::InvalidArgument, "nothing to merge");
+    }
+    const SdfPath mergedPath(merged);
+    const UsdPrim parent = impl.stage->GetPrimAtPath(mergedPath.GetParentPath());
+    if (!parent) {
+        return Error(ErrorCode::NotFound, "no prim at " + mergedPath.GetParentPath().GetString());
+    }
+    const GfMatrix4d worldToParent =
+        UsdGeomXformable(parent) ? UsdGeomXformable(parent).ComputeLocalToWorldTransform(UsdTimeCode::Default()).GetInverse()
+                                 : GfMatrix4d(1.0);
+    Impl::Merged kept;
+    VtIntArray counts;
+    VtIntArray indices;
+    VtVec3fArray normals;
+    VtVec2fArray st;
+    TfToken normalsInterpolation;
+    TfToken stInterpolation;
+    SdfPathVector binding;
+    TfToken scheme;
+    TfToken orientation;
+    bool doubleSided = false;
+    const TfToken stName("primvars:st");
+    for (size_t k = 0; k < meshes.size(); ++k) {
+        const UsdGeomMesh mesh(impl.stage->GetPrimAtPath(SdfPath(meshes[k])));
+        if (!mesh) {
+            return Error(ErrorCode::InvalidArgument, meshes[k] + " is not a mesh");
+        }
+        VtVec3fArray points;
+        VtIntArray faceCounts;
+        VtIntArray faceIndices;
+        if (!mesh.GetPointsAttr().Get(&points) || !mesh.GetFaceVertexCountsAttr().Get(&faceCounts) ||
+            !mesh.GetFaceVertexIndicesAttr().Get(&faceIndices) || points.empty()) {
+            return Error(ErrorCode::InvalidArgument, meshes[k] + " has no points or faces");
+        }
+        SdfPathVector bound;
+        mesh.GetPrim().GetRelationship(TfToken("material:binding")).GetTargets(&bound);
+        TfToken thisScheme;
+        mesh.GetSubdivisionSchemeAttr().Get(&thisScheme);
+        TfToken thisOrientation;
+        mesh.GetOrientationAttr().Get(&thisOrientation);
+        VtVec3fArray meshNormals;
+        mesh.GetNormalsAttr().Get(&meshNormals);
+        const TfToken thisNormals = meshNormals.empty() ? TfToken() : mesh.GetNormalsInterpolation();
+        const UsdGeomPrimvar stPrimvar = UsdGeomPrimvarsAPI(mesh.GetPrim()).GetPrimvar(TfToken("st"));
+        VtVec2fArray meshSt;
+        TfToken thisSt;
+        if (stPrimvar && stPrimvar.ComputeFlattened(&meshSt) && !meshSt.empty()) {
+            thisSt = stPrimvar.GetInterpolation();
+        }
+        if (k == 0) {
+            binding = bound;
+            scheme = thisScheme;
+            orientation = thisOrientation;
+            normalsInterpolation = thisNormals;
+            stInterpolation = thisSt;
+            mesh.GetDoubleSidedAttr().Get(&doubleSided);
+        } else if (bound != binding || thisScheme != scheme || thisOrientation != orientation ||
+                   thisNormals != normalsInterpolation || thisSt != stInterpolation) {
+            return Error(ErrorCode::InvalidArgument, meshes[k] + " is not laid out as " + meshes[0]);
+        }
+        const GfMatrix4d toParent =
+            UsdGeomXformable(mesh).ComputeLocalToWorldTransform(UsdTimeCode::Default()) * worldToParent;
+        const int base = int(kept.points.size());
+        kept.starts.push_back(kept.points.size());
+        for (const GfVec3f& p : points) {
+            kept.points.push_back(GfVec3f(toParent.Transform(GfVec3d(p))));
+        }
+        for (const int c : faceCounts) counts.push_back(c);
+        for (const int i : faceIndices) indices.push_back(base + i);
+        for (const GfVec3f& n : meshNormals) {
+            normals.push_back(GfVec3f(toParent.TransformDir(GfVec3d(n)).GetNormalized()));
+        }
+        for (const GfVec2f& uv : meshSt) st.push_back(uv);
+    }
+    kept.starts.push_back(kept.points.size());
+    {
+        // (No change block round the definition: a prim defined inside one is not there to write to.)
+        const UsdEditContext session(impl.stage, impl.stage->GetSessionLayer());
+        UsdGeomMesh out = UsdGeomMesh::Define(impl.stage, mergedPath);
+        if (!out) {
+            return Error(ErrorCode::InternalError, "cannot make " + merged);
+        }
+        out.CreatePointsAttr().Set(kept.points);
+        out.CreateFaceVertexCountsAttr().Set(counts);
+        out.CreateFaceVertexIndicesAttr().Set(indices);
+        if (!scheme.IsEmpty()) out.CreateSubdivisionSchemeAttr().Set(scheme);
+        if (!orientation.IsEmpty()) out.CreateOrientationAttr().Set(orientation);
+        out.CreateDoubleSidedAttr().Set(doubleSided);
+        if (!normals.empty()) {
+            out.CreateNormalsAttr().Set(normals);
+            out.SetNormalsInterpolation(normalsInterpolation);
+        }
+        if (!st.empty()) {
+            UsdGeomPrimvarsAPI(out.GetPrim())
+                .CreatePrimvar(TfToken("st"), SdfValueTypeNames->TexCoord2fArray, stInterpolation)
+                .Set(st);
+        }
+        if (!binding.empty()) {
+            UsdShadeMaterialBindingAPI::Apply(out.GetPrim());
+            out.GetPrim().CreateRelationship(TfToken("material:binding")).SetTargets(binding);
+        }
+        SdfChangeBlock block;   // the thousands switched off, composed once
+        for (const std::string& path : meshes) {
+            impl.stage->GetPrimAtPath(SdfPath(path)).SetActive(false);
+        }
+    }
+    impl.merged[merged] = std::move(kept);
+    impl.sceneIndices.stageSceneIndex->ApplyPendingUpdates();
+    return ok();
+}
+
+Result<void> StageRenderer::setMergedVisible(const std::string& merged, const std::vector<uint8_t>& visible) {
+    Impl& impl = *impl_;
+    const auto found = impl.merged.find(merged);
+    if (found == impl.merged.end() || visible.size() + 1 != found->second.starts.size()) {
+        return Error(ErrorCode::InvalidArgument, "no merged mesh " + merged + " of that many");
+    }
+    const PhaseTime phase("stage.setMergedVisible");
+    const Impl::Merged& kept = found->second;
+    VtVec3fArray points = kept.points;
+    GfVec3f* at = points.data();
+    for (size_t k = 0; k < visible.size(); ++k) {
+        if (visible[k] != 0) continue;
+        // Hidden: its triangles drawn together into its first point, where they cover nothing.
+        const GfVec3f first = at[kept.starts[k]];
+        for (size_t i = kept.starts[k]; i < kept.starts[k + 1]; ++i) {
+            at[i] = first;
+        }
+    }
+    {
+        const UsdEditContext session(impl.stage, impl.stage->GetSessionLayer());
+        const UsdGeomMesh mesh(impl.stage->GetPrimAtPath(SdfPath(merged)));
+        if (!mesh || !mesh.GetPointsAttr().Set(points)) {
+            return Error(ErrorCode::InternalError, "cannot set the points of " + merged);
+        }
+    }
+    impl.sceneIndices.stageSceneIndex->ApplyPendingUpdates();
+    return ok();
+}
+
+Result<size_t> StageRenderer::setPrimsVisible(const std::vector<std::pair<std::string, bool>>& prims) {
+    Impl& impl = *impl_;
+    size_t missed = 0;
+    std::vector<SdfPath> changed;
+    changed.reserve(prims.size());
+    {
+        // One change block: OpenUSD composes and notifies once for them all.
+        SdfChangeBlock block;
+        const UsdEditContext session(impl.stage, impl.stage->GetSessionLayer());
+        for (const auto& [prim, visible] : prims) {
+            const SdfPath path(prim);
+            const UsdGeomImageable imageable(impl.stage->GetPrimAtPath(path));
+            if (!imageable ||
+                !imageable.CreateVisibilityAttr().Set(visible ? UsdGeomTokens->inherited : UsdGeomTokens->invisible)) {
+                ++missed;
+                continue;
+            }
+            changed.push_back(path);
+        }
+    }
+    impl.sceneIndices.stageSceneIndex->ApplyPendingUpdates();
+    for (const SdfPath& path : changed) {
+        impl.delegate->DirtyVisibilityBelow(path);
+    }
+    return missed;
+}
+
+Result<void> StageRenderer::setPrimVisible(const std::string& prim, bool visible, bool whatever) {
     Impl& impl = *impl_;
     const UsdPrim target = impl.stage->GetPrimAtPath(SdfPath(prim));
     if (!target) {
@@ -3027,7 +3336,11 @@ Result<void> StageRenderer::setPrimVisible(const std::string& prim, bool visible
     {
         const UsdEditContext session(impl.stage, impl.stage->GetSessionLayer());
         UsdAttribute visibility = imageable.GetVisibilityAttr();
-        if (visible) {
+        if (visible && whatever) {
+            if (!imageable.CreateVisibilityAttr().Set(UsdGeomTokens->inherited)) {
+                return Error(ErrorCode::InternalError, "cannot show " + prim);
+            }
+        } else if (visible) {
             // No opinion rather than `inherited`: what the stage authored
             // comes back, including a prim it made invisible itself.
             if (visibility && !visibility.Clear()) {

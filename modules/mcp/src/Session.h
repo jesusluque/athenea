@@ -5,6 +5,7 @@
 // answer about the frame the caller just rendered.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <map>
@@ -26,6 +27,7 @@
 #include <string>
 
 #include "athenea/core/Result.h"
+#include "athenea/twin/Session.h"
 #include "athenea/usd/StageRenderer.h"
 
 namespace athenea::mcp {
@@ -100,6 +102,23 @@ struct Session {
     /// commands library's runEmbedded): its arguments without "athenea",
     /// its lines back. Null in a server made without it (the tests).
     std::function<int(const std::vector<std::string>&, std::string&)> runCommand;
+    /// Flexo's digital twins open in this session (the twin_* tools): their
+    /// world and clock, and the stage each was drawn from.
+    twin::Player                        twins;
+    /// The twins drawn together, each where it was put: the stage `render`
+    /// draws is then one written for them (twinStage), a reference a twin.
+    struct PlacedTwin {
+        std::string           id;
+        std::string           package;
+        std::array<double, 3> position{0.0, 0.0, 0.0};
+        double                yaw = 0.0;      ///< degrees about +Z
+        bool                  env = true;     ///< its own floor, lights and camera
+    };
+    std::vector<PlacedTwin>             placedTwins;
+    std::filesystem::path               twinStage;
+    double                              skyIntensity = 1.0;   ///< render's skyIntensity, remembered
+    double                              lightScale = 1.0;     ///< and its lightScale
+    double                              emissionScale = 1.0;  ///< and its emissionScale: what the twins' emissive effects write, times this
 
     [[nodiscard]] bool open() const noexcept { return renderer != nullptr; }
 

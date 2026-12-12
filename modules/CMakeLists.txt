@@ -35,6 +35,8 @@ if(NOT ATHENEA_IOS)
     add_subdirectory(bridge)
 endif()
 add_subdirectory(usd)
+# Flexo's digital twins: what a package's USD declares of its logic.
+add_subdirectory(twin)
 if(NOT ATHENEA_IOS)
     # mcp is a stdio server, and the AOFX host loads plugin bundles -- which an
     # app may not do. The SDK is headers (aofx::aofx, from aopenfx), and
