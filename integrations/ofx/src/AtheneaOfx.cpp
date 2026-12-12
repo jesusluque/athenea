@@ -312,7 +312,8 @@ public:
             "--size", std::to_string(view.width) + "x" + std::to_string(view.height),
             "--time", number(view.time),
             "--samples", std::to_string(view.pathTotal), "--bounces", std::to_string(view.pathBounces)};
-        if (view.denoise) command.push_back("--denoise");
+        // Said either way: `shoot` denoises unless told not to.
+        command.push_back(view.denoise ? "--denoise" : "--no-denoise");
         std::string lines;
         std::string error;
         bool done = false;

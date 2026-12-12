@@ -104,7 +104,7 @@ if(ATHENEA_HYDRA_COMMANDS AND TARGET hdAthenea)
     set(_usd_src "${ATHENEA_ROOT}/modules/usd/src")
     target_sources(hdAthenea PRIVATE
         src/Embedded.cpp src/RunCommand.cpp src/CommandGpu.cpp src/Output.cpp src/CmdMesh2Splat.cpp src/CmdNeuralScene.cpp src/CmdAofx.cpp src/CmdStage.cpp src/CmdAthz.cpp src/Mesh2SplatValidate.cpp src/CmdFlatten.cpp src/CmdLightmap.cpp src/CmdCompare.cpp
-        ${_usd_src}/StageRenderer.cpp ${_usd_src}/BindingPurposes.cpp ${_usd_src}/Export.cpp
+        ${_usd_src}/StageRenderer.cpp ${_usd_src}/Equirect.cpp ${_usd_src}/BindingPurposes.cpp ${_usd_src}/Export.cpp
         ${_usd_src}/MeshStage.cpp ${_usd_src}/ShadowCatcher.cpp ${_usd_src}/LightGroups.cpp)
     target_include_directories(hdAthenea PRIVATE src)
     target_link_libraries(hdAthenea PRIVATE athenea::aofx_host CLI11::CLI11)

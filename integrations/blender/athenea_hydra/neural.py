@@ -202,8 +202,8 @@ class ATHENEA_OT_neural_shoot(_JobOperator, bpy.types.Operator):
         args = ["shoot", stage, aths, "--camera", f"{scene.camera.name}_f{scene.frame_current}"]
         args += _camera_args(scene)
         args += ["--samples", str(settings.samples), "--bounces", str(settings.bounces)]
-        if settings.denoise:
-            args.append("--denoise")
+        # Said either way: `shoot` denoises unless told not to.
+        args.append("--denoise" if settings.denoise else "--no-denoise")
         if settings.all_frames:
             args += ["--times"] + [str(f) for f in range(scene.frame_start, scene.frame_end + 1, scene.frame_step)]
         else:

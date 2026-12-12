@@ -151,7 +151,11 @@ def main():
     checks.check(not meshes, "and no mesh")
     del flat
 
-    checks.check(commands.ABI == 2, "the add-on speaks the entry points' ABI 2")
+    checks.check(commands.ABI == 3 and commands.OLDEST_ABI == 2,
+                 "the add-on speaks the entry points' ABI 3, and still loads a plug-in of 2")
+    # The neural scene, the import and the effects register with the rest.
+    for operator in ("neural_shoot", "neural_render", "neural_bring_in", "aofx_list", "aofx_run", "import_splats"):
+        checks.check(hasattr(bpy.types, "ATHENEA_OT_" + operator), f"athenea.{operator} is registered")
     checks.finish()
 
 
