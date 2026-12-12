@@ -13702,6 +13702,21 @@ The paint, the rubber and the glass balls do not move (their polish was already 
   Glass_Tinted 0.053 to 0.068 (first 1.487), Glass_Headlight 2.136 to 2.204 (first 2.149), Callipers 0.0183
   to 0.0192, Light 0.0122 to 0.0109, Tire_rubber 0.0068 to 0.0062; the paints, the rims, the plastics and
   the interior do not move.
+- **Metal_Rough_Black, looked at (12 Dec).** It is the wiper arm, black metal at roughness 0.2, drawn by
+  gaussians wider than the arm. With the closed part dark it read 0.644 and with the turn's limit at 0.06 or
+  0.12 0.643 and 0.644: neither the field nor the limit, but the cells' openness in the harmonics' place,
+  open at the gaussian's centre while what it is drawn over is not. The polish taking the smaller of the two
+  opennesses wherever the turn let it ask read 0.333 (and the Chrome 0.435), and lost the brass ball's hollow
+  its hue again (6.6% off). By the turn the smaller is taken at -- Metal_Rough_Black / Chrome / the brass's
+  hollow: flat gaussians only (under 0.003 or 0.01 rad) 0.458 / 0.490 / right; flat and past 0.04 0.449 /
+  0.437 / right; flat and past 0.02 0.447 / 0.436 / 6.6% off. The hollow's gaussians turn 0.02 to 0.04 rad
+  and the arm's 0.003 to 0.02, and what is left of the arm's error is there: the turn does not tell a part
+  narrower than its gaussian from a hollow. The rule kept is flat and past 0.04 (`kPolishFlatTurn`,
+  `kPolishWideTurn`).
+- **The whole gate with it** (78 min): one material fails, Metal_Rough_Black 0.4488 against the first's 0.3690
+  (0.3604 before either change). Chrome passes, 0.4368 against 0.4168 times 1.05 (0.4376), by 0.0008;
+  Brushed_steel 0.0022, Metal_rough 0.0210, Corvette_Logo 0.871, Glass_Tinted 0.062, Glass_Headlight 2.201
+  (first 2.149), Callipers 0.0183, Light 0.0120, Tire_rubber 0.0064; the rest as before.
 - A lamp's bounce (`splatLightBounce`) asked the lobe's cells and the field for every polish already and still
   does, a tube's included.
 - `METAL_LEVEL_WAITS_ON_TX` in `check_sampled.py` stays set: the brass and the copper now pass the full rule

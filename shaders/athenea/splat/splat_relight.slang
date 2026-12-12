@@ -1262,6 +1262,11 @@ public static const float kPolishFieldRoughness = 0.3;
 /// harmonics' openness. A cloud that keeps no curvature cannot say, and is
 /// answered as before.
 public static const float kPolishFieldTurn = 0.25;
+/// The turns between which such a polish is open by its cells alone; under
+/// the first (a flat gaussian) and past the second it takes the smaller of the
+/// cells' openness and the harmonics' (relitByDome says by what measure).
+public static const float kPolishFlatTurn = 0.003;
+public static const float kPolishWideTurn = 0.04;
 
 /// A roughness as it was before the bake widened it by `spread`
 /// (m2sWidened: alpha'^2 = alpha^2 + 2 spread^2), never under 0.
@@ -1560,9 +1565,28 @@ float3 relitByDome<let kTransfer : int>(SplatSurface s, float3 wo, __constref Li
         // sky through the wheel that closes them, ten times the frame's.
         const bool polishField = field && (s.materialRoughness >= kPolishFieldRoughness ||
                                            (slope.bakeSpread >= 0.0 && 2.0 * slope.bakeSpread < kPolishFieldTurn));
+        // WHERE THE TURN ALONE LET IT ASK (a polish sharper than the field),
+        // AND THE TURN SAYS LITTLE OF THE PART'S WIDTH, IT IS NO MORE OPEN
+        // THAN THE HARMONICS SAY: the cells answer for the gaussian's centre,
+        // and a part narrower than its gaussian is open there while what it is
+        // drawn over is not. A flat gaussian's turn (under kPolishFlatTurn)
+        // says nothing of how wide its part is -- the Corvette's wiper arm,
+        // black metal, 67 pixels, read 0.654 against the path traced frame
+        // with the cells alone where the harmonics' openness read 0.360 -- and
+        // one that turns past kPolishWideTurn is nearing the tube's width, the
+        // chrome trim 0.491 with the cells alone and 0.437 so. Between the two
+        // the cells stand alone: the hollow of a brass ball, whose gaussians
+        // turn 0.02 to 0.04 rad, loses its second reflection's hue otherwise
+        // (6.6% off the path traced one, under 1% with the cells). The field
+        // still answers only what the cells close (`lobeOpen`, below).
+        const float polishTurn = 2.0 * slope.bakeSpread;
+        const bool turnField = polishField && s.materialRoughness < kPolishFieldRoughness &&
+                               (polishTurn < kPolishFlatTurn || polishTurn > kPolishWideTurn);
+        const float lobeOpen = polishField ? splatLobeOpen(s, cellBits, mirror, s.roughness, s.normal) : 0.0;
         const float narrowed =
             s.reflectionTraced ? 1.0
-            : polishField      ? splatLobeOpen(s, cellBits, mirror, s.roughness, s.normal)
+            : turnField        ? min(lobeOpen, specularOpenness(nDotV, splatOpenness(s, transfer), s.roughness))
+            : polishField      ? lobeOpen
                                : specularOpenness(nDotV, splatOpenness(s, transfer), s.roughness);
         // THE SUN IN THE POLISH, analytic (sunReflectPdf): the map no longer
         // holds it, so what the polish reflects of it is its lobe's weight
@@ -1658,7 +1682,7 @@ float3 relitByDome<let kTransfer : int>(SplatSurface s, float3 wo, __constref Li
             const float3 closed = polishField ? coupling * fieldPolish : float3(0.0);
             return body2 +
                    layers.under * thinWallGain(s) *
-                       (max(splatPolish(s, nDotV) * (narrowed * seen + (1.0 - narrowed) * closed), float3(0.0)) +
+                       (max(splatPolish(s, nDotV) * (narrowed * seen + (1.0 - (turnField ? lobeOpen : narrowed)) * closed), float3(0.0)) +
                         sunPolish) +
                    coat + sheen;
         }
