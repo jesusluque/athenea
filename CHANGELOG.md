@@ -18,12 +18,16 @@ The whole `ctest` on the merged tree, 12 Dec:
 - **Metal** (Apple M5 Pro): 659 of 662 without the slow gates. The two clock
   tests (`running free, frames are waited for to within a millisecond`,
   `following a PTP master on loopback`) fail under the GPU queue's background
-  priority and pass run by hand; `shader_imports_whole` failed on an import
-  `splat_instances.slang` did not name whole, fixed after that run and passing.
-- **Vulkan** (RTX 3070, Windows): 652 of 654 without the slow gates. The two
-  that fail (`every module of the shader tree loads once in a session that
-  keeps Slang's binary modules`, `a kernel's thread keeps an array of sixteen
-  kilobytes as it wrote it`) lose the device and fail on 0.5.0's trunk too.
+  priority and pass run by hand; the third is `sheet_glass_draws_whole`
+  (below). Of the slow gates, `catcher_gate_corvette` and `matx_sampled`
+  pass, `matx_gate` skips and `tx_gate_corvette` fails (below).
+- **Vulkan** (RTX 3070, Windows): 652 of 654 without the slow gates, on the
+  tree before the last three shader changes; the tests those touch (108:
+  sheets, glass, instances, relight, transfer) were run again after them and
+  pass but `sheet_glass_draws_whole`. The two that fail of the 654 (`every
+  module of the shader tree loads once in a session that keeps Slang's binary
+  modules`, `a kernel's thread keeps an array of sixteen kilobytes as it wrote
+  it`) lose the device and fail on 0.5.0's trunk too.
 - **Known**: `tx_gate_corvette` fails on one material, `Metal_Rough_Black`
   (the wiper arm, 67 pixels: 0.449 against the first transfer's 0.369); it
   was 0.360 before this version's change to the sharp polish, which is what
