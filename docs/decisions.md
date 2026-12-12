@@ -33745,3 +33745,47 @@ px: 57 ms, as before.
 - The ctest is the energy check (`mesh2splat_subsurface_energy`, a marble cube under a uniform sky); a slab whose reflectance the dipole gives is not done.
 - A skinned cloud, which would need the solve a frame.
 - A textured `subsurface_color` takes its default.
+
+
+## Three things read elsewhere, measured here: the order of a shoot's views, what a ray through gaussians costs, a linear transmittance (12 Dec)
+
+Asked for from the day's reading: visiting a shoot's views in an order that keeps neighbours together (CLM,
+arXiv 2511.04951), counting what a ray through gaussians costs before pruning by it (arXiv 2611.40342), and
+a transmittance that is not exponential so a ray ends sooner (arXiv 2603.02887). Nothing is changed by this
+section; the kernels were altered in the build's copy of the shaders and put back.
+
+**The order of the views.** Sponza with its lamps, twenty views at 960x540, `shoot`'s defaults, 3 bounces,
+the light by what was seen; the first view the same in all; four views not taken against the stage at 512
+paths and 8 bounces. The walk is its file's order, which follows the path; the walk twice, to the tenth:
+
+| order | views 2-20 | gaussians | on disk | k10 | k45 | a | b |
+|---|---|---|---|---|---|---|---|
+| the walk | 58.4, 58.5 s | 2 179 036 | 431 MB | 27.55 dB, 0.8885 | 23.43 dB, 0.7547 | 25.91 dB, 0.8610 | 24.01 dB, 0.8079 |
+| shuffled | 62.7 s | 2 251 389 | 461 MB | 27.66 dB, 0.8867 | 22.77 dB, 0.7447 | 25.96 dB, 0.8560 | 24.09 dB, 0.8069 |
+| its two ends in turn | 66.0 s | 2 362 802 | 482 MB | 27.47 dB, 0.8818 | 22.76 dB, 0.7466 | 25.98 dB, 0.8450 | 24.05 dB, 0.8042 |
+
+Views far from the last cost 7 to 13 % more time, 3 to 8 % more gaussians and 7 to 12 % more disk, and one
+view not taken loses 0.66 dB: a view next to the last finds more of the scene standing and at its own
+distance. Nothing is read from the disk in a shoot (every view says 0 pieces read), so there are no bytes a
+view to save; what order buys is fewer gaussians made twice.
+
+**What a camera ray costs in the gaussian ray tracer** (hardware route, 1280x720, the count written in place
+of the pixel). A captured cloud of 666 816 gaussians, 38 % of the frame covered, 54 ms a frame: 29.7
+candidates a ray over the whole frame (some 77 where there is cloud), 500 at most, and one traversal a ray
+everywhere. A converted cloud (19 % covered, 8.0 ms): 4.4 a ray, 261 at most. The frame's time is the
+candidates': 27 million in 54 ms. A ray never ends early, because a traversal offers its candidates in no
+order and they are blended only once it is over; with 256 records a traversal, one holds nearly every ray.
+
+**A linear transmittance** (T is one less the alphas added up; a gaussian weighs the lesser of its alpha and
+T): the captured cloud 52.5 to 53.6 ms against 53.6 to 55.5, the converted one 7.6 to 7.75 against 7.95 to
+8.0 -- three or four per cent, within what two runs of one kernel differ by -- and the same candidates a ray
+to the last digit, for the reason above. The picture changes: the captured cloud's mean is 5.8 % higher and
+its coverage 0.397 for 0.384 (relMSE 0.0079 against the exponential's), the converted one's 4.5 % higher.
+
+**Not done.** `shoot` does not order the views it is given; a walk written along its path is already in
+order, and a set that is not would gain what the table says. Pruning by candidates and a cap on them a ray
+(what another renderer does against a driver's timeout) were not tried: the count's tail is 500, not
+thousands. Shorter traversals, so that a ray whose first records are opaque ends there, are where a
+gaussian ray's time would come down, and belong to the ray tracer's own measurements. The non-central lens
+was not looked at. The linear transmittance was not tried in the rasteriser, where blending is ordered and
+ends early already.
