@@ -381,15 +381,25 @@ Result<RawSplats> readGlbGaussians(const std::filesystem::path& path) {
     if (binAt + 8 + binLength > bytes.size()) {
         return Error::make(ErrorCode::InvalidArgument, "'{}': the BIN chunk runs past the file", path.string());
     }
+    // Found in the document itself: what points at the attributes outlives
+    // the search.
     const nlohmann::json* attributes = nullptr;
-    for (const auto& mesh : doc.value("meshes", nlohmann::json::array())) {
-        for (const auto& primitive : mesh.value("primitives", nlohmann::json::array())) {
-            if (primitive.contains("extensions") && primitive["extensions"].contains("KHR_gaussian_splatting")) {
-                attributes = &primitive["attributes"];
-                break;
+    const auto meshes = doc.find("meshes");
+    if (meshes != doc.end() && meshes->is_array()) {
+        for (const auto& mesh : *meshes) {
+            const auto primitives = mesh.find("primitives");
+            if (primitives == mesh.end() || !primitives->is_array()) continue;
+            for (const auto& primitive : *primitives) {
+                const auto extensions = primitive.find("extensions");
+                const auto found = primitive.find("attributes");
+                if (extensions != primitive.end() && extensions->contains("KHR_gaussian_splatting") &&
+                    found != primitive.end()) {
+                    attributes = &*found;
+                    break;
+                }
             }
+            if (attributes != nullptr) break;
         }
-        if (attributes != nullptr) break;
     }
     if (attributes == nullptr) {
         return Error::make(ErrorCode::InvalidArgument, "'{}': no KHR_gaussian_splatting primitive", path.string());
