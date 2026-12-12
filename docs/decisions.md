@@ -30860,6 +30860,164 @@ What it says:
 - A player that skips the opacity-0 slots of a uv layout before decoding them (they are decoded and culled).
 - `--max-splats` under the per-piece share: a coarsened piece can want more than its share and then loses its last
   triangles (the sparrow's body and eyes at resolution 512 and 150k); the measurements use `--resolution` instead.
+## Inside Nuke, Natron and Blender: a renderer, every format, the neural scenes (17 Nov)
+
+Branch `dcc-render`: `neural` (which holds `blender` and nearly all of `lod-stagger`) with the 13 Nov QA fixes of
+`lod-stagger` and the six commits of `athz` (25 Oct: `.athz` version 4, layer K) merged. Where `athz` met what changed
+since: a `.athz` streams through its own `AthzSource` store, the other streamed files through the shared one
+(`StreamingShare`); the exporter keeps both readers of a ParticleField, the device upload `uploadParticleField` and the
+`.athz` writer's `loadParticleField` with its rig and frames; `convert` takes `--prim` and the `.athz` options.
+
+- **One way in for every host.** The OpenFX node already drove `athenea-mcp`; the server now opens any file athenea
+  reads, not only USD: a capture is made into a `.usdc` by `athenea convert` once (kept by path, size and time), a
+  `.athc` into a stage that streams it, a `.vdb` into a `Volume`, and a neural scene (`.aths`) is drawn by
+  `neural-scene render` through the caller's camera. So the node, and any MCP client, draws what the CLI draws.
+- **The commands as a library.** `apps/athenea` builds `athenea_commands` (every `Cmd*.cpp`) and the program is its
+  `main.cpp`; `athenea-mcp` links the library and runs a command in its own process through the `athenea` tool
+  (`RunCommand.h`, the runner hdAthenea's entry points use too). A command prints through `cli::out` -- the two that
+  still called `std::printf` (`aofx`, `convert`) now do -- since the server's standard output is the
+  protocol.
+- **Path traced in the compositor.** The server already path traced (`technique: rt`, `pathTotal`); the node now asks
+  for it. A viewer's frame takes `viewer_paths` and a render's `render_paths`, as OpenFX's interactive status and draft
+  quality say: Natron and Nuke show no progressive frame from a plugin, so the viewer's cost is what a user sets.
+- **Shoot from the node.** *Shoot to .aths* runs `neural-scene shoot` from the frame's camera through the same server:
+  the compositor makes the neural scene it then draws.
+- **A plate.** The optional input is laid under the render in the colour layer (premultiplied over); the format stays
+  the project's.
+- **A video of splats.** A `.athv` is drawn at the frame the request's time rounds to: `video-decode --frame N -o`
+  decodes the pictures up to it and writes that frame's cloud as a `.usdc`, which is the stage that frame is drawn
+  through.
+
+### How it is checked
+
+`athenea_mcp_tests` pass (369 assertions in 13 cases, Metal, M5 Pro), among them three new ones (`[formats]`):
+a PLY capture of the test's own drawn through the server equals the stage `athenea convert` makes of it (8-bit p99 0,
+max 0, by the device's Measure) and is made once; a `.athc` of it draws within p99 2; a stage shot into a `.aths`
+through the `athenea` tool is drawn by the server, through a compositor's matrix, as `neural-scene render` draws it by
+eye and target (p99 0, max 0); the same capture as a `.athz` draws as its `.athc` (p99 0); three captures encoded
+into a `.athv` (`video-encode`, VideoToolbox here) draw frame 0 and frame 2 apart and frame 0 asked again as before
+(`[video]`, skipped where there is no hardware encoder; it passes on ixwin with NVENC too, where the whole MCP
+binary passes, 297 assertions). `athenea_aofx_tests` and
+`athenea_lod_tests "[athz]"` (4683 assertions) pass. The node against `athenea stage` through the same stage camera (`ofx_node_against_stage_*`, a lit
+square at 320×180): p99 0 and max 0, rasterised and path traced. Two things that test found: the bundle carried the
+server as it was when the plugin last linked -- a server rebuilt alone did not reach it, nor did shaders or effects --
+so they are copied by a target of their own at every build (`athenea_ofx_carry`); and a compositor's frame asked for
+the id outputs `pick` reads, which drew meshes at one sample a pixel (max 49 on the square's slanted edges): a `raw`
+frame asks for none it was not asked for, and a stage the server opens resolves meshes' edges from four samples, as
+`athenea stage` does (`meshAntialias` changes it). Through `athenea_ofx_host` (a host without planes, as Nuke)
+at 640×360: the glass pawn rasterised and path traced (64 paths, 4 bounces), a loose `.spz` and a `.aths`
+(`d_chrome`) each write their frame; through JSON-RPC a `.spz` is made into a stage once (19 s with the conversion, 84
+ms a frame after) and a `.aths` rendered in 1.3–4.3 s a frame with a device opened and its kernels compiled each
+call. Run inside the server, a command now keeps its device and shader library for the next (`CommandGpu.h`, held by
+the commands' in-process runner, not by the program): the shot pawn at 640×360 through the server, three frames a
+centimetre apart, 1818 ms, then 56 and 64 ms (Metal, M5 Pro; release build, the same process).
+
+On Windows (ixwin: MSVC, Vulkan on the RTX 3070 Laptop) the branch builds (17 min from nothing, 7 min after), the
+`[formats]` tests pass (48 assertions; the whole MCP binary 284, one case skipped), `athenea_lod_tests "[athz]"` (4680)
+and `athenea_aofx_tests` pass, the node against `athenea stage` passes rasterised and path traced
+(`ofx_node_against_stage_*`, 8-bit p99 at most 2), and Natron 2.5.0's `NatronRenderer` draws through the node a `.athz` and the
+BMW27 Blender scene path traced through its stage camera (32 paths), each written by a Write node -- with the DLL
+folders on the `PATH` (§6.1 of the operations manual).
+The Blender flavour builds there against Blender 5.3.0 (the release, OpenUSD 26.08) and packages
+(`athenea_hydra-…-windows-x64.zip`, 253 MB); installed in a clean Blender profile it shoots the factory cube into a
+`.aths` (30 s), renders it (1.9 s), brings it in (1.0 s) and draws it alone by F12, imports a PLY capture, and lists and
+runs the AOFX effects. Its first run there found a cloud on another drive (C: against the `.blend`'s D:) refused by
+`bpy.path.relpath`; such a path is now kept absolute.
+
+*Frame Range* shoots every frame of the scene's range (`--times`): the factory cube moving 3 m over frames 1-3, 8
+paths, 320×180, in 35 s; *Render* at frame 1 shows the cube where it stood, at frame 3 where it stood at each of the
+three frames -- a look stamps gone only what it sees through to something behind it, and this cube has no ground or
+backdrop behind its old places. A moving object is shot over something.
+
+The whole ctest on the Mac (593 tests, the branch's release build): 582 passed. Of the eleven, one family was the
+merge's to find and is fixed -- every medium of gaussians crashed (four medium tests and `volume_ply_bake`, and the two
+encodes that wait on it), from `lod-stagger`'s 0aba6ebb binding a skinned cloud's rest shape into a kernel that
+declares none; after the fix the 13 medium and volume tests pass. The live stream through Hydra passed when run again
+(a test of timing). The rest fail as they did before tonight: `sheet_glass_draws_whole` (ratio 0.656, #537),
+`tx_conversions_render_like_the_mesh` (chrome pale, #544), `matx_sampled` (failing since 0.4.1) and `tx_gate_corvette`
+(78 min, the same TX family). On Windows (ixwin, Vulkan) the whole ctest less the slow gates ran 582 of 590: the same medium
+family (fixed since, and its tests and `volume_ply_*` pass there) and the same two, `sheet_glass_draws_whole` and
+`tx_conversions_render_like_the_mesh`. The node against `athenea stage` passes there at p99 0, max 0, both techniques.
+
+### Not done
+
+- A `.aths` frame reads the scene's pieces from disk each call (what the view meets); the device and the shader
+  library are what the server keeps.
+- A `.athv` frame is decoded from the video's first picture each time a new frame is asked for (the stage made of
+  it is kept): 10 s for frame 10 of the 150k sparrow, the first call with the decoder opened, 5 s for frame 20 after.
+  So a frame not yet made is decoded with the 23 after it (`video-decode --through`): played forward, a sequence
+  decodes the video once every 24 frames. A decoder kept between calls, stepping forward, would be once in all.
+  On ixwin (NVDEC): `video-decode --frame 10 --through 14` writes the five frames in 16.1 s; through the node, frame
+  10 takes 17.8 s (the 24 decoded, the server started) and frames 11 and 12 2.3 s each (a test host started anew
+  each frame, the stages already made). On the Mac (VideoToolbox) through the server: frame 5 in 3.3 s (frames 5-28 made in one
+  decode), frames 6 and 7 in 1.4-1.5 s each, nearly all of it a new stage opened a frame (the frame itself 22-27 ms);
+  So the video is one stage: a cloud with a variant set `frame`, a variant a decoded frame, each a prim of its own name
+  referencing that frame's `.usdc`, selected a frame on the stage kept open, and written and opened again only when a
+  decode has added frames. Frames 6 and 7 after 5: 52 and 26 ms (were 1.4-1.5 s); frame 7 drawn this way equals frame 7
+  opened alone (p99 0, max 0), and frame 5 asked again equals frame 5. One variant whose prim kept its name and swapped
+  its reference drew the first frame for every other: a frame is a prim gone and another come.
+- The Nuke menu is untested (no Nuke on the machines).
+
+### Blender: neural scenes, every cloud in, the effects
+
+The add-on reaches the same commands the node does, inside Blender's process through hdAthenea's entry points (ABI 3:
+`athenea_neural_scene`, `athenea_aofx`, `athenea_convert`; an add-on still loads a plug-in of ABI 2 and greys out what
+it lacks). *Shoot to Neural Scene* exports the scene with Blender's USD writer and runs `neural-scene shoot` from the
+scene camera; *Render* draws the `.aths` into an image; *Bring In* bakes it into a `.athc` under an Empty, which the
+engine streams with the rest of the scene. *File > Import > Gaussian Splats (Athenea)* takes any cloud athenea reads,
+converting a capture or baking a `.aths` first. A cloud under an Empty reaches hdAthenea only by the USD export method
+(Blender's Hydra method passes no Empty's reference), so bringing one in sets it: drawn by the Hydra method the brought
+cloud rendered nothing, by the USD method it renders.
+
+Checked with Blender 5.3 alpha (4 Oct, USD 26.08) in the background, Metal: the factory cube shot into a `.aths` (16
+paths, 2 bounces, 480×270; 72 s the first time with its kernels compiled, 4.7 s after), rendered from the camera (2.2
+s), brought in (1.1 s) and drawn alone by F12 as gaussians; `tx_module.spz` imported (converted inside Blender) and
+drawn; `aofx list` and the Invert effect over the render.
+
+### On 0.6.0 (12 Dec)
+
+The branch was merged onto 0.6.0, which already held `lod-stagger`, `athz` and the fix for a medium's gaussians.
+What changed where the two met:
+
+- **`stage_camera` answers main's `StageRenderer::stageCamera`**: the camera to world with its scale removed, and
+  the stage's metres per unit beside the lens. The branch's own reader, which kept the scale, is gone; its guard is
+  kept, so a path with no prim at it answers "no camera" (asking a null prim its type throws).
+- **The server keeps its frame loop, streams and subscriptions.** What a file is drawn as (`resolveStage`,
+  `renderScene`, the `athenea` and `stage_camera` tools) is functions of its own ahead of `ensureStage`; the session
+  holds the file asked for, the video's variant and the command runner beside what it held.
+- **`shoot` is told whether to denoise.** `neural-scene shoot` denoises unless `--no-denoise` since 8 Dec, so the
+  node's and the add-on's *Denoise* pass `--denoise` or `--no-denoise`, not `--denoise` or nothing.
+- **hdAthenea's commands carry `Equirect.cpp`**: `CmdStage.cpp` is compiled into the plug-in for `convert`, and
+  `athenea stage` in it calls `renderEquirect`.
+- **The bundle is installed and carried.** Main's install rules (the plugin and its licences under `ofx/`) stand
+  beside `athenea_ofx_carry`, which copies the server, the shaders and the effects into the build tree's bundle.
+
+Checked on Metal (M5 Pro, release): the 21 cases of `athenea_mcp_tests` with the four `[formats]` ones (the `.athv`
+one encoded by VideoToolbox), `ofx_node_against_stage_raster` and `_rt`, the quads against the tiles and the three
+tests of a medium's gaussians pass. The bridge's end-to-end case failed once on `seen.interpolated > 0` (no frame
+fell between two camera reports) and passed three runs after, as 0.6.0's binary does. In Blender 5.3 in the
+background the plug-in answers ABI 3 and carries `athenea_neural_scene`, `athenea_aofx` and `athenea_convert`; the factory cube is shot into a `.aths` (8 paths,
+1 bounce, 320×180: 57 s with the kernels compiled), drawn (1.7 s), brought in as a `.athc` (2.3 s) and drawn alone
+by F12; `aofx list` finds the six bundles. The add-on's own tests pass (`tests/blender/run.sh cpu` and `gpu`).
+Natron 2.6 in the background (`Natron -b`, a script that makes the node and a Write node) writes the lit square
+through its stage camera at 1920×1080, rasterised and path traced (16 paths): the plugin loaded there is the one
+built on the branch in November, driving this tree's server through `ATHENEA_MCP`.
+
+A frame at 640×360 through the server, written as an EXR, timed around the call under the GPU queue's background
+priority:
+
+| File | First frame | Each frame after (median) |
+|---|---|---|
+| `.aths` (a square under a sky, shot at 96×64) | 2330 ms | 113 ms |
+| the same by `athenea neural-scene render` run as a program each frame (0.6.0) | 4024 ms | 3319 ms |
+| `.athv` (three frames of 192 gaussians, asked for in turn) | 2384 ms | 344 ms |
+| `.ply` (192 gaussians; the stage made of it kept) | 2426 ms | 367 ms |
+
+A video's frame costs what a capture's does: the variant selected is not what the frame's time is.
+
+Not checked: the Windows build of the node and of the add-on, Nuke, the node inside Natron's own interface, and
+this tree's own plugin binary inside Natron (it is the one `ofx_node_against_stage_*` loads).
+
 ## .athz: pages a GPU decodes (research 101, core and E1, 25 Oct)
 
 A second container beside `.athc`, holding the same thing -- each merged level's groups and the cloud's own

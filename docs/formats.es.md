@@ -7,8 +7,7 @@ propios: `.athc` (una nube con sus niveles de detalle, leída chunk a chunk),
 `.athz` (una nube paginada y con codificación de entropía, que escribe
 `athenea athz` en la rama `athz`), `.athv` (un vídeo de gaussianas, y los
 mensajes que lleva un stream suyo) y `.aths` (una escena neural: un
-directorio de piezas, sellos y capas, que escribe `athenea neural-scene` en
-la rama `neural`). Está escrita para que baste a un lector
+directorio de piezas, sellos y capas). Está escrita para que baste a un lector
 independiente. El código que describe se cita en cada estructura; donde los
 dos discrepan, el código tiene razón y este fichero está equivocado.
 
@@ -1927,8 +1926,7 @@ el que ilumina un reproductor es `{"environment": {"url", "mime", "format":
 ## 6. `.aths`: una escena neural
 
 Una escena neural es un directorio, `<nombre>.aths/`, que escribe y lee
-`athenea neural-scene` en la rama `neural`, donde está el código que se cita
-abajo (§2.3.4 del `docs/operations.md` de esa rama dice qué hace con él cada
+`athenea neural-scene` (`docs/operations.md` §2.3.4 dice qué hace con él cada
 subcomando). Guarda una escena de gaussianas en piezas, con el momento en que
 cada gaussiana llegó, se fue y fue refinada, de modo que un directorio
 responde a tres preguntas: qué es la escena ahora, qué era en cualquier

@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "CommandGpu.h"
 #include "Commands.h"
 #include "athenea/gpu/Device.h"
 #include "athenea/gpu/ShaderLibrary.h"
@@ -4131,9 +4132,12 @@ int runRender(const SceneOptions& given) {
     const auto view = viewOf(o, *scene);
     if (!view) return kExitFailure;
     const render::Camera camera = *view;
-    auto device = gpu::Device::create();
-    if (!device) return report(device.error());
-    gpu::ShaderLibrary library(*device);
+    // The device a host that keeps the process holds between frames
+    // (CommandGpu.h); a new one when run as a program.
+    auto gpuHeld = commandGpu();
+    if (!gpuHeld) return report(gpuHeld.error());
+    Result<std::shared_ptr<gpu::Device>> device = gpuHeld->device;
+    gpu::ShaderLibrary& library = *gpuHeld->library;
     auto loader = scene::CloudLoader::create(library);
     if (!loader) return report(loader.error());
     auto raster = render::TileRasterizer::create(library);

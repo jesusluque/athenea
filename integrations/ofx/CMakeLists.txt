@@ -31,8 +31,8 @@ set_target_properties(athenea_ofx_support PROPERTIES POSITION_INDEPENDENT_CODE O
 # The support library is OpenFX's, not this project's: its warnings are not ours to fix.
 target_compile_options(athenea_ofx_support PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
 
-add_library(athenea_ofx MODULE src/AtheneaOfx.cpp src/RenderServer.cpp)
-target_link_libraries(athenea_ofx PRIVATE athenea_ofx_support nlohmann_json::nlohmann_json)
+add_library(athenea_ofx MODULE src/AtheneaOfx.cpp src/AofxEffect.cpp src/RenderServer.cpp)
+target_link_libraries(athenea_ofx PRIVATE athenea_ofx_support nlohmann_json::nlohmann_json athenea_tinyexr)
 target_compile_features(athenea_ofx PRIVATE cxx_std_20)
 # Only OfxGetNumberOfPlugins and OfxGetPlugin are the host's business.
 set_target_properties(athenea_ofx PROPERTIES
@@ -55,35 +55,49 @@ set_target_properties(athenea_ofx PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${ATHENEA
 if(APPLE)
     configure_file(Info.plist.in "${ATHENEA_OFX_BUNDLE}/Contents/Info.plist" @ONLY)
 endif()
-# The server beside the plugin, so a bundle copied into a host's plugin
-# directory works as it is.
+# What the plugin carries beside it, copied by a target of its own that runs at
+# every build (copy_if_different), not after the plugin links: a server, a
+# shader or an effect rebuilt alone reaches the bundle too.
+#   - the server, so a bundle copied into a host's plugin directory works as it is;
+#   - the shaders it compiles at run time, where the server looks for them first:
+#     a `shaders` folder within three levels above its executable
+#     (gpu::shaderDirectory), here Contents/Resources/shaders. The check kernels
+#     under athenea/test stay behind;
+#   - the AOFX effects the server runs for the "Athenea Effect" node, where
+#     `athenea aofx` looks beside its executable (../aofx): Contents/Resources/aofx.
+set(_carry_commands "")
 if(TARGET athenea-mcp)
-    add_dependencies(athenea_ofx athenea-mcp)
-    add_custom_command(TARGET athenea_ofx POST_BUILD
+    list(APPEND _carry_commands
         COMMAND ${CMAKE_COMMAND} -E make_directory "${ATHENEA_OFX_BUNDLE}/Contents/Resources/bin"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:athenea-mcp>
-                "${ATHENEA_OFX_BUNDLE}/Contents/Resources/bin/$<TARGET_FILE_NAME:athenea-mcp>"
-        VERBATIM)
+                "${ATHENEA_OFX_BUNDLE}/Contents/Resources/bin/$<TARGET_FILE_NAME:athenea-mcp>")
 endif()
-# And the shaders it compiles at run time, where the server looks for them
-# first: a `shaders` folder within three levels above its executable
-# (gpu::shaderDirectory), here Contents/Resources/shaders. Without them a
-# bundle found the build tree's, and nothing once copied out of it. The
-# check kernels under athenea/test stay behind.
 if(TARGET athenea_shaders_copy)
-    add_dependencies(athenea_ofx athenea_shaders_copy)
-    add_custom_command(TARGET athenea_ofx POST_BUILD
+    list(APPEND _carry_commands
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${ATHENEA_SHADER_OUTPUT_DIR}"
                 "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders"
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders/athenea/test"
-        VERBATIM)
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${ATHENEA_OFX_BUNDLE}/Contents/Resources/shaders/athenea/test")
 endif()
+if(AOFX_BUNDLE_DIR)
+    list(APPEND _carry_commands
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${AOFX_BUNDLE_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${AOFX_BUNDLE_DIR}" "${ATHENEA_OFX_BUNDLE}/Contents/Resources/aofx")
+endif()
+add_custom_target(athenea_ofx_carry ALL ${_carry_commands} VERBATIM)
+foreach(_needed athenea-mcp athenea_shaders_copy athenea_aofx_invert athenea_aofx_measure athenea_aofx_splatbakefilter
+                athenea_aofx_mesh2splat athenea_aofx_vdb2splat athenea_aofx_splattransferzonal)
+    if(TARGET ${_needed})
+        add_dependencies(athenea_ofx_carry ${_needed})
+    endif()
+endforeach()
+add_dependencies(athenea_ofx athenea_ofx_carry)
 
 # Installed under ATHENEA_OFX_INSTALL_DIR (ofx/), the folder a host's
 # OFX_PLUGIN_PATH names. The installed bundle holds the plugin and its licence
 # files; the server is the prefix's bin/athenea-mcp, which finds its DLLs and
 # shaders beside it (ATHENEA_MCP, or the PATH, as the per-user install sets
-# them), so its copy and the shaders' stay with the build tree's bundle.
+# them), so its copy, the shaders' and the effects' stay with the build tree's
+# bundle.
 set(ATHENEA_OFX_INSTALL_DIR "ofx" CACHE STRING "Install destination of Athenea.ofx.bundle, relative to the prefix")
 install(TARGETS athenea_ofx LIBRARY DESTINATION "${ATHENEA_OFX_INSTALL_DIR}/Athenea.ofx.bundle/Contents/${_ofx_arch}")
 install(FILES ${ATHENEA_LEGAL_FILES} DESTINATION "${ATHENEA_OFX_INSTALL_DIR}/Athenea.ofx.bundle/Contents/Resources")

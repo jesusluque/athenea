@@ -368,8 +368,10 @@ Result<render::Camera> StageRenderer::stageCamera(const std::string& camera, dou
         }
         path = all.front();
     }
-    const UsdPrim prim = impl_->stage->GetPrimAtPath(SdfPath(path));
-    if (!prim.IsA<UsdGeomCamera>()) {
+    // A path with no prim at it gives a null prim, and asking a null prim its
+    // type throws (UsdExpiredPrimAccessError) rather than answering no.
+    const UsdPrim prim = SdfPath::IsValidPathString(path) ? impl_->stage->GetPrimAtPath(SdfPath(path)) : UsdPrim();
+    if (!prim || !prim.IsA<UsdGeomCamera>()) {
         return Error::make(ErrorCode::NotFound, "no camera at '{}'", path);
     }
     const GfCamera lens = UsdGeomCamera(prim).GetCamera(UsdTimeCode(time));

@@ -375,7 +375,7 @@ bool RenderServer::render(const FrameRequest& request, Frame& frame, std::string
                   {"time", request.time},
                   {"width", request.width},
                   {"height", request.height},
-                  {"technique", "raster"},
+                  {"technique", request.technique},
                   {"sky", request.sky},
                   {"skyRotation", request.skyRotation},
                   {"skyVisible", request.skyVisible},
@@ -384,6 +384,25 @@ bool RenderServer::render(const FrameRequest& request, Frame& frame, std::string
         if (request.camera.vaperture > 0.0) {
             args["vaperture"] = request.camera.vaperture;
         }
+        if (request.technique == "rt") {
+            args["pathTotal"] = request.pathTotal;
+            args["pathBounces"] = request.pathBounces;
+            args["denoise"] = request.denoise;
+        }
+        if (!request.stageCamera.empty()) {
+            // The stage's own camera: its lens and its place are the stage's.
+            args.erase("xform");
+            args.erase("focal");
+            args.erase("haperture");
+            args.erase("vaperture");
+            args["camera"] = request.stageCamera;
+        }
+        if (request.shutterClose != request.shutterOpen) {
+            args["shutter"] = json::array({request.shutterOpen, request.shutterClose});
+        }
+        if (!request.groups.empty()) args["groups"] = request.groups;
+        if (request.glass) args["glass"] = true;
+        if (request.lod > 0.0) args["lod"] = request.lod;
         // A number that is not finite travels as null and is refused: say
         // which before sending (a host that hands an unset knob as NaN).
         for (const auto& [key, value] : args.items()) {
@@ -452,6 +471,116 @@ bool RenderServer::render(const FrameRequest& request, Frame& frame, std::string
         return true;
     }
     return false;
+}
+
+bool RenderServer::command(const std::vector<std::string>& args, std::string& lines, std::string& error) {
+    lines.clear();
+    if (!impl_->alive() && !impl_->start(error)) {
+        return false;
+    }
+    json call{{"jsonrpc", "2.0"},
+              {"id", impl_->nextId++},
+              {"method", "tools/call"},
+              {"params", {{"name", "athenea"}, {"arguments", {{"args", args}}}}}};
+    json reply;
+    if (!impl_->call(call, reply, error)) {
+        impl_->stop();
+        return false;
+    }
+    if (reply.contains("content") && reply["content"].is_array() && !reply["content"].empty()) {
+        lines = reply["content"][0].value("text", std::string{});
+    }
+    if (reply.value("isError", false)) {
+        error = lines.empty() ? std::string("the command failed") : lines;
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
+/// One tool called, its structured answer kept; false with the tool's words
+/// in `error` when it failed.
+bool callTool(RenderServer::Impl& impl, const char* name, const json& args, json& answer, std::string& error);
+
+}   // namespace
+
+bool RenderServer::stageInfo(const std::filesystem::path& stage, StageInfo& info, std::string& error) {
+    info = {};
+    json answer;
+    if (!callTool(*impl_, "open_stage", json{{"stage", stage.string()}}, answer, error)) return false;
+    for (const json& dome : answer.value("domes", json::array())) {
+        info.domes.push_back({dome.value("prim", std::string{}), dome.value("texture", std::string{}),
+                              dome.value("rotation", 0.0)});
+    }
+    for (const json& camera : answer.value("cameras", json::array())) info.cameras.push_back(camera.get<std::string>());
+    const json range = answer.value("range", json::array());
+    if (range.size() == 2) {
+        info.first = range[0].get<double>();
+        info.last = range[1].get<double>();
+    }
+    return true;
+}
+
+bool RenderServer::stageCamera(const std::filesystem::path& stage, std::string& camera, double from, double to,
+                               std::vector<CameraKey>& keys, std::string& error) {
+    keys.clear();
+    json answer;
+    if (!callTool(*impl_, "stage_camera",
+                  json{{"stage", stage.string()}, {"camera", camera}, {"from", from}, {"to", to}}, answer, error)) {
+        return false;
+    }
+    camera = answer.value("camera", camera);
+    for (const json& frame : answer.value("frames", json::array())) {
+        CameraKey key;
+        key.time = frame.value("time", 0.0);
+        const json xform = frame.value("xform", json::array());
+        for (size_t k = 0; k < 16 && k < xform.size(); ++k) key.camera.cameraToWorld[k] = xform[k].get<double>();
+        key.camera.focal = frame.value("focal", 50.0);
+        key.camera.haperture = frame.value("haperture", 24.576);
+        key.camera.vaperture = frame.value("vaperture", 0.0);
+        key.camera.nearZ = frame.value("near", 0.1);
+        key.camera.farZ = frame.value("far", 10000.0);
+        keys.push_back(key);
+    }
+    return true;
+}
+
+namespace {
+
+bool callTool(RenderServer::Impl& impl, const char* name, const json& args, json& answer, std::string& error) {
+    if (!impl.alive() && !impl.start(error)) return false;
+    json call{{"jsonrpc", "2.0"},
+              {"id", impl.nextId++},
+              {"method", "tools/call"},
+              {"params", {{"name", name}, {"arguments", args}}}};
+    json reply;
+    if (!impl.call(call, reply, error)) {
+        impl.stop();
+        return false;
+    }
+    if (reply.value("isError", false)) {
+        error = reply.contains("content") && reply["content"].is_array() && !reply["content"].empty()
+                    ? reply["content"][0].value("text", std::string("failed"))
+                    : std::string("failed");
+        return false;
+    }
+    answer = reply.value("structuredContent", json::object());
+    return true;
+}
+
+}   // namespace
+
+void RenderServer::restart() { impl_->stop(); }
+
+std::mutex& serverLock() {
+    static std::mutex lock;
+    return lock;
+}
+
+RenderServer& sharedServer() {
+    static RenderServer server;
+    return server;
 }
 
 }   // namespace athenea::ofx

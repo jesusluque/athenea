@@ -22,8 +22,11 @@ import sys
 import threading
 import time
 
-# The entry points' contract this add-on speaks (athenea_embedded_abi).
-ABI = 2
+# The entry points' contract this add-on speaks (athenea_embedded_abi): 3
+# adds neural-scene and aofx; a plug-in of 2 still converts, flattens and
+# compares, and the panels that need 3 say so.
+ABI = 3
+OLDEST_ABI = 2
 # A command's exit code when it was asked to stop.
 CANCELLED = 4
 
@@ -70,16 +73,30 @@ def plugin_library():
         raise RuntimeError(f"{path} carries no commands (built without ATHENEA_HYDRA_COMMANDS)")
     abi.restype = ctypes.c_int
     abi.argtypes = []
-    if abi() != ABI:
-        raise RuntimeError(f"{path}: entry point ABI {abi()}, this add-on speaks {ABI}")
+    if not OLDEST_ABI <= abi() <= ABI:
+        raise RuntimeError(f"{path}: entry point ABI {abi()}, this add-on speaks {OLDEST_ABI} to {ABI}")
     library.athenea_request_cancel.restype = None
     library.athenea_request_cancel.argtypes = []
-    for name in ("athenea_mesh2splat", "athenea_flatten", "athenea_compare"):
+    names = ["athenea_mesh2splat", "athenea_flatten", "athenea_compare"]
+    if abi() >= 3:
+        names += ["athenea_neural_scene", "athenea_aofx", "athenea_convert"]
+    for name in names:
         entry = getattr(library, name)
         entry.restype = ctypes.c_int
         entry.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p), _SinkType, ctypes.c_void_p]
     _library = library
     return library
+
+
+def has_entry(name):
+    """Whether the plug-in carries the entry point `name` (False, rather than
+    an error, where it carries none or cannot be loaded: a panel asks)."""
+    try:
+        library = plugin_library()
+    except Exception:
+        return False
+    return hasattr(library, name) and (name not in ("athenea_neural_scene", "athenea_aofx", "athenea_convert") or
+                                       library.athenea_embedded_abi() >= 3)
 
 
 def bundle_dirs():
@@ -101,7 +118,7 @@ class Step:
     """One command of a job, and the share of the job's progress it takes."""
 
     def __init__(self, command, args, label, weight=1.0, optional=False):
-        self.command = command      # "mesh2splat", "flatten" or "compare"
+        self.command = command      # "mesh2splat", "flatten", "compare", "neural_scene" or "aofx"
         self.args = list(args)
         self.label = label          # what the panel calls it
         self.weight = weight

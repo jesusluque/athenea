@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,25 @@ struct FrameRequest {
     std::string           sky;
     double                skyRotation = 0.0;   ///< degrees about the stage's up axis
     bool                  skyVisible = true;   ///< false: a transparent background, the sky still lighting
+    /// How the frame is drawn: "raster", or "rt" path traced until each pixel
+    /// holds `pathTotal` paths of `pathBounces` bounces, denoised if asked.
+    std::string           technique = "raster";
+    uint32_t              pathTotal = 64;
+    uint32_t              pathBounces = 4;
+    bool                  denoise = false;
+    /// A camera prim of the stage's to look through in place of `camera`
+    /// (empty: the node's own).
+    std::string           stageCamera;
+    /// Motion blur: the shutter in frames about the frame's time, open and
+    /// close; equal values, none.
+    double                shutterOpen = 0.0;
+    double                shutterClose = 0.0;
+    /// A neural scene's (.aths): its groups of lights ("NAME=LEVEL" each),
+    /// glass that bends what is behind it, levels of detail in pixels (0:
+    /// the finest).
+    std::vector<std::string> groups;
+    bool                  glass = false;
+    double                lod = 0.0;
 };
 
 /// One frame as the server drew it: bottom row first, linear, premultiplied.
@@ -56,6 +76,26 @@ struct Frame {
     std::vector<float> depth;   ///< one a pixel: view z, 0 where nothing was drawn
     std::map<std::string, std::vector<float>> layers;   ///< as asked, four floats a pixel each
     std::string        manifest;   ///< the Cryptomatte's names and ids (JSON), where a matte was asked for
+};
+
+/// What a stage carries that a node's own fields show: its domes' skies,
+/// its cameras and its animated range.
+struct StageInfo {
+    struct Dome {
+        std::string prim;
+        std::string texture;   ///< resolved; empty for a dome that is only a colour
+        double      rotation = 0.0;   ///< degrees about the up axis
+    };
+    std::vector<Dome>        domes;
+    std::vector<std::string> cameras;
+    double                   first = 0.0;
+    double                   last = 0.0;
+};
+
+/// A stage camera at one time, as a compositor's Camera is keyed.
+struct CameraKey {
+    double                 time = 0.0;
+    ViewCamera             camera;
 };
 
 class RenderServer {
@@ -71,12 +111,37 @@ public:
     /// Starts the server the first time, and again after it died.
     bool render(const FrameRequest& request, Frame& frame, std::string& error);
 
+    /// Runs `athenea <args...>` in the server's process (its `athenea` tool):
+    /// a neural scene shot from a stage, an AOFX effect run, a capture
+    /// converted. False on a failure, said in `error`; `lines` holds what the
+    /// command printed either way. Blocks until the command ends.
+    bool command(const std::vector<std::string>& args, std::string& lines, std::string& error);
+
+    /// The stage's skies, cameras and range (`open_stage`).
+    bool stageInfo(const std::filesystem::path& stage, StageInfo& info, std::string& error);
+
+    /// A stage camera (empty: the first) from `from` to `to`, a key a frame
+    /// (`stage_camera`); `camera` comes back as the prim that was read.
+    bool stageCamera(const std::filesystem::path& stage, std::string& camera, double from, double to,
+                     std::vector<CameraKey>& keys, std::string& error);
+
+    /// Drops the server, and the stage it keeps open: the next frame starts
+    /// a new one and reads every file again.
+    void restart();
+
     /// Where the server binary is looked for when none is given.
     [[nodiscard]] static std::filesystem::path defaultBinary();
 
+    struct Impl;   ///< the child process and its pipes
+
 private:
-    struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+/// The one server of the host's process, for every node of the bundle (a
+/// host makes an instance a render thread): taken under `serverLock()`, made
+/// the first time it is asked for.
+std::mutex& serverLock();
+RenderServer& sharedServer();
 
 }   // namespace athenea::ofx

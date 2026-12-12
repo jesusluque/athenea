@@ -7,7 +7,7 @@ This is the specification of the files athenea writes in formats of its own:
 paged, entropy-coded cloud, written by `athenea athz` on the `athz` branch)
 `.athv` (a video of gaussians, and the messages a stream of it
 carries) and `.aths` (a neural scene: a directory of pieces, stamps and
-layers, written by `athenea neural-scene` on the `neural` branch). It is written to be enough for an
+layers). It is written to be enough for an
 independent reader. The code it describes is cited at each structure; where
 the two disagree, the code is right and this file is wrong.
 
@@ -1846,8 +1846,7 @@ lights by is `{"environment": {"url", "mime", "format": "latlong",
 ## 6. `.aths`: a neural scene
 
 A neural scene is a directory, `<name>.aths/`, that `athenea neural-scene`
-writes and reads on the `neural` branch, where the code cited below lives
-(that branch's `docs/operations.md` §2.3.4 says what each subcommand does
+writes and reads (`docs/operations.md` §2.3.4 says what each subcommand does
 with it). It keeps a scene of gaussians in pieces, with the time each
 gaussian came, went and was refined, so that one directory answers three
 questions: what the scene is now, what it was at any earlier time, and what

@@ -24,58 +24,13 @@
 
 #include "Commands.h"
 #include "Output.h"
+#include "RunCommand.h"
 
 namespace {
 
-/// Puts the sink back however the command ends.
-struct SinkScope {
-    SinkScope(athenea::cli::LineSink sink, void* user) { athenea::cli::setLineSink(sink, user); }
-    ~SinkScope() { athenea::cli::setLineSink(nullptr, nullptr); }
-    SinkScope(const SinkScope&) = delete;
-    SinkScope& operator=(const SinkScope&) = delete;
-};
-
-/// What a command a host stopped returns.
-constexpr int kExitCancelled = 4;
-
-/// One command at a time, mesh2splat or flatten.
-std::mutex& running() {
-    static std::mutex held;
-    return held;
-}
-
-/// `athenea <name> <argv...>`, with `add` registering the subcommand.
 int runCommand(const char* name, void (*add)(CLI::App&), int argc, const char* const* argv,
                athenea::cli::LineSink sink, void* user) {
-    std::unique_lock<std::mutex> held(running(), std::try_to_lock);
-    if (!held.owns_lock()) {
-        const std::string busy = std::string(name) + ": another command is already running\n";
-        if (sink != nullptr) sink(1, busy.c_str(), user);
-        return 2;
-    }
-    const SinkScope scope(sink, user);
-    athenea::cli::requestCancel(false);
-    std::vector<const char*> args{"athenea", name};
-    for (int i = 0; i < argc; ++i) {
-        args.push_back(argv[i]);
-    }
-    CLI::App app{"athenea"};
-    app.require_subcommand(1);
-    add(app);
-    try {
-        app.parse(static_cast<int>(args.size()), args.data());
-    } catch (const CLI::ParseError& error) {
-        std::ostringstream out;
-        std::ostringstream err;
-        const int code = app.exit(error, out, err);
-        if (!out.str().empty()) athenea::cli::out("%s", out.str().c_str());
-        if (!err.str().empty()) athenea::cli::err("%s", err.str().c_str());
-        return code != 0 && athenea::cli::cancelRequested() ? kExitCancelled : code;
-    } catch (const std::exception& error) {
-        athenea::cli::err("%s: %s\n", name, error.what());
-        return athenea::cli::kExitFailure;
-    }
-    return 0;
+    return athenea::cli::runSubcommand(name, add, argc, argv, sink, user);
 }
 
 }   // namespace
@@ -91,8 +46,8 @@ int runCommand(const char* name, void (*add)(CLI::App&), int argc, const char* c
 extern "C" {
 
 /// What the entry points below take; raised when one changes. 2: flatten,
-/// compare and the cancel request.
-ATHENEA_EMBEDDED_ENTRY int athenea_embedded_abi() { return 2; }
+/// compare and the cancel request. 3: neural-scene, aofx and convert.
+ATHENEA_EMBEDDED_ENTRY int athenea_embedded_abi() { return 3; }
 
 /// Asks the running command to stop, from any thread. mesh2splat looks
 /// between the transfer's slices and between levels of detail; it then
@@ -121,6 +76,28 @@ ATHENEA_EMBEDDED_ENTRY int athenea_flatten(int argc, const char* const* argv,
 ATHENEA_EMBEDDED_ENTRY int athenea_compare(int argc, const char* const* argv,
                                                             athenea::cli::LineSink sink, void* user) {
     return runCommand("compare", athenea::cli::addCompare, argc, argv, sink, user);
+}
+
+/// Runs `athenea neural-scene <argv...>`: a scene kept in pieces (.aths) --
+/// `shoot` a stage path traced into one, `render` it from a view, `info`,
+/// `export`. The same contract; `shoot` looks for a stop between its looks.
+ATHENEA_EMBEDDED_ENTRY int athenea_neural_scene(int argc, const char* const* argv,
+                                                athenea::cli::LineSink sink, void* user) {
+    return runCommand("neural-scene", athenea::cli::addNeuralScene, argc, argv, sink, user);
+}
+
+/// Runs `athenea convert <argv...>`: a capture (.ply, .splat, .spz, .sog) into
+/// a USD ParticleField or a .athc. The same contract.
+ATHENEA_EMBEDDED_ENTRY int athenea_convert(int argc, const char* const* argv, athenea::cli::LineSink sink,
+                                           void* user) {
+    return runCommand("convert", athenea::cli::addConvert, argc, argv, sink, user);
+}
+
+/// Runs `athenea aofx <argv...>`: the AOFX effects found (`list`) and one run
+/// over EXR files (`run`). The same contract.
+ATHENEA_EMBEDDED_ENTRY int athenea_aofx(int argc, const char* const* argv, athenea::cli::LineSink sink,
+                                        void* user) {
+    return runCommand("aofx", athenea::cli::addAofx, argc, argv, sink, user);
 }
 
 }   // extern "C"

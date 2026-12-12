@@ -1355,7 +1355,9 @@ cronometra un kernel `ATHENEA_STAGES`.
 |---|---|---|---|
 | `input` | `.athv`, obligatorio | — | |
 | `--frames` | imágenes | todas | |
-| `--frame` | frame de origen, desde 0 | `0` | con `--dump-compare` o `--dump-state` |
+| `--frame` | frame de origen, desde 0 | `0` | con `--dump-compare`, `--dump-state` o `-o` |
+| `-o`, `--output` | `.usda`, `.usdc` | ninguno | las gaussianas de `--frame` escritas como un ParticleField de USD: se decodifican las imágenes hasta él, luego se lee su nube y se escribe, sin cronometrar nada. Con `--through`, `{frame}` en la ruta es el número de cada frame. Así dibujan el frame de un vídeo el servidor MCP y el nodo OpenFX |
+| `--through` | frame de origen | `--frame` | con `-o`: cada frame de `--frame` a este escrito en una sola decodificación |
 | `--dump-compare` | ruta CSV | ninguna | las gaussianas de `--frame` según otro decodificador, una fila por gaussiana en el orden del frame (`i,x,y,z,opacity,lnsx,lnsy,lnsz,r,g,b,...`, con una línea de cabecera): la mayor diferencia y la media de cada grupo respecto a esta decodificación y las filas que pasan una tolerancia (1 mm, 0,02, 0,1, 0,02), y la opacidad y la mayor escala logarítmica de esta decodificación |
 | `--dump-state` | ruta | ninguna | el estado de la capa de geometría en `--frame` tal como lo tiene este decodificador (el stream decodificado desde el frame 0): cuatro u32 little-endian por gaussiana en el orden del frame (las palabras de §8c), sin cabecera. Las palabras de otro decodificador (un reproductor web) se comparan con estas palabra por palabra. Un fichero sin capa de geometría se rechaza |
 | `--luma-histogram` | flag | no | el plano 0 de cada imagen tal como lo dejó el decodificador: la muestra más baja y la más alta, y la proporción en 128, por debajo de 16 y por encima de 235 (una imagen de rango completo cubre 0-255) |
@@ -3068,6 +3070,34 @@ y sus luces con `athenea flatten` (2.8.1) dentro de Blender
 Empties, las luces visibles y el world, `<archivo>_flatten_stage.usdc` junto
 al archivo.
 
+**Gaussianas hacia dentro.** *File > Import > Gaussian Splats (Athenea)* toma
+cualquier nube que athenea lee y pone en la escena un Empty que la
+representa, que el hook de exportación USD referencia y hdAthenea dibuja: una
+nube USD o un `.athc` tal cual (y un `.athz`); una captura (`.ply`, `.splat`, `.spz`,
+`.sog`) convertida antes por `athenea convert` dentro de Blender
+(`athenea_convert`) en un `.usdc` a su lado (de nuevo solo cuando la captura
+es más reciente); una escena neural elegida por su `scene.json`, congelada
+antes en un `.athc` junto al `.aths` (`neural-scene bake`). Una nube bajo un
+Empty solo llega al delegate con el método de exportación USD, así que traer
+una pone *Render Properties > Hydra > Export Method* en USD y lo dice.
+
+**Escenas neurales.** El panel *Neural Scene* de la barra lateral (pestaña
+*Athenea*) trabaja sobre un `.aths` (2.3.4) a través de
+`athenea_neural_scene`:
+
+| Control | Qué hace |
+|---|---|
+| *Neural Scene* | el directorio `.aths` (por defecto `//splats/scene.aths`) |
+| *Shoot to Neural Scene* | la escena exportada entera (`<nombre>_stage.usdc` junto al `.aths`) y trazada con path tracing desde la cámara de la escena hacia el `.aths`: `neural-scene shoot` con *Samples*, *Bounces*, *Denoise*, el tamaño del render, la lente de la cámara sobre 24.576 mm, y el frame actual (`--time`) o, con *Frame Range*, cada frame del rango (`--times`, moviéndose la cámara y la escena). Un segundo shoot añade a la escena. Esc lo para |
+| *Render Neural Scene* | el `.aths` desde la cámara de la escena en la imagen *Athenea Neural Scene* (`neural-scene render`, `<nombre>_render.exr`), con *Light Groups* (`NAME=LEVEL;...`), *Glass* y *Level of Detail* |
+| *Bring In Neural Scene* | el `.aths` congelado en `<nombre>.athc` (`neural-scene bake`) bajo un Empty que el motor hace streaming, para que se renderice con el resto de la escena |
+
+**Efectos AOFX.** El panel *AOFX Effects* lista los efectos encontrados en el
+texto *Athenea AOFX* (`aofx list`) y ejecuta uno (*Effect*, sus *Parameters*
+como `name=value;...`) sobre el último render en la imagen *Athenea Effect*
+(`aofx run` mediante `athenea_aofx`, guardado el render como
+`//splats/effects/source.exr`).
+
 ### 4.2 Render settings
 
 Se autorizan en el namespace `athenea:` de un prim `UsdRenderSettings`, o los pone
@@ -4145,7 +4175,8 @@ La salida estándar lleva solo protocolo; el log va a la de error.
 
 | Herramienta | Qué hace |
 |---|---|
-| `open_stage` | abre una escena y la conserva; responde con sus cámaras, su eje vertical y su rango de tiempo |
+| `open_stage` | abre una escena y la conserva; responde con sus cámaras, su eje vertical, su rango de tiempo y sus domos (prim, imagen, grados), y lo mismo como `structuredContent` (`domes`, `cameras`, `range`). Un fichero que no es una escena se abre como una (abajo) |
+| `stage_camera` | una cámara de la escena (`camera`, por defecto la primera) de `from` a `to` cada `step` códigos de tiempo (por defecto 0, `from`, 1): por frame, en `structuredContent.frames`, la matriz de cámara a mundo fila a fila (sin escala), `focal`, `haperture`, `vaperture` tal como están escritos (mm), `near`, `far`, `fStop`, `focus` |
 | `stage_tree` | qué hay bajo una ruta de prim: nombre, tipo, si tiene hijos |
 | `variants` | los conjuntos de variantes de la escena, y hace una selección |
 | `device_info` | la GPU abierta y qué sabe hacer |
@@ -4163,6 +4194,22 @@ La salida estándar lleva solo protocolo; el log va a la de error.
 | `render_subscribe` | frames dibujados a un ritmo y sus AOV entregadas a otro proceso tal como están en el dispositivo; responde qué abrir |
 | `render_unsubscribe` | para los frames y quita su anillo; responde qué hicieron los frames |
 | `subscription_status` | qué hicieron los frames: dibujados, tarde, saltados, las esperas del host por frame, las cámaras en cola y rechazadas |
+| `athenea` | `{args}`: un comando de athenea ejecutado en el proceso del servidor, como `athenea <args...>` -- `neural-scene` (`shoot`, `render`, `info`, `export`), `aofx` (`list`, `run`), `convert`, `flatten`, `mesh2splat`, `vdb2splat`, `compare`; responde sus líneas y su código de salida. De uno en uno |
+
+**Qué puede ser una escena.** `open_stage`, `render` y toda herramienta que
+toma `stage` abren una escena USD tal cual, y hacen una escena de cualquier
+otro fichero que athenea lee, una vez (guardada en `athenea-mcp-stages` del
+directorio temporal, nombrada por la ruta, el tamaño y la fecha del fichero,
+así que un fichero cambiado en disco se vuelve a hacer):
+
+| Fichero | Se dibuja como |
+|---|---|
+| `.usd`, `.usda`, `.usdc`, `.usdz` | sí mismo |
+| `.ply`, `.splat`, `.spz`, `.sog`, `meta.json` | un ParticleField `.usdc` escrito por `athenea convert` en el proceso del servidor |
+| `.athc`, `.athz` | un ParticleField que lo hace streaming (`AtheneaStreamedAssetAPI`): sus niveles de detalle y su presupuesto son los del delegate (las páginas de un `.athz`, decodificadas en el dispositivo) |
+| `.athv` | el frame al que redondea el `time` de la petición (desde 0): cada frame, un `.usdc` escrito por `athenea video-decode` (un frame aún no hecho se decodifica con los 23 siguientes, `--through`, así que una secuencia reproducida hacia delante decodifica el vídeo una vez cada 24 frames), y el vídeo, una sola escena con una variante por frame decodificado, que se selecciona en cada frame sobre la escena que sigue abierta (se reescribe y se vuelve a abrir solo cuando una decodificación añade frames) |
+| `.vdb` | un `Volume` cuyo campo `density` es la grid `density` del fichero, que dispersa (`athenea:albedo` 0.8, `athenea:densityScale` 1) bajo el cielo y el sol por defecto |
+| `.aths` (un directorio) | no es una escena: cada `render` es `athenea neural-scene render` a través de la cámara pedida (`xform` y la lente, `eye`/`target`/`up`, o una `camera` de la escena), con los `groups` de la escena (`NAME=LEVEL`), `glass`, `lod`, `budget`, `at` y `snapshot`. Un frame `raw` lleva su color y su profundidad (la escena no tiene P ni Cryptomatte: esas capas vuelven vacías). Las demás herramientas de escena rechazan una escena neural |
 
 **Un stream en vivo desde otro proceso.** Una escena nombra el stream en un
 prim `AtheneaLiveSourceAPI` (§4.3); un productor que no está en el proceso del
@@ -4355,11 +4402,14 @@ momento.
 
 ### 6.1 El plugin OpenFX — Athenea 3DGS en Nuke y Natron
 
-`Athenea.ofx.bundle` es una nube de gaussianas dibujada por el rasterizador de
-athenea como generador OpenFX, para un compositor: un nodo **Athenea 3DGS**
-(grupo *Athenea*) sin entrada, que dibuja una nube a través de su cámara al
-formato del proyecto y en el tiempo del frame, como floats RGBA lineales y
-premultiplicados, y sus capas. Se construye sobre el OpenFX de Natron
+`Athenea.ofx.bundle` es athenea como renderizador dentro de un compositor: un
+nodo **Athenea 3DGS** (grupo *Athenea*) que dibuja una escena -- sus mallas,
+luces y gaussianas -- o cualquier fichero que athenea lee (§6, *Qué puede ser
+una escena*: capturas, `.athc`, `.vdb`, una escena neural `.aths`) a través
+de su cámara al formato del proyecto y en el tiempo del frame, rasterizado o
+con path tracing, como floats RGBA lineales y premultiplicados, y sus capas;
+sobre una placa cuando se conecta una a su entrada opcional. También hace una
+escena neural desde su vista (*Shoot to .aths*). Se construye sobre el OpenFX de Natron
 (`third_party/openfx`), cuya librería de soporte lleva la extensión
 multiplano. Se compila con `ATHENEA_BUILD_OFX` (activado por defecto;
 macOS y Linux) en `<build>/ofx/Athenea.ofx.bundle`.
@@ -4377,10 +4427,16 @@ así que una nube se carga una vez.
 
 Para instalarlo, se copia o enlaza el bundle en un directorio que el host
 busque: en macOS `/Library/OFX/Plugins`, o un directorio de `OFX_PLUGIN_PATH`.
+En Windows el servidor necesita las DLL de athenea (OpenUSD y su `plugInfo`,
+Slang, OIDN, OpenColorIO) a su lado o en el `PATH`: se apunta `ATHENEA_MCP` al
+`bin\athenea-mcp.exe` de un release (`scripts\package.ps1`), donde están; el
+servidor del propio bundle, ejecutado desde un árbol de build, quiere esas
+carpetas en el `PATH` del host (si falta una, el servidor cae al momento:
+"the render server stopped listening").
 
 | Parámetro | Valor | Por defecto | Notas |
 |---|---|---|---|
-| `cloud` | fichero | ninguno | un `.usdc` o `.usda` con la nube (un `ParticleField3DGaussianSplat`, como lo escriben `athenea convert`, `athenea mesh2splat` y los exports). Vacío no dibuja nada |
+| `cloud` | fichero o directorio | ninguno | lo que se dibuja: una escena USD, una captura (`.ply`, `.splat`, `.spz`, `.sog`), un `.athc` o un `.athz`, un vídeo `.athv`, un `.vdb`, o una escena neural (un directorio `.aths`). Vacío no dibuja nada |
 | `translate` | 3 números | `0 0 5` | dónde está la cámara, en las unidades de la nube |
 | `rotate` | 3 números, grados | `0 0 0` | alrededor de x, y y z |
 | `rot_order` | `XYZ` … `ZYX` | `ZXY` | el orden en que se aplican las rotaciones, la primera letra primero; ZXY es el de Nuke por defecto |
@@ -4393,6 +4449,86 @@ busque: en macOS `/Library/OFX/Plugins`, o un directorio de `OFX_PLUGIN_PATH`.
 | `sky_rotation` | grados | `0` | alrededor del eje vertical de la escena |
 | `sky_visible` | sí/no | sí | apagado deja el fondo transparente, para componer sobre una plancha; el cielo sigue iluminando |
 | `output` | `rgba`, `depth`, `P`, `CryptoObject00` … `02` | `rgba` | la capa que muestra en RGBA un host que no admite planos; `depth` es la z de vista en todos los canales |
+| `technique` | `Raster`, `Path traced` | `Raster` | página *Render*. Path traced: las mallas, luces y gaussianas de la escena, cada píxel hasta sus caminos |
+| `viewer_paths` | 1–65536 | `16` | caminos por píxel en los frames del visor (los renders interactivos o de borrador del host) |
+| `render_paths` | 1–65536 | `256` | caminos por píxel en los frames de un render (un nodo Write, una secuencia); también lo que traza *Shoot* |
+| `bounces` | 0–64 | `4` | rebotes tras el primer impacto |
+| `denoise` | sí/no | no | los frames de un render, sin ruido (OIDN) una vez completos; nunca los del visor |
+| `stage_camera` | ruta de prim | vacío | una cámara de la escena en lugar de la del nodo; P no se hace a través de ella |
+| `motion_blur` | frames, 0–4 | `0` | el obturador, centrado en el frame: el movimiento de una nube animada integrado en él |
+| `eye_separation` | unidades de la escena | `0` | estéreo: en un proyecto con vistas, la vista 0 (izquierda) es la cámara movida la mitad de esto por su propio eje x hacia la izquierda y la vista 1 (derecha) hacia la derecha; una cámara de la escena no se mueve |
+| `reload` | botón | | el servidor arrancado otra vez: todos los ficheros leídos de nuevo |
+| `groups` | texto | vacío | página *Neural scene*. Los grupos de luces de un `.aths`, `NAME=LEVEL` o `NAME=R,G,B`, separados por `;`; `*` nombra cada grupo no nombrado |
+| `glass` | sí/no | no | el vidrio sólido de un `.aths` muestra lo que dobla y refleja desde esta vista |
+| `lod` | píxeles | `0` | un `.aths` cortado para la vista; 0 el más fino |
+| `shoot_to` | directorio | vacío | el `.aths` que *Shoot* crea o amplía |
+| `shoot` | botón | | la escena de `cloud` con path tracing desde la cámara de este frame hacia `shoot_to` (`athenea neural-scene shoot`, `render_paths`, `bounces`, `denoise`, el tamaño del proyecto): el resultado del render son gaussianas. El host espera hasta que está escrito |
+
+**Bordes.** Una escena que abre el servidor resuelve los bordes de las mallas con
+cuatro muestras por píxel, como `athenea stage`; `meshAntialias` de `render`
+(0, 4, 8, 16) pide otra cantidad. Un frame `raw` (el del nodo) no pide ninguna
+salida de ids que no se le haya pedido, porque los ids se dibujan con una
+muestra por píxel.
+
+**Páginas.** *Athenea*: `cloud`, `time_offset`, `output`. *Camera*:
+`translate`, `rotate`, `rot_order`, `focal`, `haperture`, `vaperture`,
+`near`, `far`, `stage_camera`, `from_stage`, `eye_separation`. *HDR*: `sky`,
+`sky_rotation`, `sky_visible`. *Render*: `technique`, los caminos, `bounces`,
+`denoise`, `motion_blur`, `reload`. *Neural scene*: `groups`, `glass`, `lod`,
+`shoot_to`, `shoot`.
+
+**El cielo de la escena.** Al poner `cloud`, o con *Reload*, `sky` muestra
+el domo de la propia escena y `sky_rotation` su giro (el primer domo con
+imagen), así que el campo dice qué cielo se dibuja. Un `stage_sky` oculto
+recuerda que el campo se llenó desde la escena: el cielo de la siguiente
+escena lo sustituye, y uno elegido a mano se conserva. Un campo vaciado
+dibuja el domo de la escena tal cual.
+
+**Camera from stage.** `from_stage` pone claves de `stage_camera` (o de la
+primera cámara de la escena) en la página *Camera*, una por frame de la línea
+de tiempo -- `translate`, `rotate` en orden XYZ, `focal`, `haperture`,
+`near`, `far` -- y vacía `stage_camera`, así que el nodo dibuja con sus
+propios knobs. Una cámara que no se mueve se fija, sin claves. Con esos knobs
+se crea luego la cámara 3D del host (abajo).
+
+**Visor y render.** Un nodo con path tracing dibuja los frames del visor con
+`viewer_paths` y sin quitar el ruido, y los de un render con `render_paths`:
+el host dice cuál es cuál (el estado de render interactivo y la calidad de
+borrador de OpenFX). El servidor mantiene la escena abierta entre frames, así
+que un frame tras el primero cuesta solo sus propios caminos.
+
+**Una placa.** La única entrada del nodo es opcional; conectada, el render se
+pone sobre ella (premultiplicado: `out = render + (1 − alpha) · plate`) en la
+capa de color, y el formato sigue siendo el del proyecto.
+
+**Athenea Effect.** El segundo nodo del bundle (`uk.co.lucab.athenea.aofx`,
+grupo *Athenea*) es un efecto AOFX (§7) como filtro: `effect` lo nombra (por
+defecto `rt.sparrow.aofx.measure`), `params` da sus parámetros como los toma
+`aofx run --param` (`name=value;...`), *List effects* muestra lo que encontró
+el servidor. Su `Source` y su `Reference` opcional se escriben como EXR, el
+servidor ejecuta `athenea aofx run` en el dispositivo y el nodo lee el
+resultado. El bundle lleva los efectos en `Contents/Resources/aofx`.
+
+**La cámara de Nuke.** `integrations/ofx/nuke/menu.py` (en `NUKE_PATH`) añade
+*Nodes > Athenea > Athenea 3DGS (camera)*: el nodo junto a la Camera
+seleccionada (o una nueva) con su `translate`, `rotate`, `rot_order`,
+`focal`, `haperture`, `near` y `far` enlazados a los de la Camera por
+expresión; *Link to selected Camera* enlaza nodos ya hechos; *Camera from
+Athenea node* crea una Camera con las claves de la página *Camera* del nodo
+seleccionado (tras `from_stage`, la cámara de la escena) y enlaza el nodo a
+ella, así que el visor 3D la muestra.
+
+**La Camera3D de Natron.** En un Natron con el sistema 3D (RB-2.6),
+`integrations/ofx/natron` (en `NATRON_PLUGIN_PATH`; su `initGui.py` carga
+`athenea_natron.py`) añade *Athenea > Camera3D from Athenea node* y *Athenea
+> Link Athenea node to Camera3D*, las mismas dos con una `Camera3D`:
+`translateX/Y/Z`, `rotateX/Y/Z`, `focalLength`, `hAperture`, `nearClip`,
+`farClip`, con `rot_order` en XYZ (el Rz·Ry·Rx de Camera3D). La página
+*Motion* de la Camera3D (handheld, push-in, look-at, path) cambia lo que dan
+sus getters, no sus knobs, así que el nodo no la sigue. Los diálogos de
+mensaje de Natron terminan el proceso en macOS 27 (el compositor GL de Qt no
+consigue construir su pipeline), así que *Camera from stage* dice lo que ha
+puesto en el log, no en un diálogo.
 
 La cámara se construye como Nuke construye la de un nodo Camera: las
 rotaciones en el orden elegido y luego la traslación, mirando hacia −z con +y
@@ -4641,7 +4777,7 @@ dos redes, a la primera nunca se le dice la vista) -- luego los latentes como
 halves, dos por uint32 y por tanto 24 bytes por gaussiana, y luego los pesos como float32.
 
 **Una escena neural, `.aths`.** Un directorio: lo que `athenea neural-scene`
-escribe y lee (§2.3.4). Es una escena de gaussianas guardada en piezas, con el
+escribe y lee (§2.3.4); `docs/formats.md` §6 lo especifica byte a byte. Es una escena de gaussianas guardada en piezas, con el
 tiempo en que cada gaussiana llegó, se fue y se refinó, de modo que un solo
 directorio responde a tres preguntas: qué es la escena ahora, qué era en
 cualquier momento anterior, y qué dibujar de ella desde un ojo dado. Todas las
@@ -4854,7 +4990,7 @@ TX con skinning, de surfels y en niveles de detalle es una sola nube.
 | `athenea live` | un EXR por frame, numerado, cada uno con su timecode |
 | `athenea stream` | nada, o con `-o` un EXR por frame mostrado |
 | `athenea video-encode` | un `.athv`, y con `--hevc` el vídeo solo como Annex B |
-| `athenea video-decode` | nada; los tiempos por la salida estándar |
+| `athenea video-decode` | nada; los tiempos por la salida estándar; con `-o`, una escena USD |
 | `athenea mesh2splat` | una escena USD con la nube |
 | `athenea vdb2splat` | una escena USD con las gaussianas; con `--back`, un `.vdb`; con `--make-fixture`, un `.vdb` y nada más |
 | `athenea flatten` | ficheros `.ply`, `.spz`, `.glb` y USD de las nubes aplanadas, la escena compuesta junto a ellos, y con `--validate` lo que escribe `mesh2splat --validate` |
