@@ -10550,8 +10550,8 @@ there was not read at all while Hydra drew it: found by the analysis of the
 Corvette conversion against upstream mesh2splat, though the Corvette has no
 instances. The read now walks `Traverse(UsdTraverseInstanceProxies())`, and
 each instance proxy is a mesh of its own, at its proxy path and with its
-instance's transform. `athenea_usd_tests "a mesh under instanceable prims*"`
-(to run on a GPU turn): a class referenced instanceable at x = -3 and x = 3
+instance's transform. `athenea_usd_tests "a mesh under instanceable prims*"`:
+a class referenced instanceable at x = -3 and x = 3
 reads as two meshes, `/Car/Left/Tyre` and `/Car/Right/Tyre`, at those places.
 
 Not fixed: a light bake of the chess set under the default lights leaves 80
@@ -32323,6 +32323,18 @@ hash of the triangle in the effect (`floorKeep`, `m2sFloorKept`): the same total
 `--budget-in-order` keeps the old cut. Surfaces lose little: at 2.4 M the head counted 4 % over its share at the
 coarse cell, all of it sub-cell triangles in dense places its cells already cover.
 
+**On the shared budget that counts again (12 Dec).** The thinning above was written on a base without "A shared
+budget leaves no triangle out" (26 Oct), which counts every piece again at its coarser cell and scales the shares
+alike until the counts fit, so that no mesh loses a triangle. The two are joined with that rule first: the search
+for a factor runs as it did, and a part whose sub-cell triangles keep its count up takes them all while the other
+parts walk a coarser cell. Only where no factor fits -- the sub-cell triangles alone are over the budget, the case
+that kept the first triangles in mesh order -- are the parts over their proportional share thinned by `floorKeep`
+as above, and the search run again over the thinned counts. `--budget-in-order` leaves that case its cut. The
+effect's `floorKeep` is additive (1: every sub-cell triangle keeps its gaussian). The table below is the branch's:
+"step 0" there thinned the beard to its proportional share at 2.4 M, which this rule does not do while a factor
+fits; Einar was not converted again on it. Test: `mesh2splat_output_budget_floor` and `athenea_mesh2splat_tests
+"a budget under the sub-cell triangles*"`.
+
 **The fibre.** `--fibres` reads linear `BasisCurves` (`MeshStage`, a segment a triangle (a, b, b), widths in the
 second texture set -- bookkeeping), and the effect writes `--fibre-per-segment` gaussians a segment in closed
 form: centre on the segment, first axis on the tangent, sigma along `--fibre-axial` of the spacing (0.5 for one,
@@ -32371,6 +32383,10 @@ sub-pixel strand with one normal reflects more than a cylinder does. Two a segme
 same grey), and the opacity at the same integral (C) is B to the third decimal: what decides is the integral, as
 the proposal said. The bar (mask 30 % under step 0, full frame not under v2, CamFront within 44.8 ms) is not met by
 any fibre variant; A is 44.5 ms. Conversion 200-215 s each, clouds 1.29-1.30 GB.
+
+Tests (12 Dec, `tests/data/fibres.usda`: two linear curves of four segments on a card): `mesh2splat_fibres_count`
+(sixteen gaussians at two a segment, counted apart from the card) and `mesh2splat_fibres_transfer` (a transfer
+bakes them). Neither measures an image.
 
 Not done: the fibres' shading (the polish of a strand, the R/TT/TRT lobes the bake leaves out), their skin weights
 (a strand is carried by nothing yet), the LOD of chains, and the engine's own curve tubes reading the hair map.

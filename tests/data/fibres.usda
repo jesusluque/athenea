@@ -1,0 +1,31 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+# A card and two linear curves standing on it, five points each (tests of
+# `mesh2splat --fibres`): eight segments, so two gaussians a segment are
+# sixteen, whatever the cell.
+def Xform "World"
+{
+    def Mesh "Card"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.5, 0, -0.5), (0.5, 0, -0.5), (0.5, 0, 0.5), (-0.5, 0, 0.5)]
+        uniform token subdivisionScheme = "none"
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+    }
+    def BasisCurves "Strands"
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [5, 5]
+        point3f[] points = [(-0.2, 0, 0), (-0.2, 0.1, 0), (-0.2, 0.2, 0.02), (-0.2, 0.3, 0.05), (-0.2, 0.4, 0.1),
+                            (0.2, 0, 0), (0.2, 0.1, 0), (0.2, 0.2, -0.02), (0.2, 0.3, -0.05), (0.2, 0.4, -0.1)]
+        float[] widths = [0.01] (
+            interpolation = "constant"
+        )
+        color3f[] primvars:displayColor = [(0.2, 0.1, 0.05)]
+    }
+}

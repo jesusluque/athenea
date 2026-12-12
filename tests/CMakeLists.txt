@@ -360,6 +360,25 @@ set_tests_properties(mesh2splat_lod_from_camera PROPERTIES
     PASS_REGULAR_EXPRESSION "2 pixels wide for this level of detail"
     LABELS gpe)
 
+# FIBRES (mesh2splat --fibres): two linear curves of four segments each are
+# sixteen gaussians at two a segment, counted apart from the card they stand
+# on; and a transfer bakes them, the tracer turning each sample's normal about
+# the strand.
+add_test(NAME mesh2splat_fibres_count
+    COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/fibres.usda --fibres --no-bake --no-camera
+            --resolution 32 -o ${CMAKE_CURRENT_BINARY_DIR}/fibres_count.usda)
+set_tests_properties(mesh2splat_fibres_count PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "the fibres want 16 gaussians.*Strands -> 16 splats of 16 wanted"
+    LABELS gpe)
+add_test(NAME mesh2splat_fibres_transfer
+    COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/fibres.usda --fibres --transfer --bake-samples 16
+            --bake-extra 0 --no-camera --resolution 32 -o ${CMAKE_CURRENT_BINARY_DIR}/fibres_transfer.usdc)
+set_tests_properties(mesh2splat_fibres_transfer PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "wrote .*fibres_transfer.usdc"
+    LABELS gpe)
+
 # WHAT `athenea mesh2splat` WRITES, checked on the device. The conversions run
 # first (the `mesh2splat_outputs` fixture) into one directory, and
 # athenea_mesh2splat_tests reads them back and counts with kernels.
@@ -385,6 +404,12 @@ athenea_m2s_output(two_cards_budget ${CMAKE_CURRENT_SOURCE_DIR}/data/two_cards.u
 # Thin strips under a budget: shared, and no mesh's last triangles left out.
 athenea_m2s_output(budget_strips ${CMAKE_CURRENT_SOURCE_DIR}/data/budget_strips.usda --no-bake --no-camera
     --resolution 64 --max-splats 400 -o ${ATHENEA_M2S_OUTPUTS}/budget_strips.usda)
+# The same strips under a budget below their triangle count, where no cell
+# fits: thinned across each card, or with --budget-in-order cut in mesh order.
+athenea_m2s_output(budget_floor ${CMAKE_CURRENT_SOURCE_DIR}/data/budget_strips.usda --no-bake --no-camera
+    --resolution 64 --max-splats 24 -o ${ATHENEA_M2S_OUTPUTS}/budget_floor.usda)
+athenea_m2s_output(budget_floor_in_order ${CMAKE_CURRENT_SOURCE_DIR}/data/budget_strips.usda --no-bake --no-camera
+    --resolution 64 --max-splats 24 --budget-in-order -o ${ATHENEA_M2S_OUTPUTS}/budget_floor_in_order.usda)
 # The cell from the stage's camera, 64 pixels across.
 athenea_m2s_output(two_cards_camera ${CMAKE_CURRENT_SOURCE_DIR}/data/two_cards.usda --no-bake --no-camera
     --cell-from-camera /World/Camera --camera-pixels 64 -o ${ATHENEA_M2S_OUTPUTS}/two_cards_camera.usda)
