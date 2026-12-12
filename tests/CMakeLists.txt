@@ -310,11 +310,14 @@ set_tests_properties(mesh2splat_density_per-mesh PROPERTIES
 # as a rough metal, as a coated paint, as a clear and as a frosted glass, a flat
 # chrome card and two textured cards, only the chrome and clear glass strips
 # (for their curvature) and the fine checker (for its texture) walk a finer
-# cell; the rest keep theirs to the bit. With the rules off nothing is refined. The log line of each piece says what it got.
+# cell; the rest keep theirs to the bit. With the rules off, or none of them
+# named (they are off unless asked for), nothing is refined. The log line of
+# each piece says what it got.
 set(ATHENEA_REFINE_STAGE ${CMAKE_CURRENT_SOURCE_DIR}/data/density/refine.usda)
 foreach(rule chrome glass decal keeps)
     add_test(NAME mesh2splat_refine_${rule}
         COMMAND athenea mesh2splat ${ATHENEA_REFINE_STAGE} --no-bake --no-camera --resolution 64
+                --refine-metal auto --refine-glass auto --refine-texture auto
                 -o ${CMAKE_CURRENT_BINARY_DIR}/refine_${rule}.usda)
     set_tests_properties(mesh2splat_refine_${rule} PROPERTIES
         ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
@@ -336,6 +339,14 @@ add_test(NAME mesh2splat_refine_off
 set_tests_properties(mesh2splat_refine_off PROPERTIES
     ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
     PASS_REGULAR_EXPRESSION "wrote .*refine_off.usda"
+    FAIL_REGULAR_EXPRESSION "refined x"
+    LABELS gpe)
+add_test(NAME mesh2splat_refine_default
+    COMMAND athenea mesh2splat ${ATHENEA_REFINE_STAGE} --no-bake --no-camera --resolution 64
+            -o ${CMAKE_CURRENT_BINARY_DIR}/refine_default.usda)
+set_tests_properties(mesh2splat_refine_default PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "wrote .*refine_default.usda"
     FAIL_REGULAR_EXPRESSION "refined x"
     LABELS gpe)
 # Levels of detail from a camera: each level's cell is the camera's pixel

@@ -158,12 +158,16 @@ struct Options {
     /// whose normal turns under a cell -- a metal or a clear glass -- and an
     /// albedo that moves across one. "auto" (the most a cell is made finer:
     /// 4), "off", or that most as a number; parsed into the three below.
-    std::string              refineMetal = "auto";
-    std::string              refineTexture = "auto";
-    std::string              refineGlass = "auto";
-    double                   refineMetalMost = 4.0;
-    double                   refineGlassMost = 4.0;
-    double                   refineTextureMost = 4.0;
+    /// OFF UNLESS ASKED: on the Corvette the finer chrome took its
+    /// per-material gate from 0.53 to 1.66 (a side emblem's sliver triangles,
+    /// docs/decisions.md), so a conversion that names none of the three is
+    /// the conversion it was, to the bit.
+    std::string              refineMetal = "off";
+    std::string              refineTexture = "off";
+    std::string              refineGlass = "off";
+    double                   refineMetalMost = 1.0;
+    double                   refineGlassMost = 1.0;
+    double                   refineTextureMost = 1.0;
     // Their 0.65 is the width they chose for their own renderer; traced here
     // it leaves a converted surface 30% transparent (docs/decisions.md has
     // the table). 1.0 closes it to 91%, 1.2 to 96%.
@@ -3470,13 +3474,13 @@ void addMesh2Splat(CLI::App& app) {
         ->check(CLI::Range(1u, 65536u));
     cmd->add_option("--refine-metal", o->refineMetal,
                     "a finer cell for a sharp reflector whose normal turns under one (metallic or specular, "
-                    "base roughness under 0.2, no glass): auto, off, or the most it is made finer");
+                    "base roughness under 0.2, no glass): auto (4), off, or the most it is made finer");
     cmd->add_option("--refine-glass", o->refineGlass,
                     "the same for a clear glass (transmitting, base roughness under 0.2) whose normal turns under "
-                    "a cell: auto, off, or the most it is made finer");
+                    "a cell: auto (4), off, or the most it is made finer");
     cmd->add_option("--refine-texture", o->refineTexture,
-                    "a finer cell, down to two texels, where the albedo map moves across one: auto, off, or "
-                    "the most it is made finer");
+                    "a finer cell, down to two texels, where the albedo map moves across one: auto (4), off, "
+                    "or the most it is made finer");
     cmd->add_option("--sigma", o->sigma,
                     "how wide a gaussian is against its cell; mesh2splat's own number is 0.65, which "
                     "leaves a traced surface 30% transparent");

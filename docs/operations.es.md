@@ -1339,9 +1339,9 @@ receta es §3.1.
 | `--max-splats` | entero | `2000000` | el presupuesto, de toda la escena, repartido entre las mallas en proporción a lo que quiere cada una |
 | `--cell-from-camera` | ruta de un prim cámara | ninguna | la celda de cada malla es lo que cubre un píxel de esa cámara donde la caja de la malla le queda más cerca (como poco el plano cercano), en `--time`; sustituye a `--density`. `--cell-min`/`--cell-max` la acotan, si se dan; no se deriva nada |
 | `--camera-pixels` | entero, de 1 a 65536 | `1920` | con `--cell-from-camera`: píxeles a lo ancho de la apertura horizontal de la cámara |
-| `--refine-metal` | `auto` \| `off` \| número, de 1 a 16 | `auto` (4) | lo más que se afina la celda de un reflector nítido donde su normal gira bajo ella: metálico o con peso especular de al menos 0.5, rugosidad base por debajo de 0.2, sin transmisión; la celda se afina hasta que tres cuartos del área de la pieza giran como mucho cuatro lóbulos (rugosidad², al menos 0.02) por celda. Un número es el máximo; `off` deja todas las celdas como están |
-| `--refine-glass` | `auto` \| `off` \| número, de 1 a 16 | `auto` (4) | lo mismo que `--refine-metal`, para un vidrio transparente: transmisión por encima de 0, rugosidad base por debajo de 0.2 (la tapa de un faro, una lente); un vidrio esmerilado deja su celda como está |
-| `--refine-texture` | `auto` \| `off` \| número, de 1 a 16 | `auto` (4) | lo más que se afina la celda de una pieza donde su mapa de albedo se mueve dentro de una celda (su brillo, la raíz de su luminancia, se dispersa más de 0.02 en al menos una décima del área): hasta dos texels del mapa |
+| `--refine-metal` | `auto` \| `off` \| número, de 1 a 16 | `off` | lo más que se afina la celda de un reflector nítido donde su normal gira bajo ella: metálico o con peso especular de al menos 0.5, rugosidad base por debajo de 0.2, sin transmisión; la celda se afina hasta que tres cuartos del área de la pieza giran como mucho cuatro lóbulos (rugosidad², al menos 0.02) por celda. Un número es el máximo; `off` deja todas las celdas como están; `auto` es 4 |
+| `--refine-glass` | `auto` \| `off` \| número, de 1 a 16 | `off` | lo mismo que `--refine-metal`, para un vidrio transparente: transmisión por encima de 0, rugosidad base por debajo de 0.2 (la tapa de un faro, una lente); un vidrio esmerilado deja su celda como está; `auto` es 4 |
+| `--refine-texture` | `auto` \| `off` \| número, de 1 a 16 | `off` | lo más que se afina la celda de una pieza donde su mapa de albedo se mueve dentro de una celda (su brillo, la raíz de su luminancia, se dispersa más de 0.02 en al menos una décima del área): hasta dos texels del mapa; `auto` es 4 |
 | `--sigma` | número | `1.0` | anchura de la gaussiana en celdas; la de mesh2splat es 0.65 |
 | `--flatness` | número | `0.1` | el tercer tamaño como fracción del menor de los otros dos; `0` hace de cada gaussiana un surfel -- el disco de los otros dos, una escala exactamente 0, dibujado por el rayo de cada píxel (gaussian splatting 2D) -- y marca la nube con `primvars:athenea:splat:surfel` |
 | `--opacity` | número, de 0 a 1 | `1.0` | cobertura: cuánto de lo que hay detrás cubre la superficie convertida, multiplicado por la opacidad propia del material. Toda opacidad es cobertura -- esta, la constante del material, el valor de un mapa, lo que conserva un vidrio -- y cada gaussiana toma lo que necesita una de las varias que hay sobre un punto, así que 0.5 cubre la mitad a cualquier tamaño |
@@ -2038,7 +2038,8 @@ más ancho.
 
 **Más fina donde la superficie lo pide.** Tres reglas afinan la celda de una
 pieza, cada una como mucho cuatro veces (`--refine-metal`, `--refine-glass`,
-`--refine-texture`), con cámara o sin ella, y están activas por defecto. Un
+`--refine-texture`), con cámara o sin ella. Cada una está desactivada salvo
+que se pida (`auto` son cuatro veces). Un
 reflector nítido -- metálico o especular, rugosidad base por debajo de 0.2,
 que no es vidrio, sin mirar el barniz -- cuya normal gira bajo una celda
 recibe una celda en la que tres cuartos de su área giran como mucho cuatro
@@ -2051,8 +2052,8 @@ celda -- su brillo se dispersa más de 0.02 en al menos una décima de la pieza
 de un metal cepillado. Una pintura, un metal rugoso o un mapa liso conservan
 su celda exactamente. La celda más fina sigue respetando `--cell-min`, y el
 presupuesto la engrosa como a cualquier otra. La línea de log de cada pieza
-dice qué recibió y por qué (`refined x4.00 for its curvature: ...`); `off` en
-las dos es la conversión como era.
+dice qué recibió y por qué (`refined x4.00 for its curvature: ...`); sin
+ninguna de las tres, o con `off` en las tres, la conversión es como era.
 
 **Texturas.** Cada mapa viaja al dispositivo como float4, dieciséis bytes por
 texel, así que un mapa de 4k son 268 MB y un coche con quince no cabe. La

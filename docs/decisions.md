@@ -12018,7 +12018,10 @@ the factor multiplies the resolution and divides the bounds. The pieces made
 finer are counted again before the budget is shared, so the shares are of
 what they will want. Each piece's log line says what it got and why.
 `--refine-metal` and `--refine-texture` take `auto` (four), `off`, or the
-most as a number.
+most as a number. All three rules (the glass rule below is the third) are
+`off` unless asked for: the Corvette's per-material gate measured below gives
+Chrome 1.66 against 0.53 with the rules on, so a conversion that names none of
+them is unchanged, to the bit.
 
 **Calibrated on the Corvette, on the processor, from the s65 cloud** (each
 gaussian's curvature and size; a gaussian smaller than its cell standing for
@@ -12089,7 +12092,7 @@ does not: Chrome 0.53 to 1.66 (first 0.55 to 1.44), the rest identical. 82 % of
 that error is some twenty pixels of the side emblem's flagpole, drawn 3 to 4.5
 where the trace has 0.05 to 0.1: its sliver triangles, each finer than the
 cell, become discs as wide as their longest edge, and refining makes more of
-them. Not pushed for that. **Not done:** a sub-cell triangle's gaussian
+them. The rules are off by default for that. **Not done:** a sub-cell triangle's gaussian
 is still a disc as wide as its longest edge, and the specular filter still
 multiplies the fastest turn by the wider size; on slivers both blur what a
 finer cell cannot reach (the analysis's R1 and R2).
