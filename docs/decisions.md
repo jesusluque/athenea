@@ -33782,10 +33782,16 @@ T): the captured cloud 52.5 to 53.6 ms against 53.6 to 55.5, the converted one 7
 to the last digit, for the reason above. The picture changes: the captured cloud's mean is 5.8 % higher and
 its coverage 0.397 for 0.384 (relMSE 0.0079 against the exponential's), the converted one's 4.5 % higher.
 
+**Shorter traversals**, which is what the integrator's records already are (the nearest `kRecord` entries,
+blended, and another traversal only if light is left). The captured cloud, hardware route, 1280x720, two
+runs each: 256 records 68.3 and 68.8 ms; 128, 69.4; 64, 87.7 and 87.6; 32, 132.3 and 132.5 -- the same
+picture to a relMSE of 1e-10 or less. The same slope the constant's own comment records for another scene:
+a traversal started again walks from the ray's start, and that costs more than ending early saves.
+
 **Not done.** `shoot` does not order the views it is given; a walk written along its path is already in
 order, and a set that is not would gain what the table says. Pruning by candidates and a cap on them a ray
 (what another renderer does against a driver's timeout) were not tried: the count's tail is 500, not
-thousands. Shorter traversals, so that a ray whose first records are opaque ends there, are where a
-gaussian ray's time would come down, and belong to the ray tracer's own measurements. The non-central lens
+thousands. A traversal that goes on from where the last closed, instead of from the ray's start, is what
+would let short ones pay, and belongs to the ray tracer's own measurements. The non-central lens
 was not looked at. The linear transmittance was not tried in the rasteriser, where blending is ordered and
 ends early already.
