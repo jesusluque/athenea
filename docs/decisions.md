@@ -856,6 +856,63 @@ reflection was an eighth of what it should be.
   as a MESH on the raster route shows the dome where the path trace shows the backdrop (frame mean 0.77
   against 0.025): the raster's thin-walled mesh without screen-space refraction, not looked into.
 
+### A sheet reflects by its own Fresnel, and asks no cells (12 Dec)
+
+`sheet_glass_draws_whole` passes and the Corvette's windshield and headlight cover stay inside
+`tx_gate_corvette`. Three changes, all in `splat_relight.slang`.
+
+- **What the reverted fix showed.** With the gain at the sheet's index alone the windshield and the headlight
+  cover left the gate (TX 5.41 and 4.65 against the first transfer's 4.85 and 3.15). Two causes, neither the
+  gain's:
+  - **A closed sheet has an inner face.** The windshield is a slab, and `classifySheets` converts both of its
+    faces as sheets: 245,783 gaussians, half of them on the inner face. The bake stops a thin wall's rays at
+    the wall's own far face, so every cell of the inner face is closed. The first transfer's openness there is
+    0 and it reflects nothing; the TX transfer let the field answer the closed cells, at the gain a sheet's
+    opacity needs.
+  - **Schlick's fit is high at a low index.** The polish was the split-sum fit between `F0` and one. Over
+    the slanted windshield at 1.16 it reads about twice the exact Fresnel.
+- **Measured on the car, where the reflection is alone.** The stage path traced with and without the
+  windshield (and with and without the headlight cover), and the same two stages rasterised; over the pixels
+  of each glass where what is behind reads under 0.01 in both, the difference is the sheet's reflection. Mean
+  radiance the glass adds (960 x 540, 256 paths; a second path trace of the frame gives 0.0215 and 0.0276):
+
+  | | windshield, 5693 px | headlight cover, 621 px |
+  |---|---|---|
+  | path traced | 0.0206 | 0.0320 |
+  | gain at 1.5 (0.6.0), first / TX | 0.0051 / 0.0106 | 0.0033 / 0.0074 |
+  | gain at the sheet's index, first / TX | 0.0388 / 0.0808 | 0.0276 / 0.0619 |
+  | and a far face without the field, the sheet's polish exact, first / TX | 0.0214 / 0.0231 | 0.0165 / 0.0217 |
+  | and no cells for a thin wall (as it is now), TX | 0.0229 | 0.0169 |
+
+- **The fix.**
+  - The gain is `1/R0` at the sheet's own index (`thinWallIndex`: the cloud's where it has one, the
+    gaussian's specular index otherwise), as on 11 Dec.
+  - A thin wall's polish is the sheet's: `F (1+R0)/(1+F)` with `F` exact (`ggxEnvDielectricExactAt`), so
+    opacity times gain times polish is `2F/(1+F)`, what a sheet reflects at that angle. Other dielectrics keep
+    the fit.
+  - A thin wall's polish does not ask its cells and takes no field, under the dome or a lamp: it is open by
+    the harmonics, as in the first transfer. Leaving the field out for a face seen from behind only left the
+    headlight cover outside the gate (TX 2.730 against the first's 2.532), and leaving the field out with the
+    cells kept passed by 0.4% (2.647 against a limit of 2.658).
+- **Measured** (M5 Pro, Metal; the gate's figures are relMSE over the material's mask against the path traced
+  frame kept since 11 Dec, which a new path trace matches to 1% of the mean):
+
+  | | 0.6.0 | now |
+  |---|---|---|
+  | `sheet_glass_draws_whole`: relMSE (the backdrop alone 0.0093) | 0.0079 | 0.0014 |
+  | `sheet_glass_draws_whole`: frame mean over the path trace's | 0.656 | 0.973 |
+  | Glass_Windshield, TX / first | 3.7134 / 3.6987 | 4.1370 / 4.1279 |
+  | Glass_Headlight, TX / first | 2.2012 / 2.1493 | 2.4644 / 2.5317 |
+
+- **The gate's figure for the two glasses rises with a correct reflection.** With no reflection at all they
+  read 3.609 and 2.072, under every other variant: where what is behind the glass is bright the raster's
+  interior reads 0.66 (windshield) and 0.54 (headlight) and the path traced frame 0.155 and 0.377, so any
+  light the sheet adds there is counted as error. The gate compares TX with the first transfer, and both
+  rise alike.
+- **Not done.** A sheet's reflection of what stands near it (the directions its cells close) is not drawn; the
+  first transfer does not draw it either. A slab still covers twice (about 1% of transmission). The lamps'
+  lobe on a sheet (`specularLobe`) and a mesh light's keep Schlick's Fresnel.
+
 ### The splats by the device's rasteriser (`RenderSettings::quads`, `ATHENEA_SPLAT_QUADS`)
 - **Why.** On the town's flight the UE plugin draws the same cut in 6.4 to
   15.6 ms where athenea takes 43 to 66 (same RTX 3070 Laptop, D3D12, 1080p).
@@ -14084,6 +14141,29 @@ The paint, the rubber and the glass balls do not move (their polish was already 
   (0.3604 before either change). Chrome passes, 0.4368 against 0.4168 times 1.05 (0.4376), by 0.0008;
   Brushed_steel 0.0022, Metal_rough 0.0210, Corvette_Logo 0.871, Glass_Tinted 0.062, Glass_Headlight 2.201
   (first 2.149), Callipers 0.0183, Light 0.0120, Tire_rubber 0.0064; the rest as before.
+- **The flat limit at 0.015 rad (12 Dec): Metal_Rough_Black passes.** Looked at pixel by pixel under the
+  gate's own mask (the wipers' metal, 67 pixels): the gap between TX and the first transfer was two pixels
+  (94% of it; without the three largest TX read under the first). There the arm is black in the path traced
+  frame and in the mesh's raster (0.000 and 0.001 at the worst one; a black metal seen off its grazing
+  angles) and the cloud drew a highlight over it, 0.156 in the first transfer and 0.289 in TX, the highlight
+  the path traced frame has two pixels away (0.75). Smoothed over three pixels and with the means matched TX
+  read 0.269 against the first's 0.165, so the defect was the highlight's place and not the measure's liking
+  for a dark frame; two path traces of the frame differ by 0.070 there. The gaussians that draw it turn 0.01
+  to 0.015 rad and took the cells alone. `kPolishFlatTurn` by value, Metal_Rough_Black / Chrome (the first
+  transfer 0.3691 / 0.4167): 0.003 0.4488 / 0.4360; 0.015 0.3352 / 0.4365; 0.02 0.3346 / 0.4363. It is 0.015:
+  between it and 0.02 nothing moves, and the brass's hollow starts at 0.02. With it the smoothed, matched
+  figure is 0.167 and the arm's mean goes from 0.095 to 0.084 of the frame's 0.132 (red). `matx_sampled`
+  passes; brass_tiled 0.1092 to 0.1067 with its mean over the path trace's 0.905 / 0.910 / 0.924 (0.908 /
+  0.913 / 0.927 before), copper 0.0988 to 0.0980, chrome 1.5475 to 1.4704. The whole gate
+  (`tx_gate_corvette`, with the sheet's change above): every material passes, 23 compared. Against 0.6.0,
+  TX: Metal_Rough_Black 0.4488 to 0.3352 (first 0.3691), Chrome 0.4369 to 0.4357 (first 0.4168, the limit
+  0.4376), Corvette_Logo 0.8715 to 0.8696, Glass_Tinted 0.0623 to 0.0555, Glass_Windshield 3.7134 to 4.1370
+  (first 3.6987 to 4.1279), Glass_Headlight 2.2012 to 2.4644 (first 2.1493 to 2.5317); the others within
+  0.0001. `ctest -L gpe` in the same build, 126 tests: 124 pass, none fails, and `matx_gate` and the
+  openFXplayer bundles' test skip; among those that pass, `matx_sampled`, `catcher_gate_corvette`, `tx_conversions_render_like_the_mesh`,
+  `splat_transfer_renders_like_mesh2splat` and `mesh2splat_validate`.
+  What separates the arm from the hollow is still a number between two measured ranges, not a property of
+  the part.
 - A lamp's bounce (`splatLightBounce`) asked the lobe's cells and the field for every polish already and still
   does, a tube's included.
 - `METAL_LEVEL_WAITS_ON_TX` in `check_sampled.py` stays set: the brass and the copper now pass the full rule

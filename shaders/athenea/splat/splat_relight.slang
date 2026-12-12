@@ -1053,7 +1053,27 @@ public float specularOpenness(float nDotV, float openness, float roughness) {
 /// whose body was baked (`lit`) already carries the metal's, because a bake
 /// keeps a conductor's reflection in the body it fits -- what is left is the
 /// dielectric polish, and only as much of it as the surface is not metal.
+///
+/// A THIN WALL'S IS THE SHEET'S, with its Fresnel exact. The sheet reflects
+/// `2F/(1+F)` of what falls on it at each angle -- both faces and what goes
+/// between them -- and its gaussians' opacity times `thinWallGain` is
+/// `2/(1+R0)`, so the polish is `F (1+R0)/(1+F)`. With the fit (Schlick's)
+/// and no `1+F` a windshield at 1.16 reflected twice the path traced one
+/// over the dark of its cabin (0.039 against 0.021; 0.021 so): Schlick's
+/// fifth power is high at a low index, where the exact curve rises late, and
+/// a sheet seen at a slant is where it is read.
 public float3 splatPolish(SplatSurface s, float nDotV) {
+    if (s.thinWalled) {
+        const float3 face = ggxEnvDielectricExactAt(s.roughness, nDotV, s.lobes.specularIor);
+        const float r0 = dielectricF0(thinWallIndex(s));
+        const float3 sheet = face * (1.0 + r0) / (1.0 + face) * specularTint(s);
+        if (s.lit) {
+            return sheet * (1.0 - s.metallic);
+        }
+        const float3 metal = s.schlickMetal ? ggxEnvSchlickMetal(s.albedo, s.lobes.specularColour, s.roughness, nDotV)
+                                            : ggxEnvConductorEdged(s.albedo, s.lobes.specularColour, s.roughness, nDotV);
+        return lerp(sheet, metal, saturate(s.metallic));
+    }
     return s.lit ? ggxEnvDielectricAt(s.roughness, nDotV, s.lobes.specularIor) * specularTint(s) * (1.0 - s.metallic)
                  : environmentBrdfOf(s, nDotV);
 }
@@ -1066,21 +1086,25 @@ public float3 splatPolish(SplatSurface s, float nDotV) {
 /// given 0.0097 of opacity and a gain of 25 where it needs 205, and every
 /// sheet under 1.5 reflected that much too little.
 ///
-/// 1.5 where the cloud keeps no index (`s.ior`, which only a SOLID glass
-/// gives a cloud: mesh2splat's `glassIor`).
-///
-/// NOT THE GAUSSIAN'S OWN SPECULAR INDEX, though that is what the polish and
-/// the conversion's opacity take: with it (12 Dec) a pane at 1.16 drew whole
-/// (`sheet_glass_draws_whole`, 0.657 of its frame to 0.942), and the
-/// Corvette's windshield and its headlight's cover, converted with a transfer,
-/// left the gate (5.41 against 3.71 and 4.65 against 2.20 of relMSE, bands of
-/// colour across the windshield). The car is what is held; the pane's test
-/// fails until the two are told apart.
+/// THE INDEX IS THE GAUSSIAN'S OWN SPECULAR ONE, which the polish and the
+/// conversion's opacity take, wherever the cloud says no other: `s.ior` is
+/// the cloud's, which only a SOLID glass gives it (mesh2splat's `glassIor`)
+/// and which is already the gaussian's own where the cloud carries the
+/// layers. A cloud whose only glass is sheets keeps none, and its sheets took
+/// 1.5 -- a gain of 25 for a pane at 1.16, an eighth of its reflection
+/// (`sheet_glass_draws_whole`). A cloud with no layers reads 1.5 there, as it
+/// did. The bands of colour this shows across the Corvette's windshield are
+/// its material's own `specular_color` map.
+public float thinWallIndex(SplatSurface s) {
+    return s.ior > 1.0 ? s.ior : max(s.lobes.specularIor, 1.0);
+}
+
+/// The gain itself, `1/R0` at `thinWallIndex`.
 public float thinWallGain(SplatSurface s) {
     if (!s.thinWalled) {
         return 1.0;
     }
-    const float index = s.ior > 1.0 ? s.ior : 1.5;
+    const float index = thinWallIndex(s);
     const float r = (index - 1.0) / (index + 1.0);
     return 1.0 / max(r * r, 1.0e-3);
 }
@@ -1268,7 +1292,9 @@ public static const float kPolishFieldTurn = 0.25;
 /// The turns between which such a polish is open by its cells alone; under
 /// the first (a flat gaussian) and past the second it takes the smaller of the
 /// cells' openness and the harmonics' (relitByDome says by what measure).
-public static const float kPolishFlatTurn = 0.003;
+/// The first stands between the Corvette's wiper arm, whose gaussians turn up
+/// to 0.015 rad, and the hollow of a brass ball, whose turn 0.02 to 0.04.
+public static const float kPolishFlatTurn = 0.015;
 public static const float kPolishWideTurn = 0.04;
 
 /// A roughness as it was before the bake widened it by `spread`
@@ -1566,8 +1592,18 @@ float3 relitByDome<let kTransfer : int>(SplatSurface s, float3 wo, __constref Li
         // path traced ball shows its ground (under a sky with a window, 0.02
         // where the ground reads 0.12), and the Corvette's brake discs the
         // sky through the wheel that closes them, ten times the frame's.
-        const bool polishField = field && (s.materialRoughness >= kPolishFieldRoughness ||
-                                           (slope.bakeSpread >= 0.0 && 2.0 * slope.bakeSpread < kPolishFieldTurn));
+        // A THIN WALL DOES NOT ASK: its polish is open by the harmonics and
+        // its closed part stays dark, as the first transfer has it. The
+        // bake stops a thin wall's rays at the wall's own far face, so on a
+        // closed sheet (a windshield with two faces) every cell of the inner
+        // face is closed and the field answered all of them, at the gain a
+        // sheet's opacity needs: the windshield reflected 0.081 over the
+        // dark of its cabin where the path traced one reflects 0.021 and
+        // the first transfer's 0.039 (0.023 and 0.021 with the sheet's
+        // polish exact).
+        const bool polishField = field && !s.thinWalled &&
+                                 (s.materialRoughness >= kPolishFieldRoughness ||
+                                  (slope.bakeSpread >= 0.0 && 2.0 * slope.bakeSpread < kPolishFieldTurn));
         // WHERE THE TURN ALONE LET IT ASK (a polish sharper than the field),
         // AND THE TURN SAYS LITTLE OF THE PART'S WIDTH, IT IS NO MORE OPEN
         // THAN THE HARMONICS SAY: the cells answer for the gaussian's centre,
@@ -1575,8 +1611,10 @@ float3 relitByDome<let kTransfer : int>(SplatSurface s, float3 wo, __constref Li
         // drawn over is not. A flat gaussian's turn (under kPolishFlatTurn)
         // says nothing of how wide its part is -- the Corvette's wiper arm,
         // black metal, 67 pixels, read 0.654 against the path traced frame
-        // with the cells alone where the harmonics' openness read 0.360 -- and
-        // one that turns past kPolishWideTurn is nearing the tube's width, the
+        // with the cells alone where the harmonics' openness read 0.360, and
+        // 0.449 with the limit at 0.003 rad where it reads 0.335 at 0.015
+        // and at 0.02: the arm's gaussians that draw a highlight over a part
+        // the path traced frame has black turn up to 0.015 -- and one that turns past kPolishWideTurn is nearing the tube's width, the
         // chrome trim 0.491 with the cells alone and 0.437 so. Between the two
         // the cells stand alone: the hollow of a brass ball, whose gaussians
         // turn 0.02 to 0.04 rad, loses its second reflection's hue otherwise
@@ -1805,7 +1843,8 @@ public float3 splatLightBounce(SplatSurface s, float3 wo, __constref LightSample
     float3 out = s.lit ? float3(0.0)
                        : layers.under * s.albedo * (1.0 - s.metallic) * (1.0 - transmittedWeight(s)) * bounce +
                              layers.belowCoat * layers.sheen * bounce;
-    if (transferHasField(s.transferCount) && !s.reflectionTraced) {
+    // A thin wall takes no field for what its cells close (relitByDome).
+    if (transferHasField(s.transferCount) && !s.reflectionTraced && !s.thinWalled) {
         const uint base = s.transferBase + transferDirectCount(s.transferCount);
         const float3 white = transferRgbAt(transfer, base) * 3.5449077018110318;
         const float3 coupling = float3(white.x > 1.0e-4 ? bounce.x / white.x : 0.0,
