@@ -6,10 +6,39 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
-## Unreleased
+## 0.6.0 — 2026-12-12
 
-The `neural` branch, merged on 2026-11-22. No version and no tag yet: the
-whole `ctest` has not been run on the merged tree with each backend.
+The `neural` branch (merged on 2026-11-22) and, on 2026-12-12, the branches
+`athz`, `cuda-bake`, `equirect`, `flexo-glass`, `live-bridge`, `lod-stagger`,
+`m2s-budget-fix`, `splat-uv`, `ssf`, `webgpu`, `win-installer` and
+`gs-instancing`.
+
+The whole `ctest` on the merged tree, 12 Dec:
+
+- **Metal** (Apple M5 Pro): 659 of 662 without the slow gates. The two clock
+  tests (`running free, frames are waited for to within a millisecond`,
+  `following a PTP master on loopback`) fail under the GPU queue's background
+  priority and pass run by hand; `shader_imports_whole` failed on an import
+  `splat_instances.slang` did not name whole, fixed after that run and passing.
+- **Vulkan** (RTX 3070, Windows): 652 of 654 without the slow gates. The two
+  that fail (`every module of the shader tree loads once in a session that
+  keeps Slang's binary modules`, `a kernel's thread keeps an array of sixteen
+  kilobytes as it wrote it`) lose the device and fail on 0.5.0's trunk too.
+- **Known**: `tx_gate_corvette` fails on one material, `Metal_Rough_Black`
+  (the wiper arm, 67 pixels: 0.449 against the first transfer's 0.369); it
+  was 0.360 before this version's change to the sharp polish, which is what
+  makes `tx_conversions_render_like_the_mesh` and the gate's Chrome pass.
+  `sheet_glass_draws_whole` fails (a pane at 1.16 draws 66% of the path
+  trace's brightness): scaling a sheet's reflection at its own index made it
+  pass and put the Corvette's windshield and headlight cover out of the gate,
+  so it is not in this version. The slow gates were not run on Vulkan.
+  An instanced cloud reads no per-prim material override.
+  `third_party/genlock` is pinned at the commit its remote holds; its
+  LICENSE and NOTICE commit is not published yet.
+
+- **One cloud drawn many times** (`gs-instancing`): a PointInstancer of
+  gaussians is drawn as instances in one dispatch, each with its place, tint,
+  grade and level of detail.
 
 - `athenea stage` prints a path traced image's progress on standard error (paths of the total, the pass, the
   time, what is left); `--quiet` or `ATHENEA_PROGRESS=0` keeps it silent. `StageRenderer::setProgress` for a host.
@@ -54,10 +83,6 @@ whole `ctest` has not been run on the merged tree with each backend.
   an opacity floor so they survive the cull, and each took a tenth of what
   was behind; they take their own opacity's share now (a pane before a dark
   room: 43% of the path trace's brightness to 66%).
-- **A glass sheet reflects at its own index.** In a cloud whose only glass is
-  sheets, a sheet's reflection was scaled as if its index were 1.5: a pane at
-  1.16 reflected an eighth of what it should (the same pane: 66% of the path
-  trace's brightness to 94%; `sheet_glass_draws_whole` passes).
 - **`athenea render` frames a capture by its core.** Where a cloud's few far
   outliers make its box over four times the box of its central 96 %, the
   default camera frames that core (sorted on the device): botanics.sog and

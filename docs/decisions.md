@@ -838,6 +838,13 @@ reflection was an eighth of what it should be.
   camera had said as much before anything was drawn: 0.65 of the path trace's mean with the gain at 25, 0.96
   with it at the sheet's index.
 - **The test's bounds are unchanged** (the mean within a quarter, relMSE under half the backdrop's).
+- **Taken back on 12 Dec.** The Corvette's gate, run on the merged tree, had the windshield at 5.41 of relMSE
+  against 3.71 and the headlight's cover at 4.65 against 2.20, with bands of colour across the windshield:
+  its sheets stand in clouds of their own in the gate, keep no index, and were at 1.5 before. The same
+  windshield cloud drawn with the gain as it was is the frame of the tree without this change (relMSE 5e-12),
+  so the gain is what changed it, and it is 1.5 again where the cloud keeps no index. `sheet_glass_draws_whole`
+  fails again (0.657 of the frame). Not done: telling a pane from the car's sheets; a rule that held the gain
+  to the cloud's index where it has one changed nothing, since neither has one.
 - **Tests** (Metal, release, 11 Dec): `ctest -R "sheet|glass|thin wall|lobe" -LE slow`, 73 of 73 pass,
   `sheet_glass_draws_whole` among them and none skipped. The whole suite was not run.
 - **Not done.** What is left, 12 % under the mesh over the middle of the pane, is the polish's fit: a mirror's
