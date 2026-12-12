@@ -7224,8 +7224,7 @@ the file holds them and packed by `keptOnly`, and the skinner pairs them with
 the k-th influence as before. They now count toward a cloud's device bytes in
 the stage report, which left them out.
 
-**Tests** (not yet run: written while the GPU was taken by another job).
-`tests/scene/test_loading.cpp`: "a rig's influences are packed on the device
+**Tests.** `tests/scene/test_loading.cpp`: "a rig's influences are packed on the device
 as the host paired them" -- 50 000 kept gaussians of 100 000 records, four
 influences of 609 joints, against the old loop run as a kernel and the real
 `keptOnly`: joints equal, each weight within a step, each gaussian's sum within
@@ -7233,8 +7232,10 @@ half, the pairs layout bit for bit, a pad as joint 0, one joint past the
 skeleton held as nothing and counted, a set a record and the constant binding.
 "a cloud skinned from packed influences is where the pairs put it" -- 16 384
 gaussians between four of 60 joints, with and without gradients, positions
-within 5e-4 of a cloud four units across, sizes within 2e-3, axes within the
-frame's quantisation. `tests/usd/test_usd.cpp`: "a skinned cloud's
+within 5e-4 of a cloud four units across and each gaussian's covariance within
+2e-2 of its own size (one step of the frame's quantisation; sizes and axes
+compared apart flag the one gaussian in some thousands whose in-plane sizes
+meet or whose Jacobian nearly flattens it). `tests/usd/test_usd.cpp`: "a skinned cloud's
 influences are packed on the device, and it draws as the pairs drew" -- the
 same file under three joints (packed) and under 65537 (pairs): frames p99 0,
 no pixel over 2 code values, the device bytes halved, the bad joint counted

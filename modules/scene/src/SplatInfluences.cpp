@@ -47,7 +47,7 @@ Result<PackedInfluences> InfluencePacker::pack(const GpuSplats& splats, const In
     PackedInfluences out;
     out.layout = layout;
     out.perSplat = source.perSplat;
-    auto made = deviceBuffer(*device_, uint64_t{count} * source.perSplat * words, 4 * words, label);
+    auto made = deviceBuffer(*device_, uint64_t{count} * source.perSplat, 4 * words, label);
     if (!made) return std::move(made).error();
     out.words = std::move(*made);
     const std::array<uint32_t, 2> zero{0u, 0u};

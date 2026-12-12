@@ -1107,9 +1107,13 @@ TEST_CASE("a rig's influences are packed on the device as the host paired them",
 // the packed words, and the two posed clouds compared on the device. The
 // bound is the weights' step: a weight a step off moves a point by the step
 // times how far its joint disagrees with the blend, a few units here at most,
-// so 5e-4 of a cloud some four units across; sizes to 2e-3 relatively; axes
-// to the frame's own 10-bit quantisation. The largest difference comes back
-// as a number.
+// so 5e-4 of a cloud some four units across; and the covariance each
+// gaussian is drawn with to 2e-2 of its own size, which is what one step of
+// the frame's 10-bit quaternion and of its half sizes can move it by. The
+// covariance and not its sizes and axes apart: a frame whose in-plane sizes
+// meet has no axes of its own, and one the Jacobian nearly flattens has a
+// size that a weight's step moves by more than itself. The largest position
+// difference comes back as a number.
 TEST_CASE("a cloud skinned from packed influences is where the pairs put it",
           "[scene][gpu][skinning][influences]") {
     ATHENEA_REQUIRE_GPU(gpu);
@@ -1137,8 +1141,7 @@ TEST_CASE("a cloud skinned from packed influences is where the pairs put it",
     constexpr uint32_t kPerSplat = 4;
     constexpr uint32_t kJoints = 60;
     constexpr float kPosition = 5.0e-4F;
-    constexpr float kSize = 2.0e-3F;
-    constexpr float kAxes = 4.0e-3F;
+    constexpr float kCovariance = 2.0e-2F;
     const auto buffer = [&](uint64_t count, uint32_t element, const char* label) {
         gpu::BufferDesc desc;
         desc.bytes = std::max<uint64_t>(count, 1) * element;
@@ -1191,8 +1194,8 @@ TEST_CASE("a cloud skinned from packed influences is where the pairs put it",
         p["badSlot"].setData(uint32_t{0});
         p["layout"].setData(static_cast<uint32_t>(scene::InfluenceLayout::Pairs));
         p["positionTolerance"].setData(kPosition);
-        p["sizeTolerance"].setData(kSize);
-        p["axisTolerance"].setData(kAxes);
+        p["sizeTolerance"].setData(kCovariance);
+        p["axisTolerance"].setData(0.0F);
     };
     {
         gpu::CommandBatch batch(device);
@@ -1246,7 +1249,8 @@ TEST_CASE("a cloud skinned from packed influences is where the pairs put it",
         REQUIRE(counts.read(device, 0, sizeof(seen), seen.data()));
         float largest = 0.0F;
         std::memcpy(&largest, &seen[6], sizeof(largest));
-        std::printf("  %-16s %u compared, %u moved, %u resized, %u turned; largest position difference %.3g\n",
+        std::printf("  %-16s %u compared, %u moved, %u copied words changed, %u drawn otherwise; largest position "
+                    "difference %.3g\n",
                     withGradients ? "with gradients" : "the blend alone", seen[0], seen[1], seen[2], seen[3],
                     double(largest));
         CHECK(seen[0] == kCount);

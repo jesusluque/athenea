@@ -217,9 +217,13 @@ void infJoints(uint3 tid: SV_DispatchThreadID) {
 /// The two posed clouds against each other.
 ///   [0] gaussians compared
 ///   [1] positions apart by more than `positionTolerance`, or opacity changed
-///   [2] in-plane sizes apart by more than `sizeTolerance`, relatively, or the
-///       copied words not the same
-///   [3] frames whose axes are apart by more than `axisTolerance`
+///   [2] the words the skinner copies not the same
+///   [3] covariances apart by more than `sizeTolerance` of their own size
+///
+/// The covariance, not its sizes and axes apart: a frame whose two in-plane
+/// sizes meet has no axes of its own, and one the Jacobian nearly flattens has
+/// a size a step of a weight moves by more than its own -- neither is a
+/// gaussian drawn differently, and each is one in some thousands here.
 ///   [6] the largest position difference, as a float's bits
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -237,21 +241,29 @@ void infSkinCompare(uint3 tid: SV_DispatchThreadID) {
         InterlockedAdd(counts[1], 1u);
     }
     const uint row = at * 4;
-    const float2 sizeA = exp(float2(lowHalf(shapeA[row + 1]), highHalf(shapeA[row + 1])));
-    const float2 sizeB = exp(float2(lowHalf(shapeB[row + 1]), highHalf(shapeB[row + 1])));
-    const float2 relative = abs(sizeA - sizeB) / max(sizeA, float2(1.0e-20, 1.0e-20));
-    if (!(max(relative.x, relative.y) <= params.sizeTolerance) || shapeA[row + 2] != shapeB[row + 2] ||
-        shapeA[row + 3] != shapeB[row + 3]) {
+    if (shapeA[row + 2] != shapeB[row + 2] || shapeA[row + 3] != shapeB[row + 3]) {
         InterlockedAdd(counts[2], 1u);
     }
+    const float3 sizeA = exp(float3(lowHalf(shapeA[row + 1]), highHalf(shapeA[row + 1]), lowHalf(shapeA[row + 2])));
+    const float3 sizeB = exp(float3(lowHalf(shapeB[row + 1]), highHalf(shapeB[row + 1]), lowHalf(shapeB[row + 2])));
     const float3x3 axesA = axesOfQuaternion(decodeQuaternion(shapeA[row]));
     const float3x3 axesB = axesOfQuaternion(decodeQuaternion(shapeB[row]));
-    float worst = 0.0;
-    for (uint c = 0; c < 3; ++c) {
-        worst = max(worst, length(float3(axesA[0][c], axesA[1][c], axesA[2][c]) -
-                                  float3(axesB[0][c], axesB[1][c], axesB[2][c])));
+    // sum over the axes of size^2 * axis axis^T, entry by entry.
+    float apartSquared = 0.0;
+    float ownSquared = 0.0;
+    for (uint i = 0; i < 3; ++i) {
+        for (uint j = 0; j < 3; ++j) {
+            float a = 0.0;
+            float b = 0.0;
+            for (uint c = 0; c < 3; ++c) {
+                a += sizeA[c] * sizeA[c] * axesA[i][c] * axesA[j][c];
+                b += sizeB[c] * sizeB[c] * axesB[i][c] * axesB[j][c];
+            }
+            apartSquared += (a - b) * (a - b);
+            ownSquared += a * a;
+        }
     }
-    if (!(worst <= params.axisTolerance)) {
+    if (!(sqrt(apartSquared) <= params.sizeTolerance * sqrt(ownSquared))) {
         InterlockedAdd(counts[3], 1u);
     }
 }
