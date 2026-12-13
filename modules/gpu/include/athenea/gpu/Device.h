@@ -202,6 +202,17 @@ public:
     /// A failure waitIdle met and could not return, once.
     [[nodiscard]] Result<void> takeQueueError();
 
+    /// A DISPATCH THE DEVICE COULD NOT RECORD. slang-rhi's dispatch returns
+    /// nothing: where it cannot make the binding data -- the device out of
+    /// memory for a constant buffer -- it says so through the debug callback
+    /// and leaves the dispatch out of the command buffer. `recordingErrors`
+    /// counts the errors that callback took on the calling thread, and
+    /// `failRecording` keeps the failure for the next submit, which reports
+    /// it (takeQueueError): what the dispatch would have written is not
+    /// there, and the caller is told so rather than shown it.
+    [[nodiscard]] static uint64_t recordingErrors() noexcept;
+    void failRecording(std::string_view what);
+
     /// Called before this device submits anything to its queue.
     ///
     /// For a second runtime sharing the queue (gpe, see gpu_host::Context)

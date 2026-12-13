@@ -2139,7 +2139,11 @@ libraries:
 
    On Linux the same script runs with `BLENDER_LIB=<blender>/lib` (Blender
    ships `libusd_ms.so`), and the preset is `linux-x86_64-blender`, which
-   reads `BLENDER_LIB` too. On Windows, `scripts\build-usd-blender.ps1
+   reads `BLENDER_LIB` too. That build has no `athenea` and no
+   `athenea-mcp`: Blender's `libusd_ms.so` leaves Python's symbols to the
+   Blender executable, so no other program loads it, and the two targets
+   are outside `all` there (`ATHENEA_BLENDER_NO_PROGRAMS`); the add-on's
+   tests take `ATHENEA_CLI` from a `linux-x86_64-release` build. On Windows, `scripts\build-usd-blender.ps1
    -BlenderDir <folder with blender.exe>` builds the headers into
    `D:\tools\usd-<version>-blender`, OpenSubdiv 3.7.0 for USD's configure
    (Blender links it into `usd_ms.dll`), and an import library for each of

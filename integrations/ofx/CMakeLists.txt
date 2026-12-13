@@ -65,8 +65,10 @@ endif()
 #     under athenea/test stay behind;
 #   - the AOFX effects the server runs for the "Athenea Effect" node, where
 #     `athenea aofx` looks beside its executable (../aofx): Contents/Resources/aofx.
+# (Against Blender's OpenUSD on Linux there is no server to carry:
+# cmake/BlenderUsd.cmake.)
 set(_carry_commands "")
-if(TARGET athenea-mcp)
+if(TARGET athenea-mcp AND NOT ATHENEA_BLENDER_NO_PROGRAMS)
     list(APPEND _carry_commands
         COMMAND ${CMAKE_COMMAND} -E make_directory "${ATHENEA_OFX_BUNDLE}/Contents/Resources/bin"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:athenea-mcp>
@@ -86,7 +88,7 @@ endif()
 add_custom_target(athenea_ofx_carry ALL ${_carry_commands} VERBATIM)
 foreach(_needed athenea-mcp athenea_shaders_copy athenea_aofx_invert athenea_aofx_measure athenea_aofx_splatbakefilter
                 athenea_aofx_mesh2splat athenea_aofx_vdb2splat athenea_aofx_splattransferzonal)
-    if(TARGET ${_needed})
+    if(TARGET ${_needed} AND NOT (ATHENEA_BLENDER_NO_PROGRAMS AND _needed STREQUAL "athenea-mcp"))
         add_dependencies(athenea_ofx_carry ${_needed})
     endif()
 endforeach()

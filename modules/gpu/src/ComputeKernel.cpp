@@ -36,9 +36,17 @@ void ComputeKernel::dispatch(CommandBatch& batch, std::array<uint32_t, 3> thread
         bind(rhi::ShaderCursor(root));
     }
     const auto& group = program_->threadGroup;
+    // slang-rhi's dispatch returns nothing. Where it cannot make the binding
+    // data it reports an error and records no dispatch, so the batch would be
+    // submitted without it and its output read as if written: the failure is
+    // kept on the device, and the batch's submit returns it.
+    const uint64_t errorsBefore = Device::recordingErrors();
     pass->dispatchCompute(groupsFor(threads[0], group[0]), groupsFor(threads[1], group[1]),
                           groupsFor(threads[2], group[2]));
     pass->end();
+    if (Device::recordingErrors() != errorsBefore) {
+        batch.device_.failRecording(name_);
+    }
     batch.dirty_ = true;
 }
 

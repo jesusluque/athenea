@@ -33527,3 +33527,98 @@ Not done: which allocation took the freed memory was not identified (none of the
 buffers `build` makes next had that address); Vulkan and Metal do not compile the file; the cost
 of holding the buffers -- an insertion into a set for each buffer a dispatch binds, and memory kept until
 the command buffer retires rather than until the stream is idle -- was not timed.
+
+
+## A CUDA device gives its memory back when it goes, and a dispatch that cannot be recorded fails its batch (13 Dec)
+
+`tx_conversions_render_like_the_mesh` on CUDA (ixwin, RTX 3070 8 GB, Ubuntu 24.04 under WSL2 with 15.8 GB,
+release) ended in `cuMemAllocHost` `CUDA_ERROR_OUT_OF_MEMORY` (`cuda-heap.cpp:395`) and a segmentation fault
+after 553 s, as "0.7.0 on the RTX 3070 laptop" left it. The case opens 36 `StageRenderer`s one after another in
+one process, twelve path traced and twenty-four rasterised at 192 x 192, each with a device of its own, beside
+the device the test itself holds.
+
+**What was measured**, the process sampled every 5 s while the case ran (`/proc/<pid>/status`, `nvidia-smi`):
+
+| | at the start | after 1 min | 3 min | 5 min | 7 min | at the end |
+|---|---|---|---|---|---|---|
+| resident memory, MB | 263 | 1219 | 2747 | 4664 | 6467 | 8793 |
+| the card's memory in use, MiB | 0 | 865 | 3161 | 4957 | 7901 | 7899 |
+
+Both rise by the same step with every renderer opened, none of it comes back when a renderer is closed, and the
+card is full two thirds of the way through; the host follows, and the first allocation refused is pinned host
+memory. The frames themselves are small: one such renderer alone holds under 1 GB of the card.
+
+**Why the memory stays.** slang-rhi's CUDA heaps take memory from the driver in pages of 256 MiB, a page for
+each alignment asked of each heap, on the card (`cuMemAlloc`) and pinned on the host (`cuMemAllocHost`).
+`HeapImpl::~HeapImpl` frees the memory of the pages in its cache, and `Heap::~Heap` deletes the pages the heap
+still lists -- the `Page` objects, not their memory. A page leaves the list for the cache only when an
+allocation fails for want of memory (`removeEmptyPages`), so a heap that never ran out has every page it made
+in the list, and a device that is closed frees none of them. The memory belongs to the CUDA primary context,
+which lives while any device of the process holds it: here the test's own. So each device opened and closed
+left behind what it had taken, 256 MiB of the card and 256 MiB of pinned host memory at the least. It is
+slang-rhi's at the pinned commit, not something the 0.7.0 patches brought: the case had not run on CUDA before
+(its conversions failed first), and a process with one device, as every command of the CLI is, never sees it.
+
+**Why it then crashed.** The CUDA constant buffer pool (`cuda-constant-buffer-pool.cpp`) put a page in its list
+and then allocated it, and left it there when the allocation failed. That dispatch reported "Failed to get
+binding data" and was left out of its command buffer. The next allocation found the empty page as the current
+one, returned a null host pointer with `SLANG_OK`, and `ShaderObject::writeOrdinaryData` copied the object's
+data to address zero (gdb: `memcpy` from `BindingDataBuilder::writeObjectData`, under `ComputeKernel::dispatch`
+in `MeshBuilder::build`).
+
+**What is done.**
+
+- `cmake/patches/slang-rhi-cuda-heap-frees-its-pages.patch`: a CUDA heap frees the memory of the pages it
+  lists as it frees the cached ones.
+- `cmake/patches/slang-rhi-cuda-constant-pool-failed-page.patch`: a page joins the pool's list once it has its
+  memory, and a page that got its device half and not its host half gives the device half back.
+- `ComputeKernel::dispatch`: slang-rhi's `dispatchCompute` returns nothing, and where it cannot make the binding
+  data it reports through the debug callback and records no dispatch, so the batch was submitted without it and
+  its output read as if written. The callback counts the errors it takes on the calling thread
+  (`Device::recordingErrors`); a dispatch during which the count moved is kept on the device
+  (`Device::failRecording`) and the next submit returns it, as it returns a command buffer that failed
+  (`takeQueueError`): `the GPU could not record <kernel> (Failed to get binding data)`.
+
+**After it**, same machine and build, the case alone:
+
+| | resident memory, MB, at most | the card's memory, MiB, at most | how it ends |
+|---|---|---|---|
+| before | 8793 | 7901 (the card full) | `CUDA_ERROR_OUT_OF_MEMORY`, then SIGSEGV |
+| the pool's patch and the dispatch's error, the heap's patch left out | 10720 | 7907 | no crash: `DeviceFailure: the GPU could not record athenea/light/light_prefix:lightPrefix (Failed to get binding data)` from `StageRenderer::render`, and the case fails on that line |
+| all three | 2016 | 1651 | passes, with its eight conversions made again first (9 tests of ctest, 1053 s with a build running beside it) |
+
+With all three the memory is level from the second renderer on (1.8 to 2.0 GB resident, 1.1 to 1.6 GiB of the
+card).
+
+Not done: a case that makes an allocation fail on purpose, so the two paths above are exercised by ctest and not
+only by this run; the same leak looked for in slang-rhi's other backends, whose heaps are their drivers'; the
+page size itself -- 256 MiB of pinned host memory for a device's first constant buffer is what a device costs
+on CUDA, and a process that holds several at once pays it for each.
+
+## The Blender flavour on Linux builds no program (13 Dec)
+
+`cmake --build --preset linux-x86_64-blender` stopped at the link of `bin/athenea` and `bin/athenea-mcp`: 212
+undefined references to Python's symbols (`_Py_Dealloc`, `PyFloat_FromDouble`, `_Py_NoneStruct`...) from
+`libathenea_usd.a(StageRenderer.cpp.o)`, since USD's headers name them and Blender on Linux has its Python
+linked into its executable. macOS links such a program with `-undefined dynamic_lookup` and Windows with
+`python313.lib`; Linux had nothing, on the ground that a shared library may leave symbols undefined, which
+holds for `hdAthenea.so` and not for a program.
+
+**The equivalent of macOS's option was tried and does not give a program.** With
+`LINKER:--unresolved-symbols=ignore-all` on the two programs (Blender 5.3.0 for Linux, WSL2) both link, with
+`_Py_Dealloc`, `PyBool_FromLong`, `PyFloat_FromDouble`, `PyLong_FromLong` and `PyUnicode_FromStringAndSize`
+left undefined in their dynamic symbols, and `athenea --version` ends at load with exit 127:
+`symbol lookup error: .../lib/libusd_ms.so: undefined symbol: PyExc_RuntimeError`. Blender's own `libusd_ms.so`
+has 178 undefined Python symbols, data among them, and no libpython among its needed libraries, so the loader
+refuses it in every process that is not Blender, before the program's own symbols are looked at.
+
+**What is done.** `cmake/BlenderUsd.cmake` sets `ATHENEA_BLENDER_NO_PROGRAMS` on Linux; with it `athenea` and
+`athenea-mcp` are outside `all` (`apps/CMakeLists.txt`), have no install rule, are not counted by
+`cmake/Package.cmake`, and the OpenFX bundle of that build carries no server (`integrations/ofx`). macOS and
+Windows are as they were. The add-on loses nothing: its package is `hdAthenea.so` with the commands inside
+(`ATHENEA_HYDRA_COMMANDS`), the four bundles, the shaders and MaterialX's libraries, none of which is either
+program, and its tests' `ATHENEA_CLI` is a `linux-x86_64-release` build's `athenea`, as before.
+
+Not done: `BUILD_TESTING=ON` with this flavour on Linux, whose tests name `$<TARGET_FILE:athenea>` and would
+ask for the link again (the preset sets it `OFF`); the OpenFX plugin itself, which this flavour still builds
+and no package takes from it.

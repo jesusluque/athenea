@@ -120,6 +120,15 @@ elseif(WIN32)
     # Windows: Python is Blender's python313.dll, linked by its import library.
     set_property(TARGET athenea_blender_usd APPEND PROPERTY
                  INTERFACE_LINK_LIBRARIES "${ATHENEA_USD_ROOT}/lib/blender/python313.lib")
+else()
+    # Linux: no program of this flavour can exist. Blender's libusd_ms.so
+    # leaves Python's symbols undefined itself and names no libpython, so the
+    # loader refuses it in any process but Blender (`undefined symbol:
+    # PyExc_RuntimeError`), whatever the program's own link is told to
+    # ignore. `athenea` and `athenea-mcp` are therefore left out of `all`,
+    # of the install and of the OpenFX bundle here; hdAthenea carries the
+    # commands the add-on calls (ATHENEA_HYDRA_COMMANDS).
+    set(ATHENEA_BLENDER_NO_PROGRAMS ON)
 endif()
 foreach(_pxr arch tf gf pegtl js trace work plug vt ts ar kind sdf sdr pcp usd usdGeom usdVol usdMedia usdShade
         usdLod usdLux usdProc usdRender usdHydra usdRi usdSemantics usdSkel usdUI usdUtils usdPhysics usdMtlx

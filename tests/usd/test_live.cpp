@@ -140,6 +140,16 @@ TEST_CASE("a live stream a stage names is drawn through Hydra a whole epoch at a
 
     auto queue = lod::PageQueue::named(stream);
     std::atomic<bool> produced{false};
+    // THE PRODUCER KEEPS THE RENDERER'S PACE BETWEEN EPOCHS, not a clock's.
+    // It pushed the five epochs 15 ms a page apart, 225 ms in all, and the
+    // case asked to see three of them: a renderer whose frame and its six
+    // comparisons took over 110 ms saw the first and the last and no more (an
+    // RTX 3070 laptop held at 86 C by its own heat drew 2 frames). An epoch's
+    // pages still arrive while frames are drawn, which is what "a whole epoch
+    // at a time" is about; the next epoch waits until a frame that began after
+    // this one was whole has been drawn -- two frames counted -- or ten
+    // seconds, whichever is first.
+    std::atomic<int> drawn{0};
     std::thread producer([&] {
         for (uint32_t e = 1; e <= kEpochs; ++e) {
             for (uint32_t c = 0; c < kChunks; ++c) {
@@ -159,6 +169,11 @@ TEST_CASE("a live stream a stage names is drawn through Hydra a whole epoch at a
                 queue->push(std::move(u));
                 std::this_thread::sleep_for(std::chrono::milliseconds(15));
             }
+            const int whole = drawn.load();
+            const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (drawn.load() < whole + 2 && std::chrono::steady_clock::now() < giveUp) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
         }
         produced = true;
     });
@@ -169,6 +184,7 @@ TEST_CASE("a live stream a stage names is drawn through Hydra a whole epoch at a
     for (; frames < 400; ++frames) {
         auto image = (*renderer)->render("/World/Shot", 0.0, settings.width, settings.height);
         if (!image) FAIL(image.error().toString());
+        ++drawn;
         gpu::BufferDesc desc;
         desc.bytes = image->rgba.size() * sizeof(float);
         desc.elementBytes = 16;

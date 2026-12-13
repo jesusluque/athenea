@@ -6,6 +6,128 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
+## 0.7.0 — 2026-12-13
+
+The branches `m2s-budget-sampling`, `density`, `matx-sample`, `einar-hair`,
+`proxy-bake`, `t22`, `p017u`, `static-fast`, `perf-bake`, `p021`,
+`dcc-render`, `txf`, `facing-seam` and `web-athv`, carried onto
+0.6.0 on 2026-12-12. `vol-debug` and `c2-no-host-waits` were in the trunk
+already; `o2b-working-space` does not apply to it and stays a branch.
+
+The whole `ctest` on the merged tree, 13 Dec:
+
+- **Metal** (Apple M5 Pro): 697 of 697 without the slow gates, 5 of them
+  skipped for a feature or a file the machine has not; the four slow gates
+  (`tx_gate_corvette`, `catcher_gate_corvette`, `matx_gate`, `matx_sampled`)
+  pass; the Blender add-on's tests (module, GPU, scenes) pass in Blender 5.3.
+- **Vulkan** (RTX 3070, Windows): 696 without the slow gates, 686 pass and 10
+  skip (four are Metal's, two are Windows' by design, one needs a device that
+  reads host memory in place, three want a file or a build the machine has
+  not). The slow gates skip there, their stages not being on the machine.
+- **CUDA** (the same card under WSL, no OptiX): 696 without the slow gates,
+  476 pass and 220 skip, 205 of them for the rasteriser, the ray queries or
+  the ray tracing pipeline the device has not. The slow gates were not run.
+- **What is built beside the program**, each tested from its unpacked
+  archive: the package and the OpenFX bundle on the three systems (the
+  bundle's frame against `athenea stage`: p99 0, max 0, raster and path
+  traced; Natron on Windows); the Blender add-on on the three
+  systems (`test_module` 38, `tx_module` 16, `viewport_readback` 2 on
+  Windows and Linux). The Unreal plugin builds against UE 5.8.4 and its 16
+  tests pass with no GPU (`-nullrhi`); it was not given files this version
+  wrote.
+
+No test is known to fail.
+
+- **athenea as a renderer inside a compositor and Blender** (`dcc-render`):
+  the OpenFX node draws any file athenea reads -- a USD stage, a cloud, an
+  `.athc`, `.athz`, `.athv`, `.vdb` or a neural scene -- by the rasteriser or
+  path traced, with the stage's camera and sky, stereo views and a `Bg`
+  under it; it shoots a neural scene from its camera; AOFX effects are nodes.
+  The Blender add-on shoots, draws and imports neural scenes and every cloud
+  format. An `.aths` frame through the server takes 113 ms where the
+  program took 3319 ms (Apple M5 Pro). Checked in Natron on macOS and Windows and in
+  Blender 5.3 on the three systems; Nuke was not run.
+- **Where a path stops** (`p021`): Russian roulette past
+  `--roulette-depth` bounces and a limit on each kind of bounce (diffuse,
+  glossy, transmission, volume), both off unless asked for; a dome's image
+  is sampled by its own distribution, built on the device. `two_balls` at
+  960x540, 8 paths of 8 bounces: 347.68 ms a frame in 0.6.0, 301.75 ms as it
+  defaults (the same frame bit for bit), 196.19 ms with `--roulette-depth 3`.
+  A frame with a medium takes neither yet.
+- **mesh2splat**: linear curves become chains of fibre gaussians
+  (`einar-hair`; `--fibre-plain-bake`, `--budget-in-order`,
+  `athenea stage --splat-view`); a mesh under an instanceable prim is
+  converted, once an instance (`m2s-budget-sampling`); finer cells where
+  sharp curved metal, clear glass or a busy albedo ask for them, off unless
+  named (`density`); the measuring kernel offered to the host
+  (`matx-sample`); `--device-mb` sets the device pool; a panorama laid on a
+  proxy's depth, and its gaussians (`proxy-bake`).
+- **Skinning** (`t22`): a rig's joints and weights go up as the file holds
+  them and are packed on the device, eight bytes an influence; a skinned
+  gaussian's elastic term is held to what its weights can do across it.
+- **A material bound to a ParticleField** says what its gaussians are made
+  of (`p017u`), and a ParticleField read as OpenUSD writes one. A
+  ParticleField with a bound material is relit unless it authors `relight`.
+- **The bake on CUDA** (`perf-bake`, `static-fast`): the JIT held to 128
+  registers for a bake, the trees walked front to back, automatic visibility
+  through the pipeline's rays where a device traces only there; the path
+  tracer compiles the kernel a frame traces with and nothing before it.
+- **Flatten and the web** (`txf`, `facing-seam`, `web-athv`): a flattened
+  version under any HDR, in a unit Spark keeps, says how it was made;
+  `flatten --facing` keeps a gaussian facing away when the point sees its
+  footprint; a glTF of gaussians is read from its document; a relightable
+  stream carries albedo and occlusion planes and is lit by the player's sky
+  (`--relightable`, not with `--geometry-video`).
+- The server's `render` takes the raster mesh layer's settings
+  (`meshAntialias`, `meshLightSamples`, `screenSpaceReflections`,
+  `screenSpaceRefraction`) and scales the lights (`skyIntensity`,
+  `lightScale`).
+- **Repaired, what 0.6.0 listed as known:**
+  - A thin sheet of glass converted with a transfer reflects by its own
+    index and its Fresnel exact: a pane at 1.16 draws 97% of the path
+    traced frame's light where it drew 66% (`sheet_glass_draws_whole`), and
+    the Corvette's windshield adds 0.023 over its dark cabin where the path
+    traced one adds 0.021 (0.011 in 0.6.0).
+  - A flat gaussian's polish is no more open than its harmonics say up to
+    a turn of 0.015 rad: the Corvette's wiper arm loses a highlight the
+    path traced frame does not have (`tx_gate_corvette`,
+    `Metal_Rough_Black` 0.449 to 0.335 against the first transfer's 0.369).
+  - A frame path traced through a medium is the same frame from two
+    renderers on Metal: a stage with media has every kernel compiled with
+    its locals defined. The fog stage of the test at 1920x1080 takes
+    1221.6 ms a frame of 8 paths where it took 1121.6 ms, and 56.0 ms
+    rasterised where 54.3 ms; a stage with no media is what it was.
+  - The frame clock's tests pass when a background job runs them
+    (`platform::leaveBackground`).
+  - `matx_gate` has its baseline (`bench/matx/baseline.csv`) and runs.
+- **Repaired, what the three systems' runs found:**
+  - On CUDA a buffer a recorded batch bound is held until the batch has run
+    (a slang-rhi patch): the first mesh of a stage was built at times from a
+    buffer already given away, and mesh2splat wrote no gaussians or twice
+    as many -- 72 of 220 conversions on Windows and 11 of 30 under WSL
+    before, none of 40 on each after. mesh2splat's scan stores a cell's
+    offset after every use of its count.
+  - A CUDA fence is signalled from the stream, not at the submit's return;
+    a CUDA heap gives back the memory of its pages when its device goes,
+    and a constant buffer page that could not be allocated is not kept: 36
+    renderers opened one after another hold 1651 MiB of the card at most
+    where they ran its 8 GB out and crashed
+    (`tx_conversions_render_like_the_mesh`).
+  - A dispatch the device could not record fails its batch (`the GPU could
+    not record <kernel>`) instead of leaving its output unwritten.
+  - The quad route of the splat rasteriser is taken only where the device
+    rasterises; a test asks for what it tests (the module cache), creates
+    only what fits the card, and skips by what the device has.
+  - On Windows a frame is waited for with a high resolution timer and the
+    last 2 ms spun: the two clock tests pass 10 of 10.
+  - The live stream's test paces its producer by the frames drawn, not by
+    a clock a hot card cannot keep.
+  - The Linux build compiles (`<cmath>`, the window's headers in order);
+    against Blender's OpenUSD on Linux no program is built, since none
+    could load.
+  - The macOS package carries MuJoCo, zstd and WebP and names nothing of
+    Homebrew's; `THIRD_PARTY_NOTICES.md` has QuickJS-ng and MuJoCo.
+
 ## 0.6.0 — 2026-12-12
 
 The `neural` branch (merged on 2026-11-22) and, on 2026-12-12, the branches

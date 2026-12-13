@@ -139,6 +139,9 @@ std::optional<WebLimits> webLimitsFromEnv() {
                      field[3] * kMiB};
 }
 
+/// The errors slang-rhi reported on this thread (Device::recordingErrors).
+thread_local uint64_t tRhiErrors = 0;
+
 /// Messages from slang-rhi's validation and the drivers, into the engine log.
 class DebugLog final : public rhi::IDebugCallback {
 public:
@@ -150,6 +153,7 @@ public:
         switch (type) {
         case rhi::DebugMessageType::Error:
             log::error("rhi: {}", message);
+            ++tRhiErrors;
             // Kept for the failure a caller is told about: a backend that
             // refuses to open says why through this callback and nowhere
             // else, and "no device" alone does not say which of its checks
@@ -782,6 +786,18 @@ Result<void> Device::takeQueueError() {
     Error error = std::move(*queueError_);
     queueError_.reset();
     return error;
+}
+
+uint64_t Device::recordingErrors() noexcept {
+    return tRhiErrors;
+}
+
+void Device::failRecording(std::string_view what) {
+    const std::lock_guard<std::mutex> held(queueErrorGuard_);
+    if (!queueError_.has_value()) {
+        queueError_ = Error::make(ErrorCode::DeviceFailure, "the GPU could not record {} ({})", what,
+                                  gDebugLog.lastError);
+    }
 }
 
 Device::~Device() {

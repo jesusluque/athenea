@@ -1,0 +1,56 @@
+--- a/src/cuda/cuda-constant-buffer-pool.cpp	2026-12-13 08:31:44.100242900 +0100
++++ b/src/cuda/cuda-constant-buffer-pool.cpp	2026-12-13 08:31:44.122445400 +0100
+@@ -102,11 +102,17 @@
+         return SLANG_OK;
+     }
+ 
++    // A page joins a list once it has its memory, and not before: a page
++    // whose allocation failed stayed in the list with no memory, and the
++    // allocation after the failed one took it for the current page, returned
++    // a null host pointer with SLANG_OK, and the object's data was copied to
++    // address zero.
+     if (size > kPageSize)
+     {
+-        m_largePages.push_back(Page());
++        Page made;
++        SLANG_RETURN_ON_FAIL(createPage(device, size, made));
++        m_largePages.push_back(made);
+         Page& page = m_largePages.back();
+-        SLANG_RETURN_ON_FAIL(createPage(device, size, page));
+         page.usedSize = size;
+         outAllocation.hostData = page.hostMem ? page.hostMem.getHostPtr() : 0;
+         outAllocation.deviceData = page.deviceMem ? page.deviceMem.getDeviceAddress() : 0;
+@@ -115,12 +121,13 @@
+ 
+     if (m_currentPage == -1 || m_currentOffset + size > kPageSize)
+     {
+-        m_currentPage += 1;
+-        if (m_currentPage >= int(m_pages.size()))
++        if (m_currentPage + 1 >= int(m_pages.size()))
+         {
+-            m_pages.push_back(Page());
+-            SLANG_RETURN_ON_FAIL(createPage(device, kPageSize, m_pages.back()));
++            Page made;
++            SLANG_RETURN_ON_FAIL(createPage(device, kPageSize, made));
++            m_pages.push_back(made);
+         }
++        m_currentPage += 1;
+         m_currentOffset = 0;
+     }
+ 
+@@ -142,7 +149,14 @@
+     {
+         // Global data needs both host and device memory
+         SLANG_RETURN_ON_FAIL(device->m_deviceMemHeap->allocate(desc, &outPage.deviceMem));
+-        SLANG_RETURN_ON_FAIL(device->m_hostMemHeap->allocate(desc, &outPage.hostMem));
++        Result hostResult = device->m_hostMemHeap->allocate(desc, &outPage.hostMem);
++        if (SLANG_FAILED(hostResult))
++        {
++            // The device half goes back: the page is not kept.
++            device->m_deviceMemHeap->free(outPage.deviceMem);
++            outPage.deviceMem = {};
++            return hostResult;
++        }
+     }
+     else // ConstantBufferMemType::EntryPoint
+     {

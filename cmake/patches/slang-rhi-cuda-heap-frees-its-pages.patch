@@ -1,0 +1,32 @@
+--- a/src/cuda/cuda-heap.cpp	2026-12-13 08:23:16.676616200 +0100
++++ b/src/cuda/cuda-heap.cpp	2026-12-13 08:23:17.106602300 +0100
+@@ -308,6 +308,29 @@
+     // Release all cached pages
+     DeviceImpl* deviceImpl = static_cast<DeviceImpl*>(getDevice());
+     m_pageCache.releaseAll(deviceImpl, m_desc.memoryType);
++
++    // And the pages the heap still lists. A page leaves that list only when
++    // an allocation fails for want of memory (removeEmptyPages), so a heap
++    // that never ran out holds every page it made here, and Heap::~Heap
++    // deletes the Page objects alone: their CUDA memory stayed allocated in
++    // the context, which outlives the device whenever another device of the
++    // process holds the primary context. Each device left behind its pages,
++    // 256 MiB of the card and 256 MiB of pinned host memory at the least.
++    SLANG_CUDA_CTX_SCOPE(deviceImpl);
++    for (Page* listed : m_pages)
++    {
++        PageImpl* page = static_cast<PageImpl*>(listed);
++        if (m_desc.memoryType == MemoryType::DeviceLocal)
++        {
++            SLANG_CUDA_ASSERT_ON_FAIL(cuMemFree(page->m_cudaMemory));
++        }
++        else
++        {
++            SLANG_CUDA_ASSERT_ON_FAIL(cuMemFreeHost((void*)page->m_cudaMemory));
++        }
++        delete page;
++    }
++    m_pages.clear();
+ }
+ 
+ Result HeapImpl::free(HeapAlloc allocation)

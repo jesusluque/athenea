@@ -54,7 +54,7 @@ if(WIN32)
     # What the runtime step reads: the binaries to check, where the toolchain is.
     set(_runtime_executables "")
     foreach(_program athenea athenea-mcp)
-        if(TARGET ${_program})
+        if(TARGET ${_program} AND NOT ATHENEA_BLENDER_NO_PROGRAMS)
             list(APPEND _runtime_executables "$<TARGET_FILE_NAME:${_program}>")
         endif()
     endforeach()

@@ -169,6 +169,21 @@ endif()
 #     the stream was found idle, and its memory given to the next buffer made.
 #     The first mesh a process built read its points from a buffer already
 #     cleared for another. It holds them now, as every other backend does.
+#   - slang-rhi-cuda-heap-frees-its-pages.patch: a CUDA heap freed the
+#     memory of the pages it had cached and deleted the pages it still listed
+#     without freeing theirs, and a page leaves the list only when an
+#     allocation runs out of memory. The primary context outlives a device
+#     while another device of the process holds it, so every device a process
+#     opened and closed left its pages behind, 256 MiB of the card and 256 MiB
+#     of pinned host memory at the least: a test that opens 36 renderers one
+#     after another ran the laptop's 8 GB card and its host out of memory.
+#   - slang-rhi-cuda-constant-pool-failed-page.patch: the CUDA constant
+#     buffer pool put a page in its list before allocating it, and left it
+#     there when the allocation failed. The next allocation took the empty
+#     page for the current one and returned a null pointer with SLANG_OK, and
+#     the shader object's data was copied to address zero: the segmentation
+#     fault that followed CUDA_ERROR_OUT_OF_MEMORY. A page joins the list
+#     once it has its memory.
 set(ATHENEA_RHI_PATCHES
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-render-target-array-length.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-acceleration-structures.patch"
@@ -181,6 +196,8 @@ set(ATHENEA_RHI_PATCHES
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-fence-on-the-stream.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-d3d12-nested-cbv.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-jit-max-registers.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-heap-frees-its-pages.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-constant-pool-failed-page.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-wgpu-limits.patch")
 if(ATHENEA_IOS)
     list(APPEND ATHENEA_RHI_PATCHES "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-ios.patch")
