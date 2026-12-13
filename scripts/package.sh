@@ -103,7 +103,46 @@ if [ "$os" = macos ]; then
         install_name_tool -add_rpath "$2" "$f"
         codesign --force --sign - "$f" 2>/dev/null
     }
+    # What the build machine alone has: MuJoCo's framework (modules/twin), which
+    # the programs name @rpath/mujoco.framework/..., and Homebrew's zstd and
+    # libwebp (SPZ and SOG), which they name by absolute path. Both go into
+    # lib/, and every binary that names a Homebrew library names it @rpath.
+    mujoco=$(value ATHENEA_MUJOCO_ROOT)
+    if otool -L "$pkg/bin/athenea" | grep -q 'mujoco\.framework'; then
+        [ -d "$mujoco/mujoco.framework" ] || { echo "package.sh: no mujoco.framework in $mujoco" >&2; exit 1; }
+        mkdir -p "$pkg/lib/mujoco.framework/Versions/A"
+        cp "$mujoco/mujoco.framework/Versions/A/"libmujoco.*.dylib "$pkg/lib/mujoco.framework/Versions/A/"
+        lic MuJoCo.txt "$mujoco/mujoco.framework/Versions/A/Resources/LICENSE"
+    fi
+    brew="${HOMEBREW_PREFIX:-/opt/homebrew}"
+    carried() {   # every Mach-O of the package that may name a library of the build machine
+        find "$pkg/bin" "$pkg/lib" -maxdepth 1 -type f
+        find "$pkg/plugin/usd" -type f \( -name '*.dylib' -o -name '*.so' \)
+        find "$pkg/aofx" -type f -name '*.aofx'
+    }
+    for pass in 1 2; do   # twice: a carried library may name another (libwebp, libsharpyuv)
+        carried | while read -r f; do
+            otool -L "$f" 2>/dev/null | awk -v b="$brew/" 'index($1, b) == 1 {print $1}' | while read -r dep; do
+                base=$(basename "$dep")
+                if [ ! -f "$pkg/lib/$base" ]; then
+                    cp -L "$dep" "$pkg/lib/$base" && chmod u+w "$pkg/lib/$base"
+                    install_name_tool -id "@rpath/$base" "$pkg/lib/$base" 2>/dev/null
+                fi
+                install_name_tool -change "$dep" "@rpath/$base" "$f" 2>/dev/null
+            done
+        done
+    done
+    if [ -f "$pkg/lib/libwebp.7.dylib" ] && [ ! -f "$pkg/lib/libsharpyuv.0.dylib" ]; then
+        # libwebp names it @rpath, so no absolute path gave it away.
+        cp -L "$brew/opt/webp/lib/libsharpyuv.0.dylib" "$pkg/lib/" && chmod u+w "$pkg/lib/libsharpyuv.0.dylib"
+        install_name_tool -id "@rpath/libsharpyuv.0.dylib" "$pkg/lib/libsharpyuv.0.dylib" 2>/dev/null
+    fi
+    if carried | while read -r f; do otool -L "$f" 2>/dev/null | grep -q "$brew/" && echo "$f"; done | grep -q .; then
+        echo "package.sh: a binary still names a library under $brew" >&2
+        exit 1
+    fi
     for f in "$pkg/bin/"*; do relink "$f" @executable_path/../lib; done
+    find "$pkg/plugin/usd" -name '*.so' | while read -r f; do codesign --force --sign - "$f" 2>/dev/null; done
     find "$pkg/plugin/usd" -name '*.dylib' | while read -r f; do relink "$f" @loader_path/../../lib; done
     find "$pkg/aofx" -type f -name '*.aofx' | while read -r f; do
         # aofx/<Name>.aofx.bundle/Contents/MacOS/<Name>.aofx: five folders down from the root.

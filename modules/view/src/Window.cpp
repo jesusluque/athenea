@@ -1,6 +1,11 @@
 // Copyright (c) 2026 jesus luque.
 #include "athenea/view/Window.h"
 
+// Before GLFW's native header: on Linux that one brings in Xlib, whose macros
+// (None, among others) would rewrite OsHandle::Kind::None in Platform.h.
+#include "athenea/core/Log.h"
+#include "athenea/core/Platform.h"
+
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #if defined(__APPLE__)
@@ -11,9 +16,6 @@
 #define GLFW_EXPOSE_NATIVE_X11
 #endif
 #include <GLFW/glfw3native.h>
-
-#include "athenea/core/Log.h"
-#include "athenea/core/Platform.h"
 
 namespace athenea::view {
 

@@ -352,6 +352,31 @@ void sleepPrecisely(std::chrono::nanoseconds duration) {
     thread_local const bool slack = prctl(PR_SET_TIMERSLACK, 1UL, 0UL, 0UL, 0UL) == 0;
     (void)slack;
     std::this_thread::sleep_for(duration);
+#elif defined(_WIN32)
+    // Sleep wakes on the system timer's tick, 15.6 ms apart unless some
+    // program asked for less. A high-resolution waitable timer (Windows 10
+    // 1803 on) wakes within a fraction of a millisecond whatever that tick
+    // is; where there is none, the sleep it replaces.
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+    struct Timer {
+        HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                               TIMER_ALL_ACCESS);
+        ~Timer() {
+            if (handle != nullptr) CloseHandle(handle);
+        }
+    };
+    thread_local Timer timer;
+    if (timer.handle != nullptr) {
+        LARGE_INTEGER due;
+        due.QuadPart = -std::max<long long>(duration.count() / 100, 1);   // relative, in 100 ns
+        if (SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) != 0 &&
+            WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0) {
+            return;
+        }
+    }
+    std::this_thread::sleep_for(duration);
 #else
     std::this_thread::sleep_for(duration);
 #endif

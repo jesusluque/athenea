@@ -618,7 +618,8 @@ TX's level and does not fail. A window is pending in the same way where its
 own level is under 0.90 of the GT's (the hue moves with the level there) and
 holds otherwise. `METAL_LEVEL_WAITS_ON_TX`
 returns metals to the full rule once TX's fix lands.
-`compare_matx.py --write-baseline` rewrites the baseline from a sweep; it
+`compare_matx.py --write-baseline` rewrites the baseline from a sweep (with
+`--gate`, the gate's six materials alone); it
 changes in the commit whose effect it records. `MATX_MX_RESOURCES`,
 `MATX_AUTOSHOP`, `MATX_WORK` and `MATX_OUT` say where the inputs are and
 where the outputs go (`matx_common.py`). The path traced GT is cached a

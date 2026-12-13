@@ -1,0 +1,13 @@
+material,sky,relMSE_tx,mean_ratio_r,mean_ratio_g,mean_ratio_b,p99,relMSE_mesh_raster,splats,size,gt_paths,bake_samples,bin
+mx_open_pbr_carpaint,autoshop,0.111401,1.18994,1.13572,1.10915,4.36203,1.53136,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_carpaint,goegap,1.09559,1.25895,1.1082,1.06327,17.4481,1.4401,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_default,autoshop,0.0810855,1.07294,1.07047,1.07081,1,0.39818,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_default,goegap,0.132212,1.04613,1.04297,1.03779,1.18921,3.23246,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_glass,autoshop,3.49913,1.17331,1.17073,1.17431,6.16884,3.91041,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_glass,goegap,2.27852,0.97527,0.945953,0.938442,16,0.958431,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_ketchup,autoshop,0.0316958,1.06828,0.870351,0.84074,9.51366,1.07894,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_ketchup,goegap,0.517609,1.07248,1.01543,0.960705,13.4543,0.149869,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_velvet,autoshop,0.0374576,1.35573,1.34402,1.3395,1.83401,0.065898,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_open_pbr_velvet,goegap,0.126997,1.50902,1.4892,1.45275,4,0.243571,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_standard_surface_chrome,autoshop,1.47044,0.886394,0.884491,0.881902,9.51366,70.0367,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea
+mx_standard_surface_chrome,goegap,20.8915,0.552044,0.570373,0.577398,58.6883,0.607344,599671,512,256,64,/Volumes/extern/athenea-merge11/build/macos-arm64-release/bin/athenea

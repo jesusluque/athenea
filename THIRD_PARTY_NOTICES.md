@@ -136,6 +136,7 @@ AOFX bundles.
 | [OpenFX, Natron's](https://github.com/NatronGitHub/openfx) headers, support library and the Foundry extension headers in `include/nuke` (submodule) | `0759758d` | BSD 3-Clause (below); in `Athenea.ofx` only |
 | [gpe](https://github.com/jesusluque/gpe) (submodule) | `lrt-fixes` branch | Apache-2.0 (text in `LICENSE`), Copyright (c) 2026 gpe contributors. |
 | [genlock](https://github.com/jesusluque/genlock) (submodule) | `main` branch | Apache-2.0 (text in `LICENSE`), Copyright (c) 2026 genlock contributors. |
+| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | v0.18.0 | MIT (below) |
 
 `gpe` and `genlock` (submodules) are by athenea's author and are licensed,
 like athenea, under the Apache License, Version 2.0: each carries that text as
@@ -514,6 +515,35 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+QuickJS-ng:
+
+```text
+The MIT License (MIT)
+ 
+Copyright (c) 2017-2026 Fabrice Bellard
+Copyright (c) 2017-2024 Charlie Gordon
+Copyright (c) 2023-2026 Ben Noordhuis
+Copyright (c) 2023-2026 Saúl Ibarra Corretgé
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## 4. Shared libraries athenea links at run time
 
 athenea's build does not copy these libraries; it links the installs the
@@ -538,6 +568,7 @@ library's own licence files with it as well.
 | [libwebp](https://chromium.googlesource.com/webm/libwebp) | the system's, or 1.5.0 built in (Windows) | BSD 3-Clause (below) | Copyright (c) 2010, Google Inc. |
 | [Zstandard](https://github.com/facebook/zstd) | the system's, or 1.5.7 built in (Windows) | BSD 3-Clause (below) | Copyright (c) Meta Platforms, Inc. and affiliates. |
 | [zlib](https://zlib.net/) | the system's | zlib | Jean-loup Gailly and Mark Adler |
+| [MuJoCo](https://github.com/google-deepmind/mujoco) (macOS, where the build finds its framework) | 4.1.0 | Apache-2.0 (text in `LICENSE`) | Copyright 2021 DeepMind Technologies Limited |
 
 NanoVDB's `PNanoVDB.h` is copied by the build into its shader directory and
 compiled at run time; it is used unmodified and keeps its own MPL-2.0 header.

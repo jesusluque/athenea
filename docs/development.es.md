@@ -645,7 +645,8 @@ con el nivel ahí) y cuenta en otro caso.
 `METAL_LEVEL_WAITS_ON_TX` devuelve los metales a la regla completa cuando
 llegue el arreglo de TX.
 `compare_matx.py --write-baseline` reescribe la referencia a partir de un
-barrido; cambia en el commit cuyo efecto registra. `MATX_MX_RESOURCES`,
+barrido (con `--gate`, solo los seis materiales del gate); cambia en el
+commit cuyo efecto registra. `MATX_MX_RESOURCES`,
 `MATX_AUTOSHOP`, `MATX_WORK` y `MATX_OUT` dicen dónde están las entradas y
 adónde van las salidas (`matx_common.py`). El GT trazado se guarda por
 material y cielo, con una clave de la escena, el cuadro, los caminos y los

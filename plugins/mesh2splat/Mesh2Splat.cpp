@@ -23,6 +23,7 @@
 #include <aofx/Entry.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <tuple>

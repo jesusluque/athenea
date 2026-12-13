@@ -7,6 +7,7 @@ ones `athenea mesh2splat --validate` measured on the GPU; this only reads them).
   python3 compare_matx.py --gate                             # build what is missing (CPU), run the
                                                              # gate's subset (GPU, run_matx --gate), compare it
   python3 compare_matx.py --write-baseline [--results DIR]   # baseline.csv from a sweep's results
+  python3 compare_matx.py --write-baseline --gate ...        # the gate's materials alone
 
 A material x sky regresses when its TX relMSE is more than 5% worse than the baseline's
 (MATX_REL_SLACK, 1.05), or a channel's mean ratio (TX mean / GT mean) moved by more than 0.05
@@ -113,7 +114,10 @@ def main():
     ap.add_argument("--write-baseline", action="store_true")
     a = ap.parse_args()
     if a.write_baseline:
-        return write_baseline(results(a.results))
+        # With --gate or --only, those materials' rows alone: a results directory the gate shares
+        # with matx_sampled holds more than the gate measures.
+        keep = set(m.GATE) if a.gate else set(a.only or [])
+        return write_baseline({k: r for k, r in results(a.results).items() if not keep or k[0] in keep})
     base = read_baseline()
     if base is None:
         print("no baseline.csv: write one from a sweep (--write-baseline)")
