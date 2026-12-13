@@ -356,9 +356,18 @@ TEST_CASE("compiled shaders come back from the disk cache on a second device", "
 TEST_CASE("every module of the shader tree loads once in a session that keeps Slang's binary modules",
           "[gpu][shaders][cache][modules]") {
     ATHENEA_REQUIRE_GPU(gpu);
-    if (const char* off = std::getenv("ATHENEA_MODULE_CACHE"); off != nullptr && std::string(off) == "0") {
+    // Binary modules are kept by default on Metal on a Mac alone
+    // (gpu/Device.cpp); this case is about the sessions that keep them, so
+    // it asks for them (ATHENEA_MODULE_CACHE=1) on whatever backend it runs,
+    // and leaves the variable as it found it.
+    struct Asked {
+        std::string was = platform::env("ATHENEA_MODULE_CACHE");
+        ~Asked() { platform::setEnv("ATHENEA_MODULE_CACHE", was); }
+    } asked;
+    if (asked.was == "0") {
         SKIP("ATHENEA_MODULE_CACHE is 0");
     }
+    platform::setEnv("ATHENEA_MODULE_CACHE", "1");
     const std::filesystem::path cache = std::filesystem::temp_directory_path() / "athenea_test_module_cache";
     std::filesystem::remove_all(cache);
     const std::filesystem::path root = gpu::shaderDirectory();

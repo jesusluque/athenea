@@ -1374,8 +1374,11 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
     if (!ms) return std::move(ms).error();
     stats.depthSortMs = *ms;
 
-    // The quads draw from the sorted splats: no pairs, no tiles.
-    bool quads = (quadsAsked_ || settings.quads) && under == nullptr && points.empty() && !settings.cryptomatte &&
+    // The quads draw from the sorted splats: no pairs, no tiles. They are
+    // the device's rasteriser's, so a device without one (CUDA) draws the
+    // frame by the tiles, as it does any frame the quads do not take.
+    bool quads = (quadsAsked_ || settings.quads) && device_->caps().rasterization && under == nullptr &&
+                 points.empty() && !settings.cryptomatte &&
                  settings.contribution == nullptr && settings.depth == RenderSettings::Depth::Mean &&
                  settings.splatView == 0 &&
                  // Nor a frame in flight, a still one, a traced one, one that sums features or a matte:

@@ -133,9 +133,14 @@ endif()
 #     goes through one, from the staging heap -- was a synchronous cuMemcpy
 #     on the queue's stream, which blocked the host until the device had run
 #     everything submitted before it: a frame waited at each instance upload.
-#     It is cuMemcpyAsync on the same stream. A CUDA fence is the host's own
-#     value, set at submit, so it never said a copy had finished: what reads a
-#     copy back waits for the queue (Buffer::read, AsyncReadback with wait).
+#     It is cuMemcpyAsync on the same stream.
+#   - slang-rhi-cuda-fence-on-the-stream.patch: a CUDA fence was the host's
+#     own value, set when a submit returned, so it said a copy had finished
+#     that the stream had not started: an AsyncReadback read a frame's totals
+#     before the device wrote them. A submit now records an event on its
+#     stream after its commands, and the fence takes the value when the event
+#     has completed (getCurrentValue asks, never waits); a submit that waits
+#     for a value another stream signals makes its stream wait for the event.
 #   - slang-rhi-wgpu-limits.patch: a WebGPU device asked for every limit
 #     its adapter has and nothing could hold it lower. A WGPUDeviceExtendedDesc
 #     in DeviceDesc's chain now lowers four of them (storage buffers per stage,
@@ -156,14 +161,24 @@ endif()
 #     CU_JIT_MAX_REGISTERS when SLANG_RHI_CUDA_MAX_REGISTERS says how many
 #     (athenea's Device sets it): the path tracer's kernel took 255 a thread
 #     and ran 8 warps an SM. Not a bug; a knob slang-rhi does not have.
+#   - slang-rhi-cuda-track-bound-buffers.patch: a CUDA command buffer held
+#     every resource its shader objects bind except device-local buffers,
+#     which it left to the stream's order. That order covers only what is on
+#     the stream, and a command buffer gets there at submit: a buffer released
+#     while a batch that binds it was still being recorded was freed as soon as
+#     the stream was found idle, and its memory given to the next buffer made.
+#     The first mesh a process built read its points from a buffer already
+#     cleared for another. It holds them now, as every other backend does.
 set(ATHENEA_RHI_PATCHES
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-render-target-array-length.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-acceleration-structures.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-vulkan-triangle-count.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-track-bound-buffers.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-texture-view-format.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-driver-symbols.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-metal-command-buffer-errors.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-async-copy.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-fence-on-the-stream.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-d3d12-nested-cbv.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-cuda-jit-max-registers.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/slang-rhi-wgpu-limits.patch")

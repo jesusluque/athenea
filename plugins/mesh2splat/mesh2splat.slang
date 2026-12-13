@@ -1253,7 +1253,6 @@ void m2sScan(uint3 gid: SV_GroupThreadID) {
     uint running = gScanPartial[thread];
     for (uint i = from; i < to; ++i) {
         const uint here = cellCounts[countAt(i)];
-        cellCounts[countAt(i)] = running;
         // The first triangle the budget cuts into: the slots are a prefix
         // in the mesh's order, so every triangle after it is cut too, and
         // the host's next slice starts here.
@@ -1263,7 +1262,12 @@ void m2sScan(uint3 gid: SV_GroupThreadID) {
             InterlockedMin(counters[4], i);
             InterlockedMin(counters[1], running);
         }
-        running += here;
+        // Stored after every use of the count: Slang's CUDA output read the
+        // count again from the buffer once the offset was in it, and tested
+        // the offset.
+        const uint next = running + here;
+        cellCounts[countAt(i)] = running;
+        running = next;
     }
 }
 

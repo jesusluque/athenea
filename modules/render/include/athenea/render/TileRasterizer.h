@@ -318,7 +318,8 @@ struct RenderSettings {
     /// frame is that -- no under layer, no points, no matte, no measured
     /// contribution, a mean depth, and every cloud a capture's (no relight,
     /// no catcher, no medium, no transfer) -- and the tiles draw anything
-    /// else. `ATHENEA_SPLAT_QUADS` asks for it too. A surfel is drawn as the
+    /// else, and every frame of a device with no rasteriser (CUDA).
+    /// `ATHENEA_SPLAT_QUADS` asks for it too. A surfel is drawn as the
     /// thin gaussian it projects to.
     bool     quads = false;
     uint32_t maxShDegree = 3;

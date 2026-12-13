@@ -28,6 +28,7 @@ The sections below are in the order the work was done. By area:
 - [The Blender add-on's package carries every licence it owes](#the-blender-add-ons-package-carries-every-licence-it-owes)
 - [A clone of the public repository builds (19 Oct)](#a-clone-of-the-public-repository-builds-19-oct)
 - [NVENC: the video planes' encoder on CUDA (31 Oct)](#nvenc-the-video-planes-encoder-on-cuda-31-oct)
+- [0.7.0 on the RTX 3070 laptop: what Vulkan's and CUDA's ctest still failed (13 Dec)](#070-on-the-rtx-3070-laptop-what-vulkans-and-cudas-ctest-still-failed-13-dec)
 
 **Integrations: Blender, OpenFX**
 
@@ -33405,3 +33406,124 @@ Tests, Metal, through the queue: `athenea_usd_tests "[repeat]"` 43 assertions in
 Not done: why Apple's compiler makes of these texts kernels that part (22 Nov's question, unchanged); a
 kernel made from a file before the first volume, made again; the same frame on Vulkan and CUDA, which
 have no such flag and were not run.
+
+## 0.7.0 on the RTX 3070 laptop: what Vulkan's and CUDA's ctest still failed (13 Dec)
+
+The release candidate's ctest on the laptop (RTX 3070, 8 GB; Windows on Vulkan, and Ubuntu 24.04 under WSL2 on CUDA
+without OptiX) left failures the Mac's does not have. Each was taken to its cause; the numbers are that machine's.
+
+**A CUDA fence follows the stream** (`cmake/patches/slang-rhi-cuda-fence-on-the-stream.patch`). slang-rhi's CUDA
+fence took its value when a submit returned, with the submit's launches and copies still queued, which is what
+"A CUDA fence that the device signals" and "On CUDA an `AsyncReadback` fence takes its value at submit" above left
+open. `AsyncReadback::latest` therefore gave a frame in flight its own slot before the stream had copied into it,
+and the rasteriser read totals of zero: "a splat frame in flight that outgrew its pairs" counted no overflow (0
+against 1) and no pairs (0 against 40540). A submit now records an event on its stream after its commands, and the
+fence takes the value when the event has completed; `getCurrentValue` asks and never waits. A submit that waits for
+a value signalled on its own stream needs nothing more than the stream's order, on another stream it is
+`cuStreamWaitEvent`. `athenea_render_tests "[waits]"` passes on CUDA (29 assertions in 2 cases: a frame in flight
+adds no host wait, 0 words differ from the counted frame, the outgrown frame is counted once and the next are
+whole). The `.athc` staging ring still waits on CUDA: it was not rerun with the fence.
+
+**The quads are the rasteriser's.** `RenderSettings::quads` (and `ATHENEA_SPLAT_QUADS`) made a raster pipeline on
+any device, so on CUDA the frame failed where the manual says the route is not taken. The route is taken only where
+`Caps::rasterization` holds and the tiles draw the frame elsewhere; the test that compares the two skips there.
+
+**A skip is a skip to ctest.** `volume_ply_bake` runs a case that skips without rasterisation and had no
+`SKIP_RETURN_CODE`, so ctest counted it failed and did not run the two `video-encode` tests that read its files.
+ctest does run what requires a fixture whose setup skipped, so those two skip on the line that says the bake's
+file is not there. `athenea splat-transfer` says "has no hardware ray tracing" where the bake's ray queries are
+missing, which now reads as a skip as "has no ray tracing" does.
+
+**The module cache's case asks for the modules.** Binary modules are kept by default on Metal alone; the case that
+loads the shader tree three times over one folder of them sets `ATHENEA_MODULE_CACHE=1` for its sessions and runs
+on Vulkan (14 s) and on CUDA (9 s): 399 of 434 files load as modules in each session, none ambiguous, none twice.
+That is the first run of the binaries on those backends, of this one case; they stay off by default there.
+
+**What a thread's memory costs a Vulkan pipeline.** On NVIDIA's Vulkan driver a compute pipeline takes of the
+card's memory by what its threads keep, when it is made (`VK_EXT_memory_budget`, 512 x 512 threads dispatched in
+groups of 256):
+
+| a thread keeps | 1 KB | 4 KB | 8 KB | 16 KB | 24 KB | 32 KB | 48 KB | 64 KB | 128 KB |
+|---|---|---|---|---|---|---|---|---|---|
+| the pipeline takes, MiB | 61 | 240 | 420 | 720 | 960 | 960 | 1440 | 3841 | the rest of 8 GB |
+
+The driver gives it back some dispatches after the pipeline is gone, and not at all once the card is full: after the
+128 KB pipeline 7457 MiB stayed in use through eight empty submits, `Buffer::create` refused the test's next buffer
+against the budget of 7250, and with the 256 KB pipeline made as well the device was lost. The arrays themselves
+read back as written at every size run, 1 KB to 64 KB and two arrays of 4 to 24 KB. `[threadmemory]` now names and
+does not make a size past its claim whose pipeline would not fit what the device has left, at the most a kilobyte
+has taken so far; on Metal, whose allocated size does not move with a pipeline, and on CUDA every size is treated
+as before. For the engine it is one more reason a shading kernel keeps little in a thread: on this driver 16 KB a
+thread is 720 MiB of the card for as long as the pipeline lives.
+
+**A wait for a frame's instant on Windows.** `platform::sleepPrecisely` waited on a high-resolution timer; at the
+thread's own priority 12 of 1200 such wakes came more than 1 ms late (2.8 ms the worst), time-critical none
+(0.75 ms), and a yield in the last stretch cost up to 2.3 ms. The clock's two timing cases passed 4 runs of 10. On
+Windows the sleep now ends 2 ms short on the timer and reads the rest off the counter, time-critical while it
+waits, and `FrameClock::waitFor` holds the wait (`platform::beginPreciseWait`) to the reading that says when it
+woke, with `platform::relax` in place of the yield: 80 runs of 80, the latest wake 0.02 ms, and ten ctest runs of
+ten twice, once with the card busy at 82 C. A stall of the whole machine still makes a wake late (one of 17 ms in
+25 s was seen by a time-critical thread while WSL used the card).
+
+**`CUDA_ERROR_INVALID_IMAGE` for `light_seen` was the driver's cache, not the kernel.** Every bake that chooses
+its lights by what the paths have seen failed to load `athenea/technique/light_seen:lightSeenStep` under WSL2, with
+athenea's shader cache empty as well. The kernel's CUDA source and PTX are sound (`slangc -target cuda` and
+`-target ptx`: 2 KB, no ray, no texture), and it loads with 0, 64 and 255 registers a thread; it failed only with
+the 128 `athenea mesh2splat` sets, and loads with 128 once NVIDIA's own compiled-kernel cache is out of the way
+(`CUDA_CACHE_DISABLE=1`, or `CUDA_CACHE_PATH` elsewhere). `~/.nv/ComputeCache` held one entry of 0 bytes, written at
+01:23 that night when the disk the WSL image lives on was full: the driver's cache keys a kernel by its PTX and its
+options, wrote that entry empty, and answered every later load of it with `CUDA_ERROR_INVALID_IMAGE`. With a
+clean cache the fourteen bakes and the three that follow them pass. Nothing in the engine changed for it; a
+kernel that will not load on one machine with `CUDA_ERROR_INVALID_IMAGE` and loads with `CUDA_CACHE_DISABLE=1` is
+this.
+
+**The TX conversions' failure on Vulkan is the conversion's, not the raster's.** `tx_conversions_render_like_the_mesh`
+gave rubber under the pale sky a relMSE of 0.054 for TX against 0.006 for the first transfer (the Mac: 0.0058 and
+0.0062). The two clouds were not the same conversion: the mesh's 2208 triangles gave 96107 gaussians in one and
+100385 in the other, the latter with "338 triangles had no frame to stand a gaussian on" -- and the same command
+run five times on that build gave 96107 four times and 100385 once (the Mac gives 96130 every time). With the eight
+clouds converted again until each was the 96107 one, the test passes on Vulkan unchanged (86 assertions; rubber
+pale 0.0058 and 0.0065, paint pale 0.0030 and 0.0058). It is the emission's defect on Vulkan and CUDA, the one that
+at its worst leaves "the conversion produced no splats", and is recorded with that work.
+
+Not done: the whole ctest on either system with all of the above together; Metal with the three files Windows
+changed (`Platform`, `FrameClock`) and the tests; `tx_conversions_render_like_the_mesh` on CUDA, which ran for the
+first time here and ended in `CUDA_ERROR_OUT_OF_MEMORY` from `cuMemAllocHost` and a segmentation fault after 554 s.
+
+
+## A buffer a recorded batch binds is held until the batch retires, on CUDA too (13 Dec)
+
+`athenea mesh2splat tests/data/two_cards.usda --no-bake --no-camera --resolution 64` on CUDA (ixwin,
+RTX 3070, Windows, release) wrote `/World/Back` alone, 676 splats where 1378 are right, in 72 runs of
+220, with exit 0 and no message: the first mesh of the stage converted to nothing. In WSL on the same
+card it did so in 11 runs of 30. A stage of one mesh then fails with "the conversion produced no splats".
+
+**What was measured.** The first mesh's stream held zero positions straight after `meshPack`, before the
+effect ran, and `GpuMesh::positions` held `(0 0 0 1)` at every point: `meshPoints` had run and had read
+zeros. Its input, `mesh.points.words`, read back right while `MeshBuilder::build` still held the buffer
+(`0 0 0 1 0 0`, 20 runs of 20), and the same device address read back zeros after the buffer was released
+and before the batch that binds it was submitted, in 8 runs of 20 -- the 8 that lost the mesh.
+
+**Why.** `MeshBuilder::build` records a mesh's steps into one batch and submits it where something is
+read back. The words buffer is local to the block that records `meshPoints`, so it is released while the
+dispatch that reads it is recorded and not yet submitted. Metal, Vulkan and D3D12 hold what a command
+buffer binds. slang-rhi's CUDA backend held everything except device-local buffers
+(`trackResourcesForCUDA`, "CUDA stream ordering provides safety"), and that order covers only work already
+on the stream: a released buffer goes to the deferred-delete queue tagged with the last *submitted* id,
+and is freed the next time the queue finds its stream idle -- which it asks whenever it needs a command
+buffer and its pool is empty, as it is while a process builds its first mesh. The memory then goes to the
+next buffer made, which is cleared. Whether the stream is idle at that moment is a matter of timing, hence
+some runs and not others, and the first mesh and not the second.
+
+**The fix** is `cmake/patches/slang-rhi-cuda-track-bound-buffers.patch`: the CUDA command buffer holds
+device-local buffers as it holds everything else, until it retires. It is not a change to
+`MeshBuilder`: any batch that outlives a buffer it binds was exposed, and holding the words buffer in
+`build` alone (0 lost in 60) would have left the others.
+
+**After it**, same machine and builds: the address reads back the words in 30 runs of 30, and the
+conversion writes 1378 splats in 40 runs of 40 on Windows and 40 of 40 in WSL.
+
+Not done: which allocation took the freed memory was not identified (none of the thirteen topology
+buffers `build` makes next had that address); Vulkan and Metal do not compile the file; the cost
+of holding the buffers -- an insertion into a set for each buffer a dispatch binds, and memory kept until
+the command buffer retires rather than until the stream is idle -- was not timed.

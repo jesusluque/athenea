@@ -132,6 +132,11 @@ TEST_CASE("the tile rasteriser renders what the GPU reference renders", "[render
 // the tiles stop at 0.9999, and keep their sums in halves.
 TEST_CASE("the splats drawn as quads are the splats drawn by tiles", "[render][gpu][quads]") {
     ATHENEA_REQUIRE_GPU(gpu);
+    // The quads are the device's rasteriser's: without one the tiles draw
+    // the frame asked as quads too, and this would compare them with themselves.
+    if (!gpu->device->caps().rasterization) {
+        SKIP("no rasterisation on this device");
+    }
     auto h = harness(gpu);
     CloudBuilder built = randomCloud(3000, 7);
     auto cloud = h->loader.upload(built.raw, 3);

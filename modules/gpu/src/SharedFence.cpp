@@ -57,8 +57,8 @@ SharedFence::~SharedFence() {
 
 Result<SharedFence> SharedFence::create(Device& device, uint64_t initial) {
     if (device.backend() == Backend::CUDA) {
-        return Error(ErrorCode::Unsupported, "a CUDA fence is a host value slang-rhi sets at submit: nothing "
-                                             "another process can wait on");
+        return Error(ErrorCode::Unsupported, "a CUDA fence is a value of this process: nothing another process "
+                                             "can wait on");
     }
     SharedFence out;
     out.device_ = &device;

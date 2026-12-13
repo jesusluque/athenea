@@ -211,7 +211,26 @@ size_t removeStaleSharedMemory(const std::string& prefix) noexcept;
 /// it sleeps -- held while it renders, a thread that overruns its computation
 /// budget is demoted -- and wakes 36 µs late at worst. On Linux the thread's
 /// timer slack goes to 1 ns.
+/// On Windows the thread is time-critical while it waits, on a
+/// high-resolution timer to 2 ms short of the instant and on the counter for
+/// the rest: 0.15 ms late at worst, where the timer alone woke 2.8 ms late.
 void sleepPrecisely(std::chrono::nanoseconds duration);
+
+/// Around a wait that has to end on its instant: the calling thread raised
+/// for it, and what `endPreciseWait` takes to put it back. On Windows the
+/// thread is time-critical between the two -- at its own priority a thread
+/// that only read the counter was held off it for more than 1 ms 38 times in
+/// 25 s on a machine with other work, time-critical once -- so nothing is
+/// computed between them. Elsewhere nothing: macOS holds its real-time policy
+/// inside `sleepPrecisely` alone, for the reason given there.
+inline constexpr int kPreciseWaitUnchanged = 0x7fffffff;
+[[nodiscard]] int beginPreciseWait() noexcept;
+void endPreciseWait(int token) noexcept;
+
+/// A turn of a wait's last stretch, too short for a sleep: a yield to
+/// whoever wants the processor. On Windows a pause of the processor instead,
+/// since a yield there may cost the thread a time slice (2.3 ms measured).
+void relax() noexcept;
 
 /// Takes this process out of the background it was started in, where it was:
 /// macOS gives a process at background priority (`taskpolicy -b`,

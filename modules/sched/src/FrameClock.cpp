@@ -81,6 +81,9 @@ Tick FrameClock::waitFor(int64_t index) const {
     Tick tick;
     tick.index = index;
     tick.startTaiNs = frameStartTaiNs(index);
+    // The thread is the platform's to raise while it waits (Windows), from
+    // here to the reading of the clock that says when it woke.
+    const int waiting = platform::beginPreciseWait();
     for (;;) {
         const int64_t left = tick.startTaiNs - nowTaiNs();
         if (left <= 0) {
@@ -102,10 +105,11 @@ Tick FrameClock::waitFor(int64_t index) const {
                 spinNs_.store(std::min<int64_t>(overrun + 100'000, 10'000'000), std::memory_order_relaxed);
             }
         } else {
-            std::this_thread::yield();
+            platform::relax();
         }
     }
     tick.wokeTaiNs = nowTaiNs();
+    platform::endPreciseWait(waiting);
     return tick;
 }
 

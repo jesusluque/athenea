@@ -1,0 +1,49 @@
+diff --git a/src/cuda/cuda-command.cpp b/src/cuda/cuda-command.cpp
+--- a/src/cuda/cuda-command.cpp
++++ b/src/cuda/cuda-command.cpp
+@@ -1370,26 +1370,22 @@
+     return SLANG_OK;
+ }
+ 
+-/// Track resources for CUDA backend, skipping device-local buffers.
+-/// Device-local buffers rely on CUDA stream FIFO ordering for safe reuse.
+-/// We still track textures, upload/readback buffers, and other resources.
++/// Track resources for CUDA backend, device-local buffers included.
++///
++/// They were skipped, on the grounds that the stream's FIFO order makes a
++/// freed buffer safe to reuse. That holds only for work already on the
++/// stream. A command buffer is recorded first and put on the stream at
++/// submit, and between the two nothing held a buffer it binds: released by
++/// its owner, it went to the deferred-delete queue tagged with the last
++/// *submitted* id, was freed the next time the stream was found idle, and its
++/// memory was handed to the next buffer made -- which the recorded dispatch
++/// then read or wrote in its place.
+ static void trackResourcesForCUDA(ShaderObject* shaderObject, std::set<RefPtr<RefObject>>& resources)
+ {
+-    // Track slot resources, but skip device-local buffers
+     for (const auto& slot : shaderObject->m_slots)
+     {
+         if (slot.resource)
+         {
+-            // Check if this is a device-local buffer we can skip
+-            if (Buffer* buffer = dynamic_cast<Buffer*>(slot.resource.get()))
+-            {
+-                // Only skip DeviceLocal buffers - these benefit from same-stream reuse
+-                // Keep tracking Upload/ReadBack buffers as CPU may access them
+-                if (buffer->m_desc.memoryType == MemoryType::DeviceLocal)
+-                {
+-                    continue; // Skip tracking - CUDA stream ordering provides safety
+-                }
+-            }
+             resources.insert(slot.resource);
+         }
+         if (slot.resource2)
+@@ -1423,7 +1419,7 @@
+ 
+ Result CommandEncoderImpl::getBindingData(RootShaderObject* rootObject, BindingData*& outBindingData)
+ {
+-    // Skip tracking device-local buffers - CUDA stream ordering guarantees safety
++    // Everything bound is held until this command buffer retires.
+     trackResourcesForCUDARoot(rootObject, m_commandBuffer->m_trackedObjects);
+ 
+     BindingDataBuilder builder;

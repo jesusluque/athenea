@@ -326,6 +326,38 @@ bool leaveBackground() noexcept {
 #endif
 }
 
+int beginPreciseWait() noexcept {
+#if defined(_WIN32)
+    const HANDLE thread = GetCurrentThread();
+    const int was = GetThreadPriority(thread);
+    if (was == THREAD_PRIORITY_ERROR_RETURN || was >= THREAD_PRIORITY_TIME_CRITICAL ||
+        SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL) == 0) {
+        return kPreciseWaitUnchanged;
+    }
+    return was;
+#else
+    return kPreciseWaitUnchanged;
+#endif
+}
+
+void endPreciseWait(int token) noexcept {
+#if defined(_WIN32)
+    if (token != kPreciseWaitUnchanged) {
+        SetThreadPriority(GetCurrentThread(), token);
+    }
+#else
+    (void)token;
+#endif
+}
+
+void relax() noexcept {
+#if defined(_WIN32)
+    YieldProcessor();
+#else
+    std::this_thread::yield();
+#endif
+}
+
 void sleepPrecisely(std::chrono::nanoseconds duration) {
     if (duration.count() <= 0) {
         return;
@@ -356,10 +388,19 @@ void sleepPrecisely(std::chrono::nanoseconds duration) {
     // Sleep wakes on the system timer's tick, 15.6 ms apart unless some
     // program asked for less. A high-resolution waitable timer (Windows 10
     // 1803 on) wakes within a fraction of a millisecond whatever that tick
-    // is; where there is none, the sleep it replaces.
+    // is -- of the scheduler's millisecond, not of the instant: at the
+    // thread's own priority 12 wakes of 1200 came more than 1 ms late on a
+    // quiet machine (2.8 ms the worst), time-critical none (0.75 ms). So the
+    // thread is time-critical while it waits (beginPreciseWait), as on macOS
+    // it holds a real-time policy only while it sleeps; the timer is asked to
+    // wake it kSpin short of the instant, and the rest is read off the
+    // counter, which ended 0.15 ms late at worst.
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
+    constexpr std::chrono::nanoseconds kSpin{2'000'000};
+    const auto instant = std::chrono::steady_clock::now() + duration;
+    const int waiting = beginPreciseWait();
     struct Timer {
         HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                                TIMER_ALL_ACCESS);
@@ -368,15 +409,19 @@ void sleepPrecisely(std::chrono::nanoseconds duration) {
         }
     };
     thread_local Timer timer;
-    if (timer.handle != nullptr) {
+    if (duration > kSpin) {
+        const std::chrono::nanoseconds timed = duration - kSpin;
         LARGE_INTEGER due;
-        due.QuadPart = -std::max<long long>(duration.count() / 100, 1);   // relative, in 100 ns
-        if (SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) != 0 &&
-            WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0) {
-            return;
+        due.QuadPart = -std::max<long long>(timed.count() / 100, 1);   // relative, in 100 ns
+        if (timer.handle == nullptr || SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) == 0 ||
+            WaitForSingleObject(timer.handle, INFINITE) != WAIT_OBJECT_0) {
+            std::this_thread::sleep_for(timed);   // no such timer: the sleep it replaces
         }
     }
-    std::this_thread::sleep_for(duration);
+    while (std::chrono::steady_clock::now() < instant) {
+        relax();
+    }
+    endPreciseWait(waiting);
 #else
     std::this_thread::sleep_for(duration);
 #endif

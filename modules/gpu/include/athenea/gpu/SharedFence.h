@@ -19,9 +19,10 @@
 //
 // Backends: Metal exports and imports (an event's Mach port). Vulkan exports
 // (an opaque descriptor of a timeline semaphore); importing one is not done.
-// CUDA: slang-rhi's fence is a value the host sets at submit, not one the
-// device reaches, and exports nothing -- Unsupported, and a CUDA frame is
-// handed over by polling (the frame ring's `completed` word).
+// CUDA: slang-rhi's fence is a value of this process -- it follows an event
+// on the queue's stream (slang-rhi-cuda-fence-on-the-stream.patch) -- and
+// exports nothing: Unsupported, and a CUDA frame is handed over by polling
+// (the frame ring's `completed` word).
 #pragma once
 
 #include <cstdint>

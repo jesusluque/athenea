@@ -1,0 +1,206 @@
+diff --git a/src/cuda/cuda-command.cpp b/src/cuda/cuda-command.cpp
+--- a/src/cuda/cuda-command.cpp
++++ b/src/cuda/cuda-command.cpp
+@@ -1,5 +1,6 @@
+ #include "cuda-command.h"
+ #include "cuda-device.h"
++#include "cuda-fence.h"
+ #include "cuda-heap.h"
+ #include "cuda-pipeline.h"
+ #include "cuda-buffer.h"
+@@ -1256,16 +1257,14 @@
+         }
+     }
+ 
+-    // Wait for fences.
++    // Wait for fences: a value a submit before this one signals is reached
++    // when its stream gets there (FenceImpl::signalAfter), which this
++    // stream's own order sees to, or its waiting for the event.
+     for (uint32_t i = 0; i < desc.waitFenceCount; ++i)
+     {
+-        // TODO: wait for fence
+-        uint64_t fenceValue;
+-        SLANG_RETURN_ON_FAIL(desc.waitFences[i]->getCurrentValue(&fenceValue));
+-        if (fenceValue < desc.waitFenceValues[i])
+-        {
+-            return SLANG_FAIL;
+-        }
++        SLANG_RETURN_ON_FAIL(
++            checked_cast<FenceImpl*>(desc.waitFences[i])->waitBefore(requestedStream, desc.waitFenceValues[i])
++        );
+     }
+ 
+     // Execute command buffers.
+@@ -1313,10 +1312,14 @@
+         m_commandBuffersInFlight.push_back(commandBuffer);
+     }
+ 
+-    // Signal fences.
++    // Signal fences: when the stream has run what was launched on it above,
++    // not now -- a fence that took its value here said a copy had finished
++    // that the device had not started.
+     for (uint32_t i = 0; i < desc.signalFenceCount; ++i)
+     {
+-        SLANG_RETURN_ON_FAIL(desc.signalFences[i]->setCurrentValue(desc.signalFenceValues[i]));
++        SLANG_RETURN_ON_FAIL(
++            checked_cast<FenceImpl*>(desc.signalFences[i])->signalAfter(requestedStream, desc.signalFenceValues[i])
++        );
+     }
+ 
+     return SLANG_OK;
+diff --git a/src/cuda/cuda-fence.cpp b/src/cuda/cuda-fence.cpp
+--- a/src/cuda/cuda-fence.cpp
++++ b/src/cuda/cuda-fence.cpp
+@@ -12,11 +12,55 @@
+ {
+ }
+ 
+-FenceImpl::~FenceImpl() {}
++FenceImpl::~FenceImpl()
++{
++    if (m_pending.empty())
++    {
++        return;
++    }
++    if (DeviceImpl* device = getDevice<DeviceImpl>())
++    {
++        SLANG_CUDA_CTX_SCOPE(device);
++        for (const PendingSignal& pending : m_pending)
++        {
++            SLANG_CUDA_ASSERT_ON_FAIL(cuEventDestroy(pending.event));
++        }
++    }
++}
+ 
++Result FenceImpl::takeReached()
++{
++    // The events are in the order they were recorded; on one stream the
++    // first that has not completed ends the search, and across streams a
++    // later value is not taken before an earlier one either: a fence's
++    // value does not go back.
++    while (!m_pending.empty())
++    {
++        const PendingSignal& pending = m_pending.front();
++        CUresult result = cuEventQuery(pending.event);
++        if (result == CUDA_ERROR_NOT_READY)
++        {
++            break;
++        }
++        SLANG_CUDA_RETURN_ON_FAIL_REPORT(result, getDevice<DeviceImpl>());
++        if (pending.value > m_currentValue)
++        {
++            m_currentValue = pending.value;
++        }
++        SLANG_CUDA_ASSERT_ON_FAIL(cuEventDestroy(pending.event));
++        m_pending.pop_front();
++    }
++    return SLANG_OK;
++}
++
+ Result FenceImpl::getCurrentValue(uint64_t* outValue)
+ {
+     std::lock_guard<std::mutex> lock(m_mutex);
++    if (!m_pending.empty())
++    {
++        SLANG_CUDA_CTX_SCOPE(getDevice<DeviceImpl>());
++        SLANG_RETURN_ON_FAIL(takeReached());
++    }
+     *outValue = m_currentValue;
+     return SLANG_OK;
+ }
+@@ -28,6 +72,50 @@
+     return SLANG_OK;
+ }
+ 
++Result FenceImpl::signalAfter(CUstream stream, uint64_t value)
++{
++    std::lock_guard<std::mutex> lock(m_mutex);
++    SLANG_CUDA_CTX_SCOPE(getDevice<DeviceImpl>());
++    PendingSignal pending;
++    pending.stream = stream;
++    pending.value = value;
++    SLANG_CUDA_RETURN_ON_FAIL_REPORT(cuEventCreate(&pending.event, CU_EVENT_DISABLE_TIMING), getDevice<DeviceImpl>());
++    CUresult recorded = cuEventRecord(pending.event, stream);
++    if (recorded != CUDA_SUCCESS)
++    {
++        SLANG_CUDA_ASSERT_ON_FAIL(cuEventDestroy(pending.event));
++        SLANG_CUDA_RETURN_ON_FAIL_REPORT(recorded, getDevice<DeviceImpl>());
++    }
++    m_pending.push_back(pending);
++    // What has completed meanwhile is taken here, so a fence nobody asks
++    // does not keep an event a submit.
++    return takeReached();
++}
++
++Result FenceImpl::waitBefore(CUstream stream, uint64_t value)
++{
++    std::lock_guard<std::mutex> lock(m_mutex);
++    SLANG_CUDA_CTX_SCOPE(getDevice<DeviceImpl>());
++    SLANG_RETURN_ON_FAIL(takeReached());
++    if (m_currentValue >= value)
++    {
++        return SLANG_OK;
++    }
++    for (const PendingSignal& pending : m_pending)
++    {
++        if (pending.value >= value)
++        {
++            if (pending.stream != stream)
++            {
++                SLANG_CUDA_RETURN_ON_FAIL_REPORT(cuStreamWaitEvent(stream, pending.event, 0), getDevice<DeviceImpl>());
++            }
++            return SLANG_OK;
++        }
++    }
++    // Nothing submitted will signal it: as before, the submit fails.
++    return SLANG_FAIL;
++}
++
+ Result FenceImpl::getNativeHandle(NativeHandle* outHandle)
+ {
+     return SLANG_E_NOT_AVAILABLE;
+diff --git a/src/cuda/cuda-fence.h b/src/cuda/cuda-fence.h
+--- a/src/cuda/cuda-fence.h
++++ b/src/cuda/cuda-fence.h
+@@ -2,6 +2,7 @@
+ 
+ #include "cuda-base.h"
+ 
++#include <deque>
+ #include <mutex>
+ 
+ namespace rhi::cuda {
+@@ -12,9 +13,33 @@
+     uint64_t m_currentValue;
+     std::mutex m_mutex;
+ 
++    /// A value a submit signals, and the event recorded on its stream after
++    /// the submit's commands: the fence takes the value when the stream has
++    /// got there, not when the host submitted.
++    struct PendingSignal
++    {
++        CUevent event;
++        CUstream stream;
++        uint64_t value;
++    };
++    std::deque<PendingSignal> m_pending;
++
++    /// Called by a submit: `value` once everything launched on `stream` so far has run.
++    Result signalAfter(CUstream stream, uint64_t value);
++    /// Called by a submit that waits for `value` before launching on `stream`:
++    /// nothing to do where the value is reached or will be by that stream's
++    /// own order, the stream made to wait for the event where another signals it.
++    Result waitBefore(CUstream stream, uint64_t value);
++
+     FenceImpl(Device* device, const FenceDesc& desc);
+     ~FenceImpl();
+ 
++private:
++    /// The values whose events have completed, taken. Caller holds m_mutex.
++    Result takeReached();
++
++public:
++
+     // IFence implementation
+     virtual SLANG_NO_THROW Result SLANG_MCALL getCurrentValue(uint64_t* outValue) override;
+     virtual SLANG_NO_THROW Result SLANG_MCALL setCurrentValue(uint64_t value) override;

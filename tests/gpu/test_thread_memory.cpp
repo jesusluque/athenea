@@ -9,6 +9,7 @@
 // device's, and what every kernel that shades has to stay under.
 #include "GpuTest.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -46,12 +47,39 @@ TEST_CASE("a kernel's thread keeps an array of sixteen kilobytes as it wrote it"
     // CUDA's kernel that keeps 24 KB never comes back (docs/decisions.md, 22-23
     // Nov), so there the sizes past the claim are named and not run.
     const bool cuda = gpu->device->backend() == gpu::Backend::CUDA;
+    // The first size whose pipeline left the device without memory (below):
+    // what keeps as much or more is named and not made after it.
+    uint32_t unheld = 0;
+    uint64_t perKilobyte = 0;   // bytes of the device's memory a pipeline took for a kilobyte kept: the most so far
     for (const Size& size : kSizes) {
         if (cuda && (size.kilobytes > 16 || std::string(size.entry).find("Two") != std::string::npos)) {
             std::printf("  %s %3u KB: not run on CUDA\n", size.entry, size.kilobytes);
             continue;
         }
+        const uint32_t kept = size.kilobytes * (std::string(size.entry).find("Two") != std::string::npos ? 2u : 1u);
+        if (unheld != 0 && kept >= unheld) {
+            std::printf("  %s %3u KB: not run: %u KB already left the device without memory\n", size.entry,
+                        size.kilobytes, unheld);
+            continue;
+        }
+        // A pipeline takes of the device's memory by what its threads keep
+        // where the device says so (Vulkan on an RTX 3070: 720 MiB for 16 KB,
+        // 3841 for 64, and the driver gives a pipeline's back only some
+        // dispatches after it is gone -- never once the card is full). So a
+        // size past the claim whose pipeline would not fit what is left, at
+        // the most a kilobyte has taken so far, is named and not made.
+        const uint64_t before = gpu->device->memoryInUse();
+        const uint64_t left = gpu->device->memoryAvailable();
+        if (size.kilobytes > 16 && perKilobyte != 0 && perKilobyte * kept > left) {
+            std::printf("  %s %3u KB: not run: its pipeline would take about %llu MiB of the %llu the device has left\n",
+                        size.entry, size.kilobytes, static_cast<unsigned long long>((perKilobyte * kept) >> 20),
+                        static_cast<unsigned long long>(left >> 20));
+            continue;
+        }
         auto kernel = gpu::ComputeKernel::create(*gpu->library, "athenea/test/thread_memory", size.entry);
+        if (const uint64_t after = gpu->device->memoryInUse(); after > before) {
+            perKilobyte = std::max(perKilobyte, (after - before) / kept);
+        }
         if (!kernel) {
             std::printf("  %s %3u KB: no pipeline: %s\n", size.entry, size.kilobytes, kernel.error().toString().c_str());
             CHECK(size.kilobytes > 16);
@@ -59,9 +87,33 @@ TEST_CASE("a kernel's thread keeps an array of sixteen kilobytes as it wrote it"
         }
         // Three times: what a thread reads back of another's is not the same
         // at every run.
+        // What the device does not bear may show before a thread runs: on
+        // Vulkan (RTX 3070) the pipeline of the kernel that keeps 128 KB took
+        // the card's memory past its budget (7457 of 7250 MiB in use), and
+        // the engine then refuses the next buffer. That is the measure of a
+        // size past the claim, as a pipeline that is not made is; under the
+        // claim it fails the case.
         uint32_t worst[4] = {0, 0, 0, 0};
-        for (int run = 0; run < 3; ++run) {
-            gpu::Buffer counts = test::uintBuffer(*gpu->device, 4, "counts");
+        bool held = true;
+        for (int run = 0; run < 3 && held; ++run) {
+            gpu::BufferDesc countsDesc;
+            countsDesc.bytes = 4 * sizeof(uint32_t);
+            countsDesc.elementBytes = sizeof(uint32_t);
+            countsDesc.label = "counts";
+            const uint32_t zeros[4] = {0, 0, 0, 0};
+            auto made = gpu::Buffer::create(*gpu->device, countsDesc, zeros);
+            if (!made && made.error().code() != ErrorCode::OutOfMemory) {
+                FAIL(made.error().toString());
+            }
+            if (!made) {
+                std::printf("  %s %3u KB: its pipeline leaves no memory to run it: %s\n", size.entry, size.kilobytes,
+                            made.error().toString().c_str());
+                CHECK(size.kilobytes > 16);
+                unheld = kept;
+                held = false;
+                break;
+            }
+            gpu::Buffer counts = std::move(*made);
             gpu::CommandBatch batch(*gpu->device);
             kernel->dispatch(batch, {kThreads, kThreads, 1}, [&](rhi::ShaderCursor cursor) {
                 cursor["counts"].setBinding(counts.rhi());
@@ -76,6 +128,9 @@ TEST_CASE("a kernel's thread keeps an array of sixteen kilobytes as it wrote it"
             if (got[1] >= worst[1]) {
                 worst[0] = got[0], worst[1] = got[1], worst[2] = got[2], worst[3] = got[3];
             }
+        }
+        if (!held) {
+            continue;
         }
         const bool two = std::string(size.entry).find("Two") != std::string::npos;
         std::printf("  %s%3u KB: %u of %u threads read their array back changed (%u words)\n", two ? "twice " : "",

@@ -141,11 +141,14 @@ target_compile_definitions(athenea_usd_tests PRIVATE ATHENEA_HYDRA_PLUGIN_DIR="$
 # A MEDIUM'S STREAM FROM ITS BAKED LIGHT: the [ply] case bakes a stage of two
 # media into two PLYs (ATHENEA_VOLUME_PLY), and `athenea video-encode` takes
 # them as the two frames of a medium's stream, laid out by space (--cells,
-# a stable order) and decoded again (--check).
+# a stable order) and decoded again (--check). The bake is a frame of a stage
+# with media, which a device without rasterisation (CUDA) does not draw: its
+# case skips there, and so do the two that read the files it did not write.
 set(ATHENEA_VOLUME_PLY_DIR ${CMAKE_CURRENT_BINARY_DIR}/volume_ply)
 add_test(NAME volume_ply_bake COMMAND athenea_usd_tests "[ply]")
 set_tests_properties(volume_ply_bake PROPERTIES
     ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR};ATHENEA_TEST_VOLUME_PLY_DIR=${ATHENEA_VOLUME_PLY_DIR}"
+    SKIP_RETURN_CODE 4
     FIXTURES_SETUP volume_plys
     LABELS gpu)
 add_test(NAME volume_ply_encode
@@ -156,6 +159,7 @@ set_tests_properties(volume_ply_encode PROPERTIES
     ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
     FIXTURES_REQUIRED volume_plys
     PASS_REGULAR_EXPRESSION "--cells 1: [0-9]+ x [0-9]+ x [0-9]+ cells.*--check over 2 pictures"
+    SKIP_REGULAR_EXPRESSION "cannot open '[^']*volume_ply[/\\\\]b\\.ply'"
     LABELS gpe)
 # The same two frames as 400 slots each (`--slots`, a warm fit's pool not yet
 # full): their 300 gaussians and 100 dead slots, decoded again.
@@ -167,6 +171,7 @@ set_tests_properties(volume_ply_encode_slots PROPERTIES
     ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
     FIXTURES_REQUIRED volume_plys
     PASS_REGULAR_EXPRESSION "2 frames of 400 splats.*--check over 2 pictures"
+    SKIP_REGULAR_EXPRESSION "cannot open '[^']*volume_ply[/\\\\]b\\.ply'"
     LABELS gpe)
 add_test(NAME materialx_root COMMAND athenea_usd_tests "[materialx_root]")
 set_tests_properties(materialx_root PROPERTIES
@@ -826,13 +831,14 @@ add_test(NAME shader_imports_whole
 # structures, and athenea refuses
 # the bake on a device without them (CUDA without OptiX, as in WSL2) saying
 # "has no ray tracing" -- which every test here reads as a skip, beside any
-# skip it already reads.
+# skip it already reads. `athenea splat-transfer` bakes with ray queries
+# alone and says "has no hardware ray tracing" where there are none.
 get_directory_property(athenea_script_tests TESTS)
 foreach(test IN LISTS athenea_script_tests)
     get_test_property(${test} SKIP_REGULAR_EXPRESSION skips)
     if(NOT skips)
         set(skips "")
     endif()
-    list(APPEND skips "has no ray tracing")
+    list(APPEND skips "has no ray tracing" "has no hardware ray tracing")
     set_tests_properties(${test} PROPERTIES SKIP_REGULAR_EXPRESSION "${skips}")
 endforeach()

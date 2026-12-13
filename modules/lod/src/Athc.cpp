@@ -1200,10 +1200,10 @@ struct StreamingPool::Impl {
             retire(false);   // nothing to run: no submit a frame for nothing
             return ok();
         }
-        // slang-rhi's CUDA fence takes its value when the host submits, not
-        // when the device gets there: it cannot say a copy has run, so on
-        // CUDA a batch that read staging is waited for, as every update was
-        // before the staging ring.
+        // On CUDA a batch that read staging is waited for, as every update
+        // was before the staging ring: slang-rhi's CUDA fence took its value
+        // when the host submitted, and the ring has not been run there since
+        // it follows the stream (slang-rhi-cuda-fence-on-the-stream.patch).
         const bool waited = wait || device->backend() == gpu::Backend::CUDA;
         ATHENEA_TRY(batch.submitSignalling(fence.get(), ++fenceValue, waited));
         recorded = false;

@@ -89,7 +89,7 @@ inline gpu::Buffer uintBuffer(gpu::Device& device, uint64_t count, const char* l
     desc.label = label;
     const std::vector<uint32_t> zeros(std::max<uint64_t>(count, 1), 0u);
     auto made = gpu::Buffer::create(device, desc, zeros.data());
-    REQUIRE(made);
+    if (!made) FAIL(made.error().toString());   // what the device said, not that it said something
     return *made;
 }
 
