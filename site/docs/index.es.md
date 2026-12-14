@@ -4,7 +4,7 @@
 
 athenea convierte assets USD de producción en Gaussian splats y hace el bake, en cada Gaussian, del transporte de luz que le da relight al dibujar. El resultado se juzga contra un path trace de la malla original con la misma cámara y la misma luz. El baker se apoya en un renderer de USD e Hydra en el que cada paso que toca datos de la escena es un kernel de cómputo en la GPU.
 
-Estas páginas describen la versión de escritorio de la rama pública `main`: cómo se compila y cómo un asset USD se convierte en una nube con relight.
+Estas páginas describen la versión de escritorio de la rama pública `main`, en la release 0.7.0: cómo se instala y se compila, y cómo un asset USD se convierte en una nube con relight. Los archivos de la release para macOS, Windows y Linux están en [Instalación de escritorio](install.md#descargas).
 
 ## En el navegador, en vivo
 
@@ -41,9 +41,13 @@ detalla lo que debe a cada uno.
   <figcaption>Blender 5.3 con el add-on de athenea: las Gaussians del peón reiluminadas por el HDRI del World (atardecer de Venecia, Poly Haven, CC0) en el viewport. Render Engine: Athenea.</figcaption>
 </figure>
 
-El add-on hace de athenea el motor de render de Blender: el viewport y F12 dibujan las Gaussians reiluminadas por el cielo del World, convierte las mallas en Gaussians reiluminables (mesh2splat con el transfer del path tracer), añade un shadow catcher para el suelo, exporta a SPZ, PLY, glTF y USD, y compara con Cycles desde el panel. Para Blender 5.3 en macOS, Linux y Windows: ver [Gaussian splats en Blender](tutorials/blender.md).
+El add-on hace de athenea el motor de render de Blender: el viewport y F12 dibujan las Gaussians reiluminadas por el cielo del World, convierte las mallas en Gaussians reiluminables (mesh2splat con el transfer del path tracer), añade un shadow catcher para el suelo, exporta a SPZ, PLY, glTF y USD, y compara con Cycles desde el panel. Importa cualquier nube que athenea lee (una nube USD, un `.athc` o `.athz`, una captura, una escena neural), traza una escena neural desde la cámara de la escena y ejecuta los efectos AOFX sobre el último render. Para Blender 5.3 en macOS, Linux y Windows: ver [Gaussian splats en Blender](tutorials/blender.md).
 
 <p align="center"><img src="assets/pawn-venice.jpg" width="440" alt="F12 del peón bajo el atardecer de Venecia, dibujado por athenea en Blender"></p>
+
+## Un renderer dentro de Nuke y Natron
+
+El nodo OpenFX dibuja un stage USD, o cualquier fichero que athenea lee, a través de la cámara del nodo o la del stage, por raster o por path tracing, y entrega RGBA, depth, posición en mundo y Cryptomatte; un plate conectado a su entrada queda bajo el render. Crea una escena neural desde su vista, y un segundo nodo ejecuta un efecto AOFX como filtro. El motor corre fuera del proceso. Ver [OpenFX (Nuke, Natron)](ofx.md).
 
 ## El flujo
 
@@ -86,12 +90,14 @@ Cada clip abre el vídeo completo.
 
 ## Por dónde empezar
 
-- [Instalación de escritorio](install.md): requisitos, los presets de CMake y el entorno de ejecución en macOS (Apple Silicon, Metal) y Linux (x86_64, CUDA).
+- [Instalación de escritorio](install.md): los archivos de la release y dónde va cada uno, y después los requisitos, los presets de CMake y el entorno de ejecución en macOS (Apple Silicon, Metal), Linux (x86_64, CUDA) y Windows (x64, Vulkan y CUDA).
 - [De un asset USD a una nube con bake](tutorials/usd-to-cloud.md): un peón del Open Chess Set de la ASWF, convertido con un bake de transfer.
 - [Render y comparación con el path trace](tutorials/render-compare.md): el mismo peón dibujado como Gaussians y como mallas, y medido.
 - [Preparar un stage USD](tutorials/authoring-usd.md): rutas del plugin, materiales, luces, render settings y los schemas que lee el motor.
 - [Nubes grandes y niveles de detalle](tutorials/large-clouds.md): niveles, decimación y streaming dentro de un presupuesto de GPU.
 - [Volúmenes: de un VDB a gaussianas volumétricas](tutorials/volumes.md): una simulación de OpenVDB ajustada como un medio de gaussianas, dibujada por el raster, devuelta al path tracer y enviada a un navegador.
 - [Cómo se mueven las gaussianas](tutorials/motion.md): skinning, un esqueleto en el navegador, la geometría predicha de un stream, un volumen arrastrado por su flujo, transforms de USD y motion blur.
+- [Una escena encontrada al renderizar](tutorials/found-scenes.md): un stage con path tracing a lo largo de un recorrido de vistas, convertido en una escena de gaussianas que se dibuja desde cualquier vista y se exporta para un navegador.
+- [Gaussian splats en Blender](tutorials/blender.md) y [OpenFX (Nuke, Natron)](ofx.md): el mismo motor dentro de un DCC y de un compositor.
 
 Las tablas completas de opciones están en [`docs/operations.es.md`](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md), que estas páginas siguen.

@@ -32,7 +32,7 @@ The work is two processes with different goals, described in the [paper](paper.m
 3. **The rig and visibility** of an animated asset: skinning influences per Gaussian and per-part visibility fields (`athenea visibility`).
 4. **Levels of detail**: merge trees whose cut by screen error is bounded.
 
-**The web format.** It starts where the master ends and changes nothing in it. A phone tab has a memory budget (about 50–60 MB of asset data while the camera moves, about 100 MB at rest), a download that must start drawing within seconds, and a frame time; the format is made to meet those. The tools that write `.athc` version 3 and the WebGPU player that reads it are not in this repository. The engine's `lod` module has its own `.athc` reader and writer (`lod/Athc.h`), used by `athenea convert` and the engine's streaming.
+**The web format.** It starts where the master ends and changes nothing in it. A phone tab has a memory budget (about 50–60 MB of asset data while the camera moves, about 100 MB at rest), a download that must start drawing within seconds, and a frame time; the format is made to meet those. The tools that write `.athc` version 3 and the WebGPU player that reads it are not in this repository. The engine's `lod` module has its own `.athc` reader and writer (`lod/Athc.h`), used by `athenea convert` and the engine's streaming. The repository's own web viewer is `web/`: the engine's splat raster, levels of detail and harmonics as WGSL kernels on a page's WebGPU, built by `scripts/web-kernels.py` (operations manual, *The web viewer*).
 
 ## Modules
 
@@ -61,12 +61,14 @@ The work is two processes with different goals, described in the [paper](paper.m
 | 14 | world | `GpuScene` (vertex, index and primvar pools, instance records), `Instancing`, `RayTracingScene` (BLAS/TLAS), `BvhScene` (compute LBVH) |
 | 15 | technique | how a frame is drawn: the visibility routes, material shading, `PathTracer`, `AovShading`, `Denoiser` (OIDN), `DisplayTransform`, `SplatVisibility` |
 | 16 | lod | `LodBuilder`, `CutSelector`, `Athc.h` (the `.athc` reader and writer), `StreamingPool` |
-| 17 | usd | `Engine`, `StageRenderer`, `Export`; the `hdAthenea` Hydra plugin; the codeless schemas in `modules/usd/schemas` |
-| 18 | mcp | the engine as an MCP server: JSON-RPC 2.0 (`Server`) and the tools over a warm stage |
-| 19 | aofx | this engine's side of the AOFX host (aopenfx's `host/`): capabilities, `renderEffect` |
-| 20 | view | `athenea view`: GLFW window, Dear ImGui drawn on the engine's device |
+| 17 | video | Gaussian splats as video planes through the platform's hardware codec (`.athv`), and a video played into a live stream |
+| 18 | bridge | frames, cameras and pages shared with another process: what the MCP server's `render_subscribe`, `camera_set` and device pages rest on |
+| 19 | usd | `Engine`, `StageRenderer`, `Export`; the `hdAthenea` Hydra plugin; the codeless schemas in `modules/usd/schemas` |
+| 20 | mcp | the engine as an MCP server: JSON-RPC 2.0 (`Server`) and the tools over a warm stage |
+| 21 | aofx | this engine's side of the AOFX host (aopenfx's `host/`): capabilities, `renderEffect` |
+| 22 | view | `athenea view`: GLFW window, Dear ImGui drawn on the engine's device |
 
-Some modules are conditional: `sched` is built only with `ATHENEA_WITH_GENLOCK`; `gpu_host`, `mcp` and `aofx` are not built for iOS; `view` only with `ATHENEA_BUILD_VIEW`. An embedder links `athenea::engine`, an interface target holding the renderer without the viewer, the MCP server or `athenea::usd`.
+Some modules are conditional: `sched` is built only with `ATHENEA_WITH_GENLOCK`; `gpu_host`, `bridge`, `mcp` and `aofx` are not built for iOS; `view` only with `ATHENEA_BUILD_VIEW`. An embedder links `athenea::engine`, an interface target holding the renderer without the viewer, the MCP server or `athenea::usd`.
 
 ## Shaders
 
@@ -100,20 +102,30 @@ The Slang shaders live under `shaders/athenea/<area>` and mirror the modules. Th
 |---|---|
 | `info` | the device, what it can do, and the toolchain |
 | `render`, `bench` | splat files to an EXR; the same frame timed |
-| `convert` | a splat file into a USD `ParticleField` stage, or into a `.athc` with levels of detail |
+| `convert` | a splat file into a USD `ParticleField` stage, or into a `.athc` or `.athz` with levels of detail |
+| `athz-prefix`, `athz-compare`, `athz-skin-check`, `athz-census` | a `.athz` cut to a size, measured against its reference, checked frame by frame, and what its byte planes cost |
 | `decimate` | fewer Gaussians, kept where they matter |
-| `stage` | a USD stage rendered through the engine's Hydra delegate |
+| `solidify` | a cloud's opaque surfaces as a solid layer |
+| `stage` | a USD stage rendered through the engine's Hydra delegate, rasterised or path traced |
+| `neural-scene` | a scene kept in pieces (`.aths`): found by path tracing a stage along a walk of views, drawn from any view, exported for the web, frozen into a `.athc` |
+| `panorama-frames` | a panorama given a depth, as the frames a neural scene takes |
+| `lift`, `neural-fit`, `wall-fit` | a mask carried to the gaussians and keyed from another camera; a cloud's harmonics learnt by a latent a gaussian and one network; where each gaussian reads an LED wall's picture |
 | `view` | a window on a stage: free camera, stage cameras, outputs, picking |
 | `live` | a stage on a clock, each frame at its ST 2059-1 instant; only in builds with genlock |
+| `stream` | a sequence of pages into a live stream |
+| `video-encode`, `video-decode`, `video-flicker` | splat frames as hardware video (`.athv`); a video's frames decoded and timed; how much a decode's error moves |
 | `mesh2splat` | a USD stage of meshes into Gaussians, optionally with the transfer bake and skinning |
 | `flatten` | a stage's transfer clouds under a sky, as standard Gaussian splatting files (PLY, SPZ, glTF, USD) |
+| `lightmap` | a stage's light in textures over its own coordinates |
+| `vdb2splat` | a volume into volumetric gaussians, and back |
+| `splat-transfer` | a transfer baked on a cloud that has no mesh |
 | `visibility` | a skinned cloud's per-part visibility, baked into its file |
 | `lights merge` | a base cloud and one cloud per group of lamps, merged into light layers |
 | `aofx list`, `aofx run` | the AOFX bundles found; one effect run over EXR files |
 | `compare` | what one or two EXR images hold and how far apart they are, measured on the GPU |
 | `migrate` | files written under the engine's earlier names, rewritten under athenea's |
 
-`apps/athenea-mcp` is the MCP server over stdio: JSON-RPC 2.0 with a warm device and stage, and tools such as `open_stage`, `stage_tree`, `render`, `pick` and `settings`. The OpenFX node drives it as a child process.
+`apps/athenea-mcp` is the MCP server over stdio: JSON-RPC 2.0 with a warm device and stage, and tools such as `open_stage`, `stage_tree`, `render`, `pick` and `settings`. `open_stage` and `render` take any file athenea reads (a capture, a `.athc`, `.athz`, `.athv`, `.vdb`, a neural scene), the tool `athenea` runs a command in the server's process, `stream_open`, `stream_commit` and `stream_close` feed a live stream from another process, and `render_subscribe` with `camera_set` hands each frame's AOVs to another process where they lie on the device. The OpenFX node drives the server as a child process.
 
 ## AOFX plugins
 
@@ -125,14 +137,14 @@ The bundles under `plugins/` are built with aopenfx's SDK (`third_party/aopenfx`
 | SplatBakeFilter | `rt.sparrow.aofx.splatbakefilter` | a baked cloud's indirect light averaged between neighbouring Gaussians on their surface |
 | SplatTransferZonal | `rt.sparrow.aofx.splattransferzonal` | a baked transfer fitted into one or two zonal lobes in each Gaussian's own frame |
 | Measure | `rt.sparrow.aofx.measure` | two images measured against each other on the device; what `athenea compare` runs |
-| Invert | `tv.mediapro.aofx.invert` | one minus the image, on the GPU |
+| Vdb2Splat | `rt.sparrow.aofx.vdb2splat` | a volume into volumetric gaussians; the conversion `athenea vdb2splat` runs |
 
 ## Integrations
 
 | Directory | What it is |
 |---|---|
-| `integrations/ofx` | `Athenea.ofx.bundle`, an OpenFX generator for Nuke and Natron that draws a cloud out of process; see [OpenFX (Nuke, Natron)](ofx.md) |
-| `integrations/blender` | `athenea_hydra`, a Blender extension that registers hdAthenea as a render engine, converts meshes to Gaussians and exports them; see [Gaussian splats in Blender](tutorials/blender.md) |
+| `integrations/ofx` | `Athenea.ofx.bundle`, an OpenFX plugin for Nuke and Natron: a node that draws a stage or any file athenea reads out of process, rasterised or path traced, and a node that runs an AOFX effect; see [OpenFX (Nuke, Natron)](ofx.md) |
+| `integrations/blender` | `athenea_hydra`, a Blender extension that registers hdAthenea as a render engine, converts meshes to Gaussians, imports and exports clouds, and shoots and draws neural scenes; see [Gaussian splats in Blender](tutorials/blender.md) |
 
 ## How a frame is made
 

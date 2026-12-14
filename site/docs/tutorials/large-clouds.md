@@ -176,9 +176,10 @@ seconds: 533 007 gaussians in 5 s.
 ## The GPU memory budget
 
 `ATHENEA_GPU_BUDGET` is the device memory a run may hold, in MiB. Without it
-the budget is Metal's recommended working set (`recommendedMaxWorkingSetSize`);
-on CUDA and Vulkan there is none unless it sets one. The device prints the one
-in use (`GPU memory budget: N MiB`).
+the budget is Metal's recommended working set (`recommendedMaxWorkingSetSize`),
+or on Vulkan the budget the driver reports for the card's own memory
+(`VK_EXT_memory_budget`); on CUDA there is none unless it sets one. The device
+prints the one in use (`GPU memory budget: N MiB`).
 
 ```sh
 ATHENEA_GPU_BUDGET=8192 athenea stage city.usda -o city.exr
@@ -242,7 +243,7 @@ up and how many levels coarser than asked it now draws.
 [§1.2 The runtime environment](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#12-the-runtime-environment) ·
 [§1.5 Exit codes](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#15-exit-codes-and-where-an-error-is-printed) ·
 [§2.2 athenea render](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#22-athenea-render--splat-files-to-an-exr) ·
-[§2.4 athenea convert](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#24-athenea-convert--a-splat-file-into-usd-or-into-a-athc) ·
+[§2.4 athenea convert](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#24-athenea-convert--a-splat-file-into-usd-or-into-a-athc-or-athz) ·
 [§2.4.1 athenea decimate](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#241-athenea-decimate--fewer-gaussians-kept-where-they-matter) ·
 [§2.8 athenea mesh2splat](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#28-athenea-mesh2splat--a-model-into-gaussians) ·
 [§3.1 A model into a cloud](https://github.com/jesusluque/athenea/blob/main/docs/operations.md#31-a-model-into-a-cloud) ·

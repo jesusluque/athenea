@@ -16,10 +16,14 @@ screenshots are of Blender 5.3 alpha on a Mac (Metal).
   <figcaption>Blender 5.3 with the athenea add-on: the viewport drawn by Athenea under the Venice sunset, and its panel in the render properties.</figcaption>
 </figure>
 
-- Blender's 5.3 development build. The add-on refuses a Blender whose USD
-  is not the one hdAthenea was built against, and says which one it wants.
-- The add-on package, `athenea_hydra-<version>.zip`, made by
-  `scripts/package-blender-addon.sh` from a `macos-arm64-blender` build.
+- Blender 5.3. The add-on refuses a Blender whose USD is not the one
+  hdAthenea was built against, and says which one it wants.
+- The add-on package of the system, `athenea_hydra-<version>-macos-arm64.zip`,
+  `-windows-x64.zip` or `-linux-x64.zip`: from the release
+  ([downloads](../install.md#downloads)), or made by
+  `scripts/package-blender-addon.sh` (`scripts\package-blender-addon.ps1` on
+  Windows) from a `macos-arm64-blender`, `linux-x86_64-blender` or
+  `windows-x64-blender` build.
   *Edit > Preferences > Get Extensions > Install from Disk* installs it.
 - A saved `.blend`: the conversion writes its files next to it, in
   `//splats/`.
@@ -92,9 +96,34 @@ Gaussian Splats** in the panel, writes the scene's clouds flattened under the
 current world into a standard file that other viewers read: SPZ (1.65 MB for
 the cube), PLY or glTF.
 
+## 6. Clouds in, neural scenes and effects
+
+*File > Import > Gaussian Splats (Athenea)* takes any cloud athenea reads and
+puts an Empty in the scene that stands for it: a USD cloud, a `.athc` or a
+`.athz` as it is; a capture (`.ply`, `.splat`, `.spz`, `.sog`) converted
+first into a `.usdc` beside it; a neural scene, picked by its `scene.json`
+and frozen first into a `.athc`. A cloud under an Empty reaches the engine
+only through the USD export method, so bringing one in sets *Render
+Properties > Hydra > Export Method* to USD and says so.
+
+The sidebar's *Neural Scene* panel (tab *Athenea*) works on a `.aths`
+directory:
+
+| Control | What it does |
+|---|---|
+| Shoot to Neural Scene | the scene exported whole and path traced from the scene camera into the `.aths`, at the current frame or over the frame range. A second shoot adds to the scene. Esc stops it. |
+| Render Neural Scene | the `.aths` drawn from the scene camera into the image *Athenea Neural Scene*, with its light groups, glass and level of detail. |
+| Bring In Neural Scene | the `.aths` frozen into a `.athc` under an Empty the engine streams, so it renders with the rest of the scene. |
+
+The *AOFX Effects* panel lists the effects found and runs one, with its
+parameters as `name=value;...`, over the last render into the image *Athenea
+Effect*.
+
 ## Further reading
 
 - The operations manual, section 4.1.1 *Inside Blender*: every setting,
   variable and pass.
+- [A scene found by rendering](found-scenes.md): what a neural scene is, from
+  the command line.
 - [From a USD asset to a baked cloud](usd-to-cloud.md): the same conversion
   from the command line.

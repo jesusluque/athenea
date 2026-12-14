@@ -16,12 +16,15 @@ splats estándar. Las capturas son de Blender 5.3 alpha en un Mac (Metal).
   <figcaption>Blender 5.3 con el add-on de athenea: el viewport dibujado por Athenea bajo el atardecer de Venecia, y su panel en las propiedades de render.</figcaption>
 </figure>
 
-- La development build de Blender 5.3. El add-on rechaza un Blender cuyo USD
-  no es aquel contra el que se compiló hdAthenea, y dice cuál quiere.
-- El paquete del add-on, `athenea_hydra-<versión>.zip`, que hace
-  `scripts/package-blender-addon.sh` a partir de un build
-  `macos-arm64-blender`. Se instala con *Edit > Preferences > Get Extensions
-  > Install from Disk*.
+- Blender 5.3. El add-on rechaza un Blender cuyo USD no es aquel contra el
+  que se compiló hdAthenea, y dice cuál quiere.
+- El paquete del add-on del sistema,
+  `athenea_hydra-<versión>-macos-arm64.zip`, `-windows-x64.zip` o
+  `-linux-x64.zip`: de la release ([descargas](../install.md#descargas)), o
+  hecho por `scripts/package-blender-addon.sh`
+  (`scripts\package-blender-addon.ps1` en Windows) a partir de un build
+  `macos-arm64-blender`, `linux-x86_64-blender` o `windows-x64-blender`. Se
+  instala con *Edit > Preferences > Get Extensions > Install from Disk*.
 - Un `.blend` guardado: la conversión escribe sus ficheros a su lado, en
   `//splats/`.
 
@@ -93,9 +96,34 @@ Gaussian Splats** en el panel, escribe las nubes de la escena aplanadas con
 el world actual en un fichero estándar que leen otros visores: SPZ (1.65 MB
 el cubo), PLY o glTF.
 
+## 6. Nubes de entrada, escenas neurales y efectos
+
+*File > Import > Gaussian Splats (Athenea)* acepta cualquier nube que athenea
+lee y pone en la escena un Empty que la representa: una nube USD, un `.athc`
+o un `.athz` tal cual; una captura (`.ply`, `.splat`, `.spz`, `.sog`)
+convertida antes en un `.usdc` a su lado; una escena neural, elegida por su
+`scene.json` y congelada antes en un `.athc`. Una nube bajo un Empty llega al
+motor solo por el método de exportación USD, así que al traer una se pone
+*Render Properties > Hydra > Export Method* en USD y se avisa.
+
+El panel *Neural Scene* de la barra lateral (pestaña *Athenea*) trabaja sobre
+un directorio `.aths`:
+
+| Control | Qué hace |
+|---|---|
+| Shoot to Neural Scene | la escena exportada entera y trazada por path tracing desde la cámara de la escena hacia el `.aths`, en el frame actual o en el rango de frames. Un segundo shoot añade a la escena. Esc lo detiene. |
+| Render Neural Scene | el `.aths` dibujado desde la cámara de la escena en la imagen *Athenea Neural Scene*, con sus grupos de luces, su vidrio y su nivel de detalle. |
+| Bring In Neural Scene | el `.aths` congelado en un `.athc` bajo un Empty que el motor sirve por streaming, de modo que se renderiza con el resto de la escena. |
+
+El panel *AOFX Effects* lista los efectos encontrados y ejecuta uno, con sus
+parámetros como `name=value;...`, sobre el último render en la imagen
+*Athenea Effect*.
+
 ## Para seguir
 
 - El manual de operaciones, sección 4.1.1 *Dentro de Blender*: cada ajuste,
   variable y pase.
+- [Una escena encontrada al renderizar](found-scenes.md): qué es una escena
+  neural, desde la línea de comandos.
 - [De un asset USD a una nube con bake](usd-to-cloud.md): la misma conversión
   desde la línea de comandos.

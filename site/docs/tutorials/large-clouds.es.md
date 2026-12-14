@@ -184,8 +184,9 @@ superarlo: a 256 caminos los valores por defecto conservan un 53.9 % donde a
 
 `ATHENEA_GPU_BUDGET` es la memoria del dispositivo que puede ocupar una
 ejecución, en MiB. Sin ella el presupuesto es el working set recomendado de
-Metal (`recommendedMaxWorkingSetSize`); en CUDA y Vulkan no hay ninguno salvo
-que ella lo ponga. El dispositivo imprime el que usa
+Metal (`recommendedMaxWorkingSetSize`), o en Vulkan el presupuesto que el
+driver declara para la memoria propia de la tarjeta (`VK_EXT_memory_budget`);
+en CUDA no hay ninguno salvo que ella lo ponga. El dispositivo imprime el que usa
 (`GPU memory budget: N MiB`).
 
 ```sh
@@ -252,7 +253,7 @@ renunció el motor y cuántos niveles más grueso de lo pedido dibuja ahora.
 [§1.2 El entorno de ejecución](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#12-el-entorno-de-ejecución) ·
 [§1.5 Códigos de salida](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#15-códigos-de-salida-y-dónde-se-imprime-un-error) ·
 [§2.2 athenea render](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#22-athenea-render--ficheros-de-splats-a-un-exr) ·
-[§2.4 athenea convert](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#24-athenea-convert--un-fichero-de-splats-a-usd-o-a-un-athc) ·
+[§2.4 athenea convert](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#24-athenea-convert--un-fichero-de-splats-a-usd-o-a-un-athc-o-un-athz) ·
 [§2.4.1 athenea decimate](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#241-athenea-decimate--menos-gaussianas-conservadas-donde-importan) ·
 [§2.8 athenea mesh2splat](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#28-athenea-mesh2splat--un-modelo-en-gaussianas) ·
 [§3.1 Un modelo en una nube](https://github.com/jesusluque/athenea/blob/main/docs/operations.es.md#31-un-modelo-en-una-nube) ·

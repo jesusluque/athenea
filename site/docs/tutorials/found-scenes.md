@@ -27,6 +27,8 @@ athenea neural-scene shoot sponza_knight.usda knight.aths --views walk.txt \
 
 `knight.aths` is a directory: a manifest (`scene.json`) and a piece for every look, its gaussians in an `.athg`. Intel's Sponza with the ASWF Open Chess Set's knight in glass, 60 views at 960 × 540 on an Apple M5 Pro, is **2 362 750 gaussians standing after 414.5 s** of path tracing. `--inside-turned 0.1` makes a gaussian inside a surface as long as its pixel lies on that surface, which is what keeps a floor seen at a grazing angle from being ruled in dashes at a coarse level of detail; it is off by default because views held out of the walk read 0.03 to 0.36 dB lower with it.
 
+`shoot` denoises each frame unless `--no-denoise`, and where `--samples` and `--pass-samples` say nothing it takes 16 paths a view in passes of 8. The same shoot is run from the OpenFX node (*Shoot to .aths*) and from the Blender add-on (*Shoot to Neural Scene*), each from its own camera.
+
 A shoot over a scene that already holds pieces adds to it. `--light-group NAME` with `--lights-on` shoots only those lights' share over the same gaussians, so the scene can be relit by groups afterwards.
 
 ## Drawing it

@@ -32,7 +32,7 @@ El trabajo son dos procesos con objetivos distintos, descritos en el [paper](pap
 3. **El rig y la visibilidad** de un asset animado: las influencias del skinning por Gaussian y los campos de visibilidad por partes (`athenea visibility`).
 4. **LOD**: merge trees cuyo cut por error de pantalla está acotado.
 
-**El formato web.** Empieza donde termina el master y no cambia nada de él. Una pestaña de móvil tiene un budget de memoria (unos 50–60 MB de datos del asset mientras la cámara se mueve, unos 100 MB en reposo), una descarga que debe empezar a dibujar en segundos, y un tiempo de frame; el formato se hace para cumplirlos. Las herramientas que escriben `.athc` versión 3 y el player WebGPU que lo lee no están en este repositorio. El módulo `lod` del motor tiene su propio lector y escritor de `.athc` (`lod/Athc.h`), que usan `athenea convert` y el streaming del motor.
+**El formato web.** Empieza donde termina el master y no cambia nada de él. Una pestaña de móvil tiene un budget de memoria (unos 50–60 MB de datos del asset mientras la cámara se mueve, unos 100 MB en reposo), una descarga que debe empezar a dibujar en segundos, y un tiempo de frame; el formato se hace para cumplirlos. Las herramientas que escriben `.athc` versión 3 y el player WebGPU que lo lee no están en este repositorio. El módulo `lod` del motor tiene su propio lector y escritor de `.athc` (`lod/Athc.h`), que usan `athenea convert` y el streaming del motor. El visor web propio del repositorio es `web/`: el raster de splats, los LOD y los armónicos del motor como kernels WGSL sobre el WebGPU de una página, generados por `scripts/web-kernels.py` (manual de operación, *El visor web*).
 
 ## Módulos
 
@@ -61,12 +61,14 @@ El trabajo son dos procesos con objetivos distintos, descritos en el [paper](pap
 | 14 | world | `GpuScene` (pools de vértices, índices y primvars, registros de instancia), `Instancing`, `RayTracingScene` (BLAS/TLAS), `BvhScene` (LBVH en compute) |
 | 15 | technique | cómo se dibuja un frame: las rutas de visibilidad, el shading de materiales, `PathTracer`, `AovShading`, `Denoiser` (OIDN), `DisplayTransform`, `SplatVisibility` |
 | 16 | lod | `LodBuilder`, `CutSelector`, `Athc.h` (el lector y escritor de `.athc`), `StreamingPool` |
-| 17 | usd | `Engine`, `StageRenderer`, `Export`; el plugin de Hydra `hdAthenea`; los schemas codeless de `modules/usd/schemas` |
-| 18 | mcp | el motor como servidor MCP: JSON-RPC 2.0 (`Server`) y las herramientas sobre un stage abierto |
-| 19 | aofx | el lado de este motor del host AOFX (el `host/` de aopenfx): capacidades, `renderEffect` |
-| 20 | view | `athenea view`: ventana GLFW, Dear ImGui dibujado en el dispositivo del motor |
+| 17 | video | Gaussian splats como planos de vídeo a través del codec por hardware de la plataforma (`.athv`), y un vídeo reproducido hacia un stream en vivo |
+| 18 | bridge | frames, cámaras y páginas compartidos con otro proceso: en lo que se apoyan `render_subscribe`, `camera_set` y las páginas de dispositivo del servidor MCP |
+| 19 | usd | `Engine`, `StageRenderer`, `Export`; el plugin de Hydra `hdAthenea`; los schemas codeless de `modules/usd/schemas` |
+| 20 | mcp | el motor como servidor MCP: JSON-RPC 2.0 (`Server`) y las herramientas sobre un stage abierto |
+| 21 | aofx | el lado de este motor del host AOFX (el `host/` de aopenfx): capacidades, `renderEffect` |
+| 22 | view | `athenea view`: ventana GLFW, Dear ImGui dibujado en el dispositivo del motor |
 
-Algunos módulos son condicionales: `sched` solo se compila con `ATHENEA_WITH_GENLOCK`; `gpu_host`, `mcp` y `aofx` no se compilan para iOS; `view`, solo con `ATHENEA_BUILD_VIEW`. Quien integra el motor enlaza `athenea::engine`, un target de interfaz que contiene el renderer sin el viewer, el servidor MCP ni `athenea::usd`.
+Algunos módulos son condicionales: `sched` solo se compila con `ATHENEA_WITH_GENLOCK`; `gpu_host`, `bridge`, `mcp` y `aofx` no se compilan para iOS; `view`, solo con `ATHENEA_BUILD_VIEW`. Quien integra el motor enlaza `athenea::engine`, un target de interfaz que contiene el renderer sin el viewer, el servidor MCP ni `athenea::usd`.
 
 ## Shaders
 
@@ -100,20 +102,30 @@ Los shaders de Slang están en `shaders/athenea/<área>` y reflejan los módulos
 |---|---|
 | `info` | el dispositivo, lo que puede hacer, y el toolchain |
 | `render`, `bench` | ficheros de splats a un EXR; el mismo frame cronometrado |
-| `convert` | un fichero de splats a un stage USD `ParticleField`, o a un `.athc` con LOD |
+| `convert` | un fichero de splats a un stage USD `ParticleField`, o a un `.athc` o `.athz` con LOD |
+| `athz-prefix`, `athz-compare`, `athz-skin-check`, `athz-census` | un `.athz` cortado a un tamaño, medido frente a su referencia, comprobado frame a frame, y lo que cuestan sus planos de bytes |
 | `decimate` | menos Gaussians, conservadas donde importan |
-| `stage` | un stage USD renderizado por el delegate de Hydra del motor |
+| `solidify` | las superficies opacas de una nube como capa sólida |
+| `stage` | un stage USD renderizado por el delegate de Hydra del motor, por raster o por path tracing |
+| `neural-scene` | una escena guardada en piezas (`.aths`): encontrada al trazar un stage por path tracing a lo largo de un recorrido de vistas, dibujada desde cualquier vista, exportada para la web, congelada en un `.athc` |
+| `panorama-frames` | una panorámica con profundidad, como los frames que toma una escena neural |
+| `lift`, `neural-fit`, `wall-fit` | una máscara llevada a las gaussianas y recortada desde otra cámara; los armónicos de una nube aprendidos por un latente por gaussiana y una red; dónde lee cada gaussiana la imagen de una pared LED |
 | `view` | una ventana sobre un stage: cámara libre, cámaras del stage, salidas, picking |
 | `live` | un stage con reloj, cada frame en su instante ST 2059-1; solo en builds con genlock |
+| `stream` | una secuencia de páginas hacia un stream en vivo |
+| `video-encode`, `video-decode`, `video-flicker` | frames de splats como vídeo por hardware (`.athv`); los frames de un vídeo decodificados y cronometrados; cuánto se mueve el error de un decode |
 | `mesh2splat` | un stage USD de meshes a Gaussians, opcionalmente con el bake del transfer y skinning |
 | `flatten` | las nubes con transfer de un stage bajo un cielo, como ficheros estándar de Gaussian splatting (PLY, SPZ, glTF, USD) |
+| `lightmap` | la luz de un stage en texturas sobre sus propias coordenadas |
+| `vdb2splat` | un volumen a gaussianas volumétricas, y de vuelta |
+| `splat-transfer` | un transfer con bake en una nube que no tiene malla |
 | `visibility` | la visibilidad por partes de una nube con skinning, con bake en su fichero |
 | `lights merge` | una nube base y una nube por grupo de faros, fusionadas en capas de luz |
 | `aofx list`, `aofx run` | los bundles AOFX encontrados; un efecto aplicado a ficheros EXR |
 | `compare` | lo que contienen una o dos imágenes EXR y cuánto se separan, medido en la GPU |
 | `migrate` | ficheros escritos con los nombres anteriores del motor, reescritos con los de athenea |
 
-`apps/athenea-mcp` es el servidor MCP por stdio: JSON-RPC 2.0 con un dispositivo y un stage abiertos, y herramientas como `open_stage`, `stage_tree`, `render`, `pick` y `settings`. El nodo OpenFX lo maneja como proceso hijo.
+`apps/athenea-mcp` es el servidor MCP por stdio: JSON-RPC 2.0 con un dispositivo y un stage abiertos, y herramientas como `open_stage`, `stage_tree`, `render`, `pick` y `settings`. `open_stage` y `render` aceptan cualquier fichero que athenea lee (una captura, un `.athc`, `.athz`, `.athv`, `.vdb`, una escena neural), la herramienta `athenea` ejecuta un comando en el proceso del servidor, `stream_open`, `stream_commit` y `stream_close` alimentan un stream en vivo desde otro proceso, y `render_subscribe` con `camera_set` entrega los AOV de cada frame a otro proceso donde están en el dispositivo. El nodo OpenFX maneja el servidor como proceso hijo.
 
 ## Plugins AOFX
 
@@ -125,14 +137,14 @@ Los bundles de `plugins/` se compilan con el SDK de aopenfx (`third_party/aopenf
 | SplatBakeFilter | `rt.sparrow.aofx.splatbakefilter` | la luz indirecta del bake de una nube, promediada entre Gaussians vecinas sobre su superficie |
 | SplatTransferZonal | `rt.sparrow.aofx.splattransferzonal` | el transfer de un bake ajustado a uno o dos lobes zonales en el marco propio de cada Gaussian |
 | Measure | `rt.sparrow.aofx.measure` | dos imágenes medidas una contra otra en el dispositivo; lo que ejecuta `athenea compare` |
-| Invert | `tv.mediapro.aofx.invert` | uno menos la imagen, en la GPU |
+| Vdb2Splat | `rt.sparrow.aofx.vdb2splat` | un volumen a gaussianas volumétricas; la conversión que ejecuta `athenea vdb2splat` |
 
 ## Integraciones
 
 | Directorio | Qué es |
 |---|---|
-| `integrations/ofx` | `Athenea.ofx.bundle`, un generador OpenFX para Nuke y Natron que dibuja una nube fuera de proceso; ver [OpenFX (Nuke, Natron)](ofx.md) |
-| `integrations/blender` | `athenea_hydra`, una extensión de Blender que registra hdAthenea como motor de render, convierte meshes a Gaussians y los exporta; ver [Gaussian splats en Blender](tutorials/blender.md) |
+| `integrations/ofx` | `Athenea.ofx.bundle`, un plugin OpenFX para Nuke y Natron: un nodo que dibuja un stage o cualquier fichero que athenea lee fuera de proceso, por raster o por path tracing, y un nodo que ejecuta un efecto AOFX; ver [OpenFX (Nuke, Natron)](ofx.md) |
+| `integrations/blender` | `athenea_hydra`, una extensión de Blender que registra hdAthenea como motor de render, convierte meshes a Gaussians, importa y exporta nubes, y traza y dibuja escenas neurales; ver [Gaussian splats en Blender](tutorials/blender.md) |
 
 ## Cómo se hace un frame
 

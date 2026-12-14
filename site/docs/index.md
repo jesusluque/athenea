@@ -4,7 +4,7 @@
 
 athenea converts production USD assets into Gaussian splats and bakes, into every Gaussian, the light transport that relights it at draw time. The result is judged against a path trace of the source mesh under the same camera and the same light. The baker runs on a USD and Hydra renderer in which every step that touches scene data is a GPU compute kernel.
 
-These pages describe the desktop version on the public `main` branch: how it is built, and how a USD asset becomes a relit cloud.
+These pages describe the desktop version on the public `main` branch, at release 0.7.0: how it is installed and built, and how a USD asset becomes a relit cloud. The release's archives for macOS, Windows and Linux are listed in [Desktop installation](install.md#downloads).
 
 ## Live in the browser
 
@@ -39,9 +39,13 @@ mesh-to-Gaussian conversion from Electronic Arts'
   <figcaption>Blender 5.3 with the athenea add-on: the pawn's Gaussians relit by the World's HDRI (Venice sunset, Poly Haven, CC0) in the viewport. Render Engine: Athenea.</figcaption>
 </figure>
 
-The add-on makes athenea Blender's render engine: the viewport and F12 draw the Gaussians relit by the World's sky; it converts meshes into relightable Gaussians (mesh2splat with the path tracer's transfer), adds a shadow catcher for the ground, exports to SPZ, PLY, glTF and USD, and compares with Cycles from the panel. For Blender 5.3 on macOS, Linux and Windows: see [Gaussian splats in Blender](tutorials/blender.md).
+The add-on makes athenea Blender's render engine: the viewport and F12 draw the Gaussians relit by the World's sky; it converts meshes into relightable Gaussians (mesh2splat with the path tracer's transfer), adds a shadow catcher for the ground, exports to SPZ, PLY, glTF and USD, and compares with Cycles from the panel. It brings in every cloud athenea reads (a USD cloud, a `.athc` or `.athz`, a capture, a neural scene), shoots a neural scene from the scene camera, and runs the AOFX effects over the last render. For Blender 5.3 on macOS, Linux and Windows: see [Gaussian splats in Blender](tutorials/blender.md).
 
 <p align="center"><img src="assets/pawn-venice.jpg" width="440" alt="F12 of the pawn under the Venice sunset, drawn by athenea in Blender"></p>
+
+## A renderer inside Nuke and Natron
+
+The OpenFX node draws a USD stage, or any file athenea reads, through the node's camera or the stage's, rasterised or path traced, and outputs RGBA, depth, world position and Cryptomatte; a plate wired to its input is laid under the render. It makes a neural scene from its view, and a second node runs an AOFX effect as a filter. The engine runs out of process. See [OpenFX (Nuke, Natron)](ofx.md).
 
 ## The flow
 
@@ -84,12 +88,14 @@ Each clip opens the full video.
 
 ## Where to start
 
-- [Desktop installation](install.md): prerequisites, the CMake presets and the runtime environment on macOS (Apple Silicon, Metal) and Linux (x86_64, CUDA).
+- [Desktop installation](install.md): the release's archives and where each goes, then the prerequisites, the CMake presets and the runtime environment on macOS (Apple Silicon, Metal), Linux (x86_64, CUDA) and Windows (x64, Vulkan and CUDA).
 - [From a USD asset to a baked cloud](tutorials/usd-to-cloud.md): a pawn from the ASWF Open Chess Set, converted with a transfer bake.
 - [Rendering and comparing with the path trace](tutorials/render-compare.md): the same pawn drawn as Gaussians and as meshes, and measured.
 - [Preparing a USD stage](tutorials/authoring-usd.md): plugin paths, materials, lights, render settings and the schemas the engine reads.
 - [Large clouds and levels of detail](tutorials/large-clouds.md): levels, decimation and streaming under a GPU budget.
 - [Volumes: from a VDB to volumetric gaussians](tutorials/volumes.md): an OpenVDB simulation fitted as a medium of gaussians, drawn by the raster, given back to the path tracer and streamed to a browser.
 - [How gaussians move](tutorials/motion.md): skinning, a skeleton in the browser, a stream's predicted geometry, a volume carried by its flow, USD transforms, and motion blur.
+- [A scene found by rendering](tutorials/found-scenes.md): a stage path traced along a walk of views into a scene of gaussians, drawn from any view and exported for a browser.
+- [Gaussian splats in Blender](tutorials/blender.md) and [OpenFX (Nuke, Natron)](ofx.md): the same engine inside a DCC and a compositor.
 
 The full option tables are in [`docs/operations.md`](https://github.com/jesusluque/athenea/blob/main/docs/operations.md), which these pages follow.
