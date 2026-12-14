@@ -42,7 +42,8 @@ platform's own (`ATHENEA_WEBGPU=ON`, §1.4); they need Dawn in
 and put `libdawn` beside the binaries in `bin/`. What matters afterwards is the
 environment the binary runs in.
 
-A release on GitHub has an installer and an archive for each system. Each
+A release on GitHub has an archive for each system, and an installer where
+one was made for it (0.7.0 has archives only). Each
 holds the programs with every library they load (OpenUSD with MaterialX,
 OpenVDB, TBB and Boost, OpenColorIO, Slang, OIDN, and on Linux and Windows
 CUDA's redistributable runtime: NVRTC, nvJitLink, cudart); the GPU driver is
@@ -4328,7 +4329,7 @@ premultiplied RGBA floats, and its layers; over a plate when one is wired to
 its optional input. It also makes a neural scene from its view (*Shoot to
 .aths*). It is built on Natron's OpenFX (`third_party/openfx`), whose support
 library carries the multi-plane extension. It is built
-with `ATHENEA_BUILD_OFX` (on by default; macOS and Linux) into
+with `ATHENEA_BUILD_OFX` (on by default; macOS, Linux and Windows) into
 `<build>/ofx/Athenea.ofx.bundle`.
 
 The plugin loads none of the engine. It starts `athenea-mcp` (§6) as a child
