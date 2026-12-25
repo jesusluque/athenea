@@ -6,6 +6,30 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
+## 0.8.0 — 2026-12-25
+
+The branch `splat-override-maps`, on 0.7.0.
+
+The whole `ctest` on the merged tree, 25 Dec, **Metal** (Apple M5 Pro): 700
+of 700 pass, 5 of them skipped for a feature or a file the machine has not,
+the four slow gates (`tx_gate_corvette`, `catcher_gate_corvette`,
+`matx_gate`, `matx_sampled`) among the passes. Vulkan and CUDA were not run
+for this version.
+
+No test is known to fail.
+
+- **A prim's override lays images on by three planes**: an override row
+  (`--splat-override`) takes an albedo, a roughness and a normal map
+  (`athenea stage --splat-override-map PRIM:albedo=…,roughness=…,normal=…`,
+  with `scale`, `rotate`, `sharpness`, `normal-strength` and
+  `mode=replace|multiply`), projected in world space by three planes and
+  filtered by the size of each gaussian, so the image does not shimmer as
+  the camera moves. The rasteriser and the ray tracer read the same rows.
+  Frame medians on the Mundus gallery at 1280x720: 37.26 ms without maps,
+  36.81 ms with them; the first frame with maps takes 6 s, for the textures'
+  upload. Not done: a panel in the viewer, maps in object space, runs on
+  CUDA and Vulkan.
+
 ## 0.7.0 — 2026-12-13
 
 The branches `m2s-budget-sampling`, `density`, `matx-sample`, `einar-hair`,
