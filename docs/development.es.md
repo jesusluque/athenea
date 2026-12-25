@@ -1718,6 +1718,17 @@ sentido, con un kernel que cuenta las gaussianas de un id y los límites de lo
 que llevan. Ninguno toca el fichero: la tabla es del frame, y vaciarla
 devuelve la nube.
 
+Una fila también puede poner imágenes sobre su prim (`albedoMap`,
+`roughnessMap`, `normalMap`): proyectadas por los tres ejes del mundo y
+mezcladas por la normal de sombreado, porque una nube capturada no tiene
+coordenadas de textura. La proyección está en los treinta y un bindings de
+Metal, así que las imágenes no son una tabla de texturas: el motor escribe la
+cadena de mips de cada una en el mismo buffer de overrides, después de las
+filas, con `usd/texture_rows` (su `base` es dónde empieza un nivel), y el
+sombreado la lee con sus propias muestras bilineales. El nivel que lee una
+gaussiana lo fija su propio tamaño, no la cámara. `athenea stage
+--splat-override-map` las nombra.
+
 **Una pared fina.** Un dieléctrico bajo un `surface` con `thin_walled`
 activado (el `geometry_thin_walled` de OpenPBR; el `thin_walled` propio de
 standard_surface, que su grafo no conecta al constructor, así que el

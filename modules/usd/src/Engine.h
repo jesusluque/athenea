@@ -1110,6 +1110,7 @@ private:
     gpu::Buffer                               splatOverrideBuffer_;
     uint32_t                                  splatOverrideRows_ = 0;
     bool                                      splatOverridesDirty_ = false;
+    std::optional<gpu::ComputeKernel>         overrideRows_;   ///< a map's levels into the table (usd/texture_rows)
     [[nodiscard]] Result<void> commitSplatOverrides();
     std::atomic<float>                        pathError_{0.02F};
     technique::PathProgress                   pathProgress_;   ///< after the last adaptive pass

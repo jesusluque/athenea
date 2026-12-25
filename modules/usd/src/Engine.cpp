@@ -618,9 +618,17 @@ void Engine::setSplatTransferIndirect(bool indirect) {
 
 /// THE TABLE, UPLOADED WHEN IT CHANGED AND NOT BEFORE.
 ///
-/// Two float4 a row, as `athenea/common/splat_override.slang` reads them: the id
-/// bit-cast into the first float, so the host writes the layout without a
+/// Four float4 a row, as `athenea/common/splat_override.slang` reads them: the
+/// id bit-cast into the first float, so the host writes the layout without a
 /// struct for the two sides to agree on. Grown, never shrunk.
+///
+/// A row's maps follow the rows in the same buffer -- the projection is at
+/// Metal's thirty-one bindings and has none to spare for a texture table: a
+/// header a map, then its texels, every level of the chain. The texture
+/// store reads the files (their colour space, their mips); `usd/texture_rows`
+/// writes each level out of it, so the host does no arithmetic on a texel.
+/// One image at most kOverrideMapSide on its longer side: a tile a metre wide
+/// is a millimetre a texel there, finer than any gaussian that reads it.
 Result<void> Engine::commitSplatOverrides() {
     std::vector<render::SplatOverride> rows;
     {
@@ -635,31 +643,167 @@ Result<void> Engine::commitSplatOverrides() {
     if (rows.empty()) {
         return ok();
     }
-    std::vector<float> packed(rows.size() * 8, 0.0F);
+    constexpr uint32_t kRow = 4;              // float4 a row
+    constexpr uint32_t kNoMap = 0xFFFFFFFFU;
+    constexpr uint32_t kOverrideMapSide = 1024;
+
+    // THE MAPS, each file once whatever rows name it.
+    struct Map {
+        std::string path;
+        bool        colour = false;   ///< read in its file's colour space; the rest raw
+        uint32_t    texture = 0;
+        uint32_t    width = 0;
+        uint32_t    height = 0;
+        uint32_t    levels = 0;
+        uint32_t    first = 0;         ///< float4 index of its first texel
+        bool        loaded = false;
+    };
+    std::vector<Map> maps;
+    const auto mapOf = [&](const std::string& path, bool colour) -> uint32_t {
+        if (path.empty()) {
+            return kNoMap;
+        }
+        for (size_t k = 0; k < maps.size(); ++k) {
+            if (maps[k].path == path && maps[k].colour == colour) {
+                return static_cast<uint32_t>(k);
+            }
+        }
+        maps.push_back(Map{path, colour});
+        return static_cast<uint32_t>(maps.size() - 1);
+    };
+    std::vector<std::array<uint32_t, 3>> rowMaps(rows.size());
     for (size_t k = 0; k < rows.size(); ++k) {
-        float id = 0.0F;
-        std::memcpy(&id, &rows[k].id, sizeof(float));
-        packed[k * 8 + 0] = id;
-        packed[k * 8 + 1] = rows[k].metallic;
-        packed[k * 8 + 2] = rows[k].roughness;
-        packed[k * 8 + 3] = rows[k].transmission;
-        packed[k * 8 + 4] = rows[k].tint[0];
-        packed[k * 8 + 5] = rows[k].tint[1];
-        packed[k * 8 + 6] = rows[k].tint[2];
-        packed[k * 8 + 7] = rows[k].replaceColour ? 1.0F : 0.0F;
+        rowMaps[k] = {mapOf(rows[k].albedoMap, true), mapOf(rows[k].roughnessMap, false),
+                      mapOf(rows[k].normalMap, false)};
     }
-    const uint64_t bytes = packed.size() * sizeof(float);
+    uint32_t sampler = 0;
+    if (!maps.empty()) {
+        if (!textures_) {
+            auto made = material::TextureStore::create(*library_);
+            if (!made) return std::move(made).error();
+            textures_ = std::move(*made);
+            textures_->setSearchPath(assetSearchPath_);
+        }
+        if (!overrideRows_) {
+            auto made = gpu::ComputeKernel::create(*library_, "athenea/usd/texture_rows", "textureRows");
+            if (!made) return std::move(made).error();
+            overrideRows_.emplace(std::move(*made));
+        }
+        sampler = textures_->sampler(material::Wrap::Repeat, material::Wrap::Repeat);
+        for (Map& map : maps) {
+            map.texture = textures_->request(map.path, map.colour ? std::string{} : std::string{"raw"});
+            textures_->sampleWith(map.texture, sampler);
+        }
+        if (auto loaded = textures_->commit(); !loaded) {
+            return std::move(loaded).error();
+        }
+    }
+    const uint32_t headers = static_cast<uint32_t>(maps.size());
+    uint32_t next = splatOverrideRows_ * kRow + headers;
+    for (Map& map : maps) {
+        const material::TextureInfo& info = textures_->info(map.texture);
+        if (!info.loaded || info.width == 0 || info.height == 0) {
+            log::warn("splat override: map '{}' did not load{}{}", map.path, info.error.empty() ? "" : ": ",
+                      info.error);
+            continue;
+        }
+        const uint32_t longer = std::max(info.width, info.height);
+        const double shrink = longer > kOverrideMapSide ? double(kOverrideMapSide) / double(longer) : 1.0;
+        map.width = std::max(1U, static_cast<uint32_t>(std::lround(info.width * shrink)));
+        map.height = std::max(1U, static_cast<uint32_t>(std::lround(info.height * shrink)));
+        map.levels = 1;
+        for (uint32_t side = std::max(map.width, map.height); side > 1; side >>= 1) {
+            ++map.levels;
+        }
+        map.first = next;
+        uint32_t w = map.width;
+        uint32_t h = map.height;
+        for (uint32_t l = 0; l < map.levels; ++l) {
+            next += w * h;
+            w = std::max(w >> 1, 1U);
+            h = std::max(h >> 1, 1U);
+        }
+        map.loaded = true;
+    }
+
+    std::vector<float> packed(size_t(splatOverrideRows_ * kRow + headers) * 4, 0.0F);
+    const auto bits = [](uint32_t value) {
+        float f = 0.0F;
+        std::memcpy(&f, &value, sizeof(float));
+        return f;
+    };
+    for (size_t k = 0; k < rows.size(); ++k) {
+        float* row = packed.data() + k * kRow * 4;
+        row[0] = bits(rows[k].id);
+        row[1] = rows[k].metallic;
+        row[2] = rows[k].roughness;
+        row[3] = rows[k].transmission;
+        row[4] = rows[k].tint[0];
+        row[5] = rows[k].tint[1];
+        row[6] = rows[k].tint[2];
+        row[7] = rows[k].replaceColour ? 1.0F : 0.0F;
+        for (size_t m = 0; m < 3; ++m) {
+            const uint32_t at = rowMaps[k][m];
+            row[8 + m] = bits(at != kNoMap && maps[at].loaded ? at : kNoMap);
+        }
+        row[11] = rows[k].metresPerTile > 0.0F ? rows[k].metresPerTile : 1.0F;
+        row[12] = rows[k].rotationDegrees * 0.017453292519943295F;
+        row[13] = rows[k].sharpness > 0.0F ? rows[k].sharpness : 4.0F;
+        row[14] = rows[k].normalStrength;
+        row[15] = 0.0F;
+    }
+    for (size_t m = 0; m < maps.size(); ++m) {
+        float* header = packed.data() + (size_t(splatOverrideRows_) * kRow + m) * 4;
+        header[0] = bits(maps[m].first);
+        header[1] = bits(maps[m].width);
+        header[2] = bits(maps[m].height);
+        header[3] = bits(maps[m].levels);
+    }
+    const uint64_t bytes = uint64_t(next) * 16;
     if (!splatOverrideBuffer_.valid() || splatOverrideBuffer_.bytes() < bytes) {
         gpu::BufferDesc desc;
         desc.bytes = bytes;
         desc.elementBytes = 16;
         desc.label = "splat.overrides";
-        auto made = gpu::Buffer::create(*device_, desc, packed.data());
+        auto made = gpu::Buffer::create(*device_, desc);
         if (!made) return std::move(made).error();
         splatOverrideBuffer_ = std::move(*made);
-        return ok();
     }
-    ATHENEA_TRY(splatOverrideBuffer_.write(*device_, 0, bytes, packed.data()));
+    ATHENEA_TRY(splatOverrideBuffer_.write(*device_, 0, packed.size() * sizeof(float), packed.data()));
+    bool drawn = false;
+    gpu::CommandBatch batch(*device_);
+    for (const Map& map : maps) {
+        if (!map.loaded) {
+            continue;
+        }
+        uint32_t first = map.first;
+        uint32_t w = map.width;
+        uint32_t h = map.height;
+        for (uint32_t l = 0; l < map.levels; ++l) {
+            const std::array<float, 4> fallback{0.0F, 0.0F, 0.0F, 1.0F};
+            overrideRows_->dispatch(batch, {w, h, 1}, [&](rhi::ShaderCursor cursor) {
+                cursor["rows"].setBinding(splatOverrideBuffer_.rhi());
+                textures_->bind(cursor["table"]);
+                cursor["params"]["id"].setData(map.texture);
+                cursor["params"]["sampler"].setData(sampler);
+                cursor["params"]["width"].setData(w);
+                cursor["params"]["height"].setData(h);
+                cursor["params"]["stride"].setData(w);
+                cursor["params"]["channels"].setData(uint32_t{15});
+                cursor["params"]["fromChannel"].setData(uint32_t{0});
+                cursor["params"]["clear"].setData(uint32_t{1});
+                cursor["params"]["base"].setData(first);
+                cursor["params"]["fallback"].setData(fallback.data(), 16);
+            });
+            drawn = true;
+            first += w * h;
+            w = std::max(w >> 1, 1U);
+            h = std::max(h >> 1, 1U);
+        }
+    }
+    if (drawn) {
+        ATHENEA_TRY(batch.submit(false));
+    }
     return ok();
 }
 

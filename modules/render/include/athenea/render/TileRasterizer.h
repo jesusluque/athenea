@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <string>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -79,6 +80,29 @@ struct SplatOverride {
     std::array<float, 3> tint{1.0F, 1.0F, 1.0F};
     /// The tint is the colour rather than a factor on it.
     bool                 replaceColour = false;
+    /// MAPS LAID ON BY THREE PLANES (athenea/common/splat_override.slang): a
+    /// captured cloud has no texture coordinates, so each image is projected
+    /// along the world's three axes and the three mixed by the shading
+    /// normal. Empty: no map. The albedo is read in its file's colour space
+    /// and takes `replaceColour` as the tint does; the roughness map's green
+    /// channel is read, times `roughness` where that is not negative; the
+    /// normal map is tangent space in each plane. A host resolves the paths;
+    /// the rasteriser sees only what they were turned into.
+    std::string          albedoMap;
+    std::string          roughnessMap;
+    std::string          normalMap;
+    /// How much of the world one repeat of the images covers, metres.
+    float                metresPerTile = 1.0F;
+    /// The images turned within each plane, degrees.
+    float                rotationDegrees = 0.0F;
+    /// The exponent on |n| that mixes the three planes: higher, sharper seams.
+    float                sharpness = 4.0F;
+    /// Scales the normal map's slopes; 0 flattens it.
+    float                normalStrength = 1.0F;
+
+    [[nodiscard]] bool hasMaps() const noexcept {
+        return !albedoMap.empty() || !roughnessMap.empty() || !normalMap.empty();
+    }
 };
 
 class NeuralWall;
@@ -126,7 +150,7 @@ struct SplatInstance {
     /// tree and what it meets is what the gaussian reflects -- one ray a
     /// gaussian a frame, and only where the route can trace.
     bool                    reflectCloud = false;
-    /// The per-prim overrides above, two float4 a row as
+    /// The per-prim overrides above, four float4 a row and then their maps, as
     /// `athenea/common/splat_override.slang` reads them. Null or zero rows: the
     /// cloud's own values stand.
     const gpu::Buffer*      overrides = nullptr;

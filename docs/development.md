@@ -1633,6 +1633,16 @@ kernel that counts the gaussians of an id and the bounds of what they hold.
 Neither touches the file: the table is the frame's, and clearing it puts the
 cloud back.
 
+A row may also lay images on its prim (`albedoMap`, `roughnessMap`,
+`normalMap`): projected along the world's three axes and mixed by the shading
+normal, since a captured cloud has no texture coordinates. The projection is
+at Metal's thirty-one bindings, so the images are not a texture table: the
+engine writes each one's mip chain into the same override buffer, after the
+rows, with `usd/texture_rows` (its `base` is where a level starts), and the
+shading reads it with its own bilinear taps. The level a gaussian reads is
+set by its own size, not by the camera. `athenea stage --splat-override-map`
+names them.
+
 **A thin wall.** A dielectric under a `surface` whose `thin_walled` is on
 (OpenPBR's `geometry_thin_walled`; standard_surface's own `thin_walled`,
 which its graph does not wire to the constructor, so the constructor takes

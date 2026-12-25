@@ -1276,6 +1276,7 @@ public:
                 cursor["params"]["channels"].setData(channels);
                 cursor["params"]["fromChannel"].setData(uint32_t{0});
                 cursor["params"]["clear"].setData(clear ? 1U : 0U);
+                cursor["params"]["base"].setData(uint32_t{0});
                 cursor["params"]["fallback"].setData(defaults.data(), 16);
             });
         };

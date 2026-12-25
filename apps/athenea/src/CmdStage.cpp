@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -254,6 +255,7 @@ void addStage(CLI::App& app) {
         std::string shutter;
         std::vector<std::string> variants;
         std::vector<std::string> splatOverrides;
+        std::vector<std::string> splatOverrideMaps;
         uint32_t lightSamples = 1;
         std::string lightChoice;
         float rayMargin = 0.0F;
@@ -321,6 +323,11 @@ void addStage(CLI::App& app) {
                     "PRIM (a path the cloud's Cryptomatte manifest names, or * for all of them) are "
                     "made of in this frame; -1 leaves a value as the gaussian carries it, and REPLACE 1 makes "
                     "R,G,B the colour instead of a tint on it. Repeatable");
+    cmd->add_option("--splat-override-map", o->splatOverrideMaps,
+                    "PRIM:KEY=VALUE[,KEY=VALUE...]: images laid on PRIM's gaussians by three planes. Keys: "
+                    "albedo, roughness, normal (files), scale (metres a repeat, 1), rotate (degrees, 0), "
+                    "sharpness (4), normal-strength (1), mode (replace or multiply; replace). Combines with "
+                    "--splat-override on the same prim. Repeatable");
     cmd->add_option("--motion-buckets", o->motionBuckets,
                     "rt: shutter slices for motion blur, 1 to 8 (the shutter is the camera's)");
     cmd->add_option("--refine", o->refine, "subdivision surfaces refined this many levels (0: the control mesh)");
@@ -561,7 +568,7 @@ void addStage(CLI::App& app) {
                             0.5 * (static_cast<double>(b.min[2]) + b.max[2]), m.at(0, 1), m.at(1, 1), m.at(2, 1));
             }
         }
-        if (!o->splatOverrides.empty()) {
+        if (!o->splatOverrides.empty() || !o->splatOverrideMaps.empty()) {
             // The manifest is the cloud's, known once the stage has been
             // committed and a matte asked of it: one small frame that asks,
             // then the rows by prim, and the frames after ask for nothing.
@@ -573,6 +580,10 @@ void addStage(CLI::App& app) {
             }
             const std::map<std::string, uint32_t> manifest = (*renderer)->cryptoManifest();
             (*renderer)->requestOutputs({});
+            // One row a prim: what --splat-override said and what
+            // --splat-override-map laid on it go in the same one.
+            std::map<uint32_t, render::SplatOverride> rows;
+            std::set<uint32_t> told;   // prims --splat-override named
             for (const std::string& said : o->splatOverrides) {
                 const size_t equals = said.rfind('=');
                 std::array<float, 7> v{-1.0F, -1.0F, -1.0F, 1.0F, 1.0F, 1.0F, 0.0F};
@@ -590,14 +601,14 @@ void addStage(CLI::App& app) {
                     if (prim != "*" && path != prim) {
                         continue;
                     }
-                    render::SplatOverride row;
+                    render::SplatOverride& row = rows[id];
                     row.id = id;
                     row.metallic = v[0];
                     row.roughness = v[1];
                     row.transmission = v[2];
                     row.tint = {v[3], v[4], v[5]};
                     row.replaceColour = v[6] > 0.5F;
-                    (*renderer)->setSplatOverride(row);
+                    told.insert(id);
                     ++matched;
                 }
                 if (matched == 0) {
@@ -605,6 +616,107 @@ void addStage(CLI::App& app) {
                                  prim.c_str());
                     throw CLI::RuntimeError(1);
                 }
+            }
+            for (const std::string& said : o->splatOverrideMaps) {
+                const size_t colon = said.find(':');
+                if (colon == std::string::npos || colon == 0) {
+                    std::fprintf(stderr, "--splat-override-map wants PRIM:KEY=VALUE[,KEY=VALUE...]\n");
+                    throw CLI::RuntimeError(1);
+                }
+                const std::string prim = said.substr(0, colon);
+                render::SplatOverride laid;
+                std::optional<bool> replace;
+                size_t from = colon + 1;
+                while (from < said.size()) {
+                    const size_t comma = std::min(said.find(',', from), said.size());
+                    const std::string pair = said.substr(from, comma - from);
+                    from = comma + 1;
+                    const size_t eq = pair.find('=');
+                    if (eq == std::string::npos) {
+                        std::fprintf(stderr, "--splat-override-map: '%s' is not KEY=VALUE\n", pair.c_str());
+                        throw CLI::RuntimeError(1);
+                    }
+                    const std::string key = pair.substr(0, eq);
+                    const std::string value = pair.substr(eq + 1);
+                    const auto number = [&]() {
+                        char* end = nullptr;
+                        const float f = std::strtof(value.c_str(), &end);
+                        if (end == value.c_str() || *end != '\0') {
+                            std::fprintf(stderr, "--splat-override-map: %s wants a number, not '%s'\n",
+                                         key.c_str(), value.c_str());
+                            throw CLI::RuntimeError(1);
+                        }
+                        return f;
+                    };
+                    // A file named from the shell is relative to where the
+                    // shell is; the texture store would look beside the stage.
+                    const auto file = [&]() {
+                        std::error_code missing;
+                        return std::filesystem::exists(value, missing)
+                                   ? std::filesystem::absolute(value).lexically_normal().string()
+                                   : value;
+                    };
+                    if (key == "albedo") {
+                        laid.albedoMap = file();
+                    } else if (key == "roughness") {
+                        laid.roughnessMap = file();
+                    } else if (key == "normal") {
+                        laid.normalMap = file();
+                    } else if (key == "scale") {
+                        laid.metresPerTile = number();
+                        if (!(laid.metresPerTile > 0.0F)) {
+                            std::fprintf(stderr, "--splat-override-map: scale must be over 0\n");
+                            throw CLI::RuntimeError(1);
+                        }
+                    } else if (key == "rotate") {
+                        laid.rotationDegrees = number();
+                    } else if (key == "sharpness") {
+                        laid.sharpness = number();
+                    } else if (key == "normal-strength") {
+                        laid.normalStrength = number();
+                    } else if (key == "mode" && (value == "replace" || value == "multiply")) {
+                        replace = value == "replace";
+                    } else {
+                        std::fprintf(stderr, "--splat-override-map: unknown key or value '%s'\n", pair.c_str());
+                        throw CLI::RuntimeError(1);
+                    }
+                }
+                if (!laid.hasMaps()) {
+                    std::fprintf(stderr, "--splat-override-map: %s names no albedo, roughness or normal\n",
+                                 prim.c_str());
+                    throw CLI::RuntimeError(1);
+                }
+                size_t matched = 0;
+                for (const auto& [path, id] : manifest) {
+                    if (prim != "*" && path != prim) {
+                        continue;
+                    }
+                    render::SplatOverride& row = rows[id];
+                    row.id = id;
+                    row.albedoMap = laid.albedoMap;
+                    row.roughnessMap = laid.roughnessMap;
+                    row.normalMap = laid.normalMap;
+                    row.metresPerTile = laid.metresPerTile;
+                    row.rotationDegrees = laid.rotationDegrees;
+                    row.sharpness = laid.sharpness;
+                    row.normalStrength = laid.normalStrength;
+                    // A map is the colour unless said otherwise, here or by
+                    // --splat-override's REPLACE.
+                    if (replace) {
+                        row.replaceColour = *replace;
+                    } else if (!told.contains(id)) {
+                        row.replaceColour = true;
+                    }
+                    ++matched;
+                }
+                if (matched == 0) {
+                    std::fprintf(stderr, "--splat-override-map: no cloud names '%s' in its Cryptomatte manifest\n",
+                                 prim.c_str());
+                    throw CLI::RuntimeError(1);
+                }
+            }
+            for (const auto& [id, row] : rows) {
+                (*renderer)->setSplatOverride(row);
             }
         }
         // THE MATTES ASKED FOR (--matte NAME=PRIMPATH): the frames keep their

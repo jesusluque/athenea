@@ -33622,3 +33622,52 @@ program, and its tests' `ATHENEA_CLI` is a `linux-x86_64-release` build's `athen
 Not done: `BUILD_TESTING=ON` with this flavour on Linux, whose tests name `$<TARGET_FILE:athenea>` and would
 ask for the link again (the preset sets it `OFF`); the OpenFX plugin itself, which this flavour still builds
 and no package takes from it.
+
+## A prim's override lays images on by three planes (25 Dec)
+
+The look-dev table (`render::SplatOverride`, "What the frame says instead" above) said a prim's metallic,
+roughness, transmission and tint. A captured room wants more than a number: the floor of the Mundus gallery,
+picked by its Cryptomatte id, should be able to become a tiled stone without converting anything again.
+
+**Three planes, because there are no coordinates.** A captured cloud has positions and no texture
+coordinates, so each image is projected along the world's three axes -- the gaussian's world position read on
+the plane each axis is the normal of -- and the three are mixed by `|n|^sharpness` of its shading normal
+(4 by default). `metresPerTile` is how much of the world one repeat covers, `rotationDegrees` turns the image
+within each plane. The albedo takes `replaceColour` as the tint does (a map row is `replace` unless said
+otherwise); the roughness map's green channel is read, as mesh2splat reads a glTF metallic-roughness file, and
+a grey file has it in every channel; the normal map is tangent space in each plane, blended as a whiteout with
+the image mirrored on the side facing down its axis.
+
+**The images live in the override buffer.** `splat_project`'s TX entry point is at Metal's thirty-one buffer
+bindings (the instanced records already share `splatOverrides` for that reason), so a texture table there was
+not possible. The row grew from two float4 to four (`asfloat` map indices, metres a tile, rotation, sharpness,
+normal strength), and after the rows the buffer holds a header a map and then every level of its chain, one
+float4 a texel. `Engine::commitSplatOverrides` asks the texture store for the files (their colour space,
+their decode), and `usd/texture_rows` -- which gained a `base` -- writes each level from the table, so the host
+touches no texel. An image is read at most 1024 texels on its longer side: three maps are then about 67 MB of
+buffer. The shading samples with its own bilinear taps and mixes two levels.
+
+**The level is the gaussian's, not the camera's.** A gaussian reads the level whose texel is its largest
+sigma in the world; it does not depend on the view, so a map cannot shimmer as the camera moves, and a
+gaussian could not show a finer pattern than itself anyway. The consequence is visible in the gallery: the
+floor's gaussians are centimetres wide, so the tiles' joints come out soft. The detail a map gives is bounded
+by the cloud's density, not by the image.
+
+**Measured.** `athenea_render_tests "[override]"` (M-series, Metal): an albedo map of one colour against the
+same colour as a tint, max 1; a flat normal map against none, max 0; a checker against one colour, 15418
+pixels beyond 2; a prim the row does not name, max 0 (bit for bit). The gallery
+(`scene_snap/calibrated.usda`, 1280x720, the floor with Sponza's `floor_tiles_01`, 1 m a repeat), frame
+medians of `--frames 20`, three runs alternated:
+
+| | run 1 | run 2 | run 3 | median |
+|---|---|---|---|---|
+| no override | 35.82 ms | 37.90 ms | 37.26 ms | 37.26 ms |
+| the floor's three maps | 38.07 ms | 36.81 ms | 36.56 ms | 36.81 ms |
+
+No difference above the run-to-run spread. The first frame with maps is 5.7 to 6.3 s against 1.1 to 8.3 s
+without: three 4096² PNGs read and decoded. The ray traced route (`rt_shade`) lays them on the same way.
+
+Not done: the viewer's panel (the maps are set from `athenea stage` only); a zenith compare against a flat
+mesh carrying the same texture, which would measure the scale and orientation rather than show them; a
+flicker measure with `--drift`; images fixed to the object rather than the world, for a cloud that moves; an
+instanced cloud, which reads no override at all; CUDA and Vulkan runs.

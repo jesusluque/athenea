@@ -546,6 +546,15 @@ float3 relitToward<let kTransfer : int>(uint i, uint slot, float3 position, floa
             surface.materialRoughness = splatOverrideOf(surface.materialRoughness, said.roughness);
             surface.transmission = splatOverrideOf(surface.transmission, said.transmission);
             surface.albedo = splatOverrideColour(surface.albedo, said);
+            // Its maps, by three planes, at the gaussian's own size in the world.
+            if (splatOverrideHasMaps(said)) {
+                const float sigma = max(scale.x, max(scale.y, scale.z)) * length(float3(w0.x, w1.x, w2.x));
+                splatOverrideMaps(splatOverrides, params.overrideCount, said, surface.position, sigma,
+                                  surface.albedo, surface.roughness, surface.normal);
+                if (said.roughnessMap != kSplatOverrideNoMap) {
+                    surface.materialRoughness = surface.roughness;
+                }
+            }
         }
     }
     surface.ior = params.ior;
@@ -1008,6 +1017,15 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
                 surface.materialRoughness = splatOverrideOf(surface.materialRoughness, said.roughness);
                 surface.transmission = splatOverrideOf(surface.transmission, said.transmission);
                 surface.albedo = splatOverrideColour(surface.albedo, said);
+                // Its maps, by three planes, at the gaussian's own size in the world.
+                if (splatOverrideHasMaps(said)) {
+                    const float sigma = max(scale.x, max(scale.y, scale.z)) * length(float3(w0.x, w1.x, w2.x));
+                    splatOverrideMaps(splatOverrides, params.overrideCount, said, surface.position, sigma,
+                                      surface.albedo, surface.roughness, surface.normal);
+                    if (said.roughnessMap != kSplatOverrideNoMap) {
+                        surface.materialRoughness = surface.roughness;
+                    }
+                }
             }
         }
         surface.ior = params.ior;

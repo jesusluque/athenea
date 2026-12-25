@@ -681,10 +681,11 @@ TEST_CASE("a prim's gaussians are measured by their matte id, and said otherwise
     // An id no gaussian of this cloud carries selects nothing.
     CHECK(b->count == 0);
 
-    // The table, two float4 a row as the shader reads it: the id bit-cast
-    // into the first float, then what the frame says over the file.
+    // The table, four float4 a row as the shader reads it: the id bit-cast
+    // into the first float, then what the frame says over the file, and no
+    // maps.
     const auto table = [&](uint32_t id, float metallic, float roughness, std::array<float, 3> tint) {
-        std::array<float, 8> row{};
+        std::array<float, 16> row{};
         std::memcpy(&row[0], &id, sizeof(float));
         row[1] = metallic;
         row[2] = roughness;
@@ -692,6 +693,13 @@ TEST_CASE("a prim's gaussians are measured by their matte id, and said otherwise
         row[4] = tint[0];
         row[5] = tint[1];
         row[6] = tint[2];
+        const uint32_t none = 0xFFFFFFFFU;
+        std::memcpy(&row[8], &none, sizeof(float));
+        std::memcpy(&row[9], &none, sizeof(float));
+        std::memcpy(&row[10], &none, sizeof(float));
+        row[11] = 1.0F;
+        row[13] = 4.0F;
+        row[14] = 1.0F;
         gpu::BufferDesc desc;
         desc.bytes = sizeof(row);
         desc.elementBytes = 16;
@@ -767,6 +775,155 @@ TEST_CASE("a prim's gaussians are measured by their matte id, and said otherwise
                 changed->max, static_cast<unsigned long long>(changed->over2), untouched->max);
     CHECK(changed->over2 > 100);
     CHECK(untouched->max == 0);
+}
+
+// A PRIM SAID TO BE MADE OF AN IMAGE, laid on by three planes.
+//
+// A captured cloud has no texture coordinates, so an override's maps are
+// projected along the world's axes (athenea/common/splat_override.slang),
+// from texels the host put after the rows in the same buffer. Three things
+// are checked, each against the frame that must equal it: an albedo map of
+// one colour is that colour as a tint is; a flat normal map leaves the
+// frame as it was; and a map that varies changes the picture, while a prim
+// the row does not name stays bit for bit.
+TEST_CASE("an override's maps are laid on by three planes, and change only what they say",
+          "[render][gpu][crypto][override]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    auto h = harness(gpu);
+    const uint32_t idA = core::cryptomatteId("/World/Floor");
+    const uint32_t idB = core::cryptomatteId("/World/Wall");
+    CloudBuilder floor = randomCloud(1200, 53, 0.02F, 0.10F);
+    CloudBuilder wall = randomCloud(1200, 71, 0.02F, 0.10F);
+    test::giveCryptoId(floor, idA);
+    test::giveCryptoId(wall, idB);
+    auto cloudA = h->loader.upload(floor.raw, 3);
+    auto cloudB = h->loader.upload(wall.raw, 3);
+    REQUIRE(cloudA);
+    REQUIRE(cloudB);
+
+    constexpr uint32_t kNone = 0xFFFFFFFFU;
+    const auto bits = [](uint32_t v) {
+        float f = 0.0F;
+        std::memcpy(&f, &v, sizeof(float));
+        return f;
+    };
+    // One row, then one header and its texels: `side` x `side`, a single
+    // level, each texel what `texel(x, y)` says.
+    struct Row {
+        uint32_t             albedo = kNone;
+        uint32_t             normal = kNone;
+        std::array<float, 3> tint{1.0F, 1.0F, 1.0F};
+        bool                 replace = true;
+    };
+    const auto table = [&](const Row& r, uint32_t side, auto texel) {
+        std::vector<float> f(4 * 4 + 4, 0.0F);
+        f[0] = bits(idA);
+        f[1] = -1.0F;
+        f[2] = -1.0F;
+        f[3] = -1.0F;
+        f[4] = r.tint[0];
+        f[5] = r.tint[1];
+        f[6] = r.tint[2];
+        f[7] = r.replace ? 1.0F : 0.0F;
+        f[8] = bits(r.albedo);
+        f[9] = bits(kNone);
+        f[10] = bits(r.normal);
+        f[11] = 0.25F;   // a repeat every quarter metre
+        f[12] = 0.0F;
+        f[13] = 4.0F;
+        f[14] = 1.0F;
+        const uint32_t first = 4 + 1;
+        f[16] = bits(first);
+        f[17] = bits(side);
+        f[18] = bits(side);
+        f[19] = bits(1);
+        for (uint32_t y = 0; y < side; ++y) {
+            for (uint32_t x = 0; x < side; ++x) {
+                const std::array<float, 4> t = texel(x, y);
+                f.insert(f.end(), t.begin(), t.end());
+            }
+        }
+        gpu::BufferDesc desc;
+        desc.bytes = f.size() * sizeof(float);
+        desc.elementBytes = 16;
+        desc.label = "splat.overrides.maps.test";
+        auto made = gpu::Buffer::create(*gpu->device, desc, f.data());
+        REQUIRE(made);
+        return std::move(*made);
+    };
+    const std::array<float, 3> grey{0.35F, 0.6F, 0.8F};
+    const auto flat = [&](uint32_t, uint32_t) { return std::array<float, 4>{grey[0], grey[1], grey[2], 1.0F}; };
+    const auto checker = [](uint32_t x, uint32_t y) {
+        const float v = ((x / 4 + y / 4) % 2) == 0 ? 0.9F : 0.05F;
+        return std::array<float, 4>{v, v, v, 1.0F};
+    };
+    const auto flatNormal = [](uint32_t, uint32_t) { return std::array<float, 4>{0.5F, 0.5F, 1.0F, 1.0F}; };
+
+    const gpu::Buffer tinted = table(Row{kNone, kNone, grey, true}, 2, flat);
+    const gpu::Buffer mapped = table(Row{0, kNone, {1.0F, 1.0F, 1.0F}, true}, 8, flat);
+    const gpu::Buffer checkered = table(Row{0, kNone, {1.0F, 1.0F, 1.0F}, true}, 16, checker);
+    // The normal map alone, of a flat normal, and a tint of one multiplied:
+    // nothing the row says may show.
+    const gpu::Buffer bentOnly = table(Row{kNone, 0, {1.0F, 1.0F, 1.0F}, false}, 8, flatNormal);
+
+    auto lights = light::LightTable::create(*gpu->library);
+    if (!lights) FAIL(lights.error().toString());
+    light::Light lamp;
+    lamp.kind = light::LightKind::Sphere;
+    lamp.lightToWorld = aofx::xform::translation({0.5, 1.5, 3.0});
+    lamp.radius = 0.4F;
+    lamp.intensity = 6.0F;
+    lamp.shadow = false;
+    lamp.lightCategory = light::kLightUnlinked;
+    REQUIRE(lights->set(std::span<const light::Light>(&lamp, 1)));
+    render::SplatLights bound;
+    bound.records = &lights->records();
+    bound.count = lights->count();
+
+    render::RenderSettings settings;
+    settings.width = 160;
+    settings.height = 120;
+    const render::Camera camera = render::Camera::lookingAt({0.0, 0.6, 5.0}, {0.0, 0.0, 0.0});
+    const auto sideways = [](double x) {
+        render::Mat4 m = render::Mat4::identity();
+        m.at(0, 3) = x;
+        return m;
+    };
+    const auto draw = [&](const gpu::Buffer* said, const scene::GpuSplats* cloud, render::RenderTargets& out) {
+        std::vector<render::SplatInstance> instances{{cloud, sideways(cloud == &*cloudA ? -1.2 : 1.2)}};
+        instances[0].relight = true;
+        if (said != nullptr) {
+            instances[0].overrides = said;
+            instances[0].overrideCount = 1;
+        }
+        REQUIRE(h->raster.render(camera, instances, settings, out, {}, nullptr, &bound));
+    };
+    const auto compare = [&](const render::RenderTargets& a, const render::RenderTargets& b) {
+        auto diff = render::compareImages(*gpu->library, a.colour, b.colour, settings.width, settings.height);
+        if (!diff) FAIL(diff.error().toString());
+        return *diff;
+    };
+    render::RenderTargets plain, byTint, byMap, byChecker, byBent, wallPlain, wallSaid;
+    draw(nullptr, &*cloudA, plain);
+    draw(&tinted, &*cloudA, byTint);
+    draw(&mapped, &*cloudA, byMap);
+    draw(&checkered, &*cloudA, byChecker);
+    draw(&bentOnly, &*cloudA, byBent);
+    draw(nullptr, &*cloudB, wallPlain);
+    draw(&checkered, &*cloudB, wallSaid);
+
+    const auto mapVsTint = compare(byTint, byMap);
+    const auto bentVsPlain = compare(plain, byBent);
+    const auto checkerChanges = compare(byMap, byChecker);
+    const auto wallStays = compare(wallPlain, wallSaid);
+    std::printf("  one-colour map vs tint: max %u; flat normal map vs none: max %u; "
+                "checker vs one colour: max %u, %llu pixels beyond 2; the other prim: max %u\n",
+                mapVsTint.max, bentVsPlain.max, checkerChanges.max,
+                static_cast<unsigned long long>(checkerChanges.over2), wallStays.max);
+    CHECK(mapVsTint.max <= 1);
+    CHECK(bentVsPlain.max <= 1);
+    CHECK(checkerChanges.over2 > 100);
+    CHECK(wallStays.max == 0);
 }
 
 TEST_CASE("a Cryptomatte names the prims a pixel saw, and by how much they covered it",

@@ -29,6 +29,11 @@ struct RowsParams {
     uint  fromChannel; ///< which channel of the sample the masked write takes
     uint  clear;       ///< 1: lay `fallback` down over the whole pixel first
 
+    uint  base;        ///< the destination's first pixel in `rows`
+    uint  pad0;
+    uint  pad1;
+    uint  pad2;
+
     float4 fallback;   ///< where the texture did not load, or is not there
 };
 
@@ -44,7 +49,7 @@ void textureRows(uint3 tid: SV_DispatchThreadID) {
     if (x >= params.width || y >= params.height) {
         return;
     }
-    const uint at = y * params.stride + x;
+    const uint at = params.base + y * params.stride + x;
     const float2 uv = (float2(float(x), float(y)) + 0.5) / float2(float(params.width), float(params.height));
     // One texel of the destination is one texel's worth of footprint: the mip
     // this picks is the one a renderer would pick at this density.
