@@ -33742,6 +33742,6 @@ px: 57 ms, as before.
 - The grid's 64 cells show as rings on the stem.
 - Backlit the marble stays about 0.63 of Cycles: diffusion is not the walk within a few free paths of the
   surface.
-- No ctest yet (a slab whose reflectance the dipole gives; the energy check).
+- The ctest is the energy check (`mesh2splat_subsurface_energy`, a marble cube under a uniform sky); a slab whose reflectance the dipole gives is not done.
 - A skinned cloud, which would need the solve a frame.
 - A textured `subsurface_color` takes its default.

@@ -28,16 +28,24 @@ The branch `sss-diffusion`, on 0.8.0.
   (`primvars:athenea:splat:subsurfaceIds`, `subsurfaceWeights`), and the
   frame takes a sun's and a lamp's direct diffuse down by that weight,
   since the transfer already brings their light through the medium.
+  Under a sky whose 14-degree patch the dome takes as a sun, side-lit:
+  relMSE 0.323 before, 0.075 after; mean 1.56 of Cycles before, 1.15 after.
 - **The solve gives back no more than the medium's colour**: diffusion does
   not hold where absorption wins, and OpenPBR's ketchup came 10 to 21 times
   too bright in `matx_gate` until the energy was held to what Chiang, Kutz
   and Burley's medium sends back. `matx` bakes without the solve, its
   reference path tracer taking subsurface as diffuse.
-  Under a sky whose 14-degree patch the dome takes as a sun, side-lit:
-  relMSE 0.323 before, 0.075 after; mean 1.56 of Cycles before, 1.15 after.
 - Not done: the grid's rings show on thin stems at 64³; backlit, the marble
   stays at about 0.63 of Cycles; a textured `subsurface_color` takes its
-  default; a decimated cloud drops the table; no ctest of the solve yet.
+  default; a decimated cloud drops the table.
+
+The whole `ctest` on the branch, 26 Dec, **Metal** (Apple M5 Pro): 699 of 701
+pass, 4 of them skipped for a feature or a file the machine has not; the two
+that failed, `matx_gate` and `matx_sampled`, were the ketchup above, and both
+pass after the fix, with the new `mesh2splat_subsurface_energy`. Vulkan and
+CUDA were not run for this version.
+
+No test is known to fail.
 
 ## 0.8.0 — 2026-12-25
 
