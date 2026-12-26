@@ -549,6 +549,24 @@ muestra, sobre el cuerpo y el sheen, y acopla el reflected field igual que el so
 *Referencias:* `docs/decisions.md`: "Step 4: lights that are not the sky"; test de ángulos en `shaders/athenea/test/lobe_open_check.slang`.
 :::
 
+### 4.5.1 Dispersión dentro del cuerpo (subsurface)
+
+Un material que dispersa por dentro (`subsurface` de standard_surface, `subsurface_weight` de OpenPBR) no devuelve la luz donde llega: el mármol, la cera y el jade la llevan unos milímetros y la dejan salir en otro sitio, así que un cuerpo a contraluz brilla y sus sombras se suavizan. El transfer de §4.4 es lineal en la fuente, de modo que la luz que se difunde por el medio puede resolverse una vez, en el bake, sobre los dieciséis armónicos y los tres canales, y guardarse en la mitad indirecta; un frame la multiplica después por el cielo como cualquier otro transfer y no paga nada por ella. El método sigue a VolS-GS [49], reimplementado a partir del artículo.
+
+La caja de la parte se corta en una rejilla de $n^3$ celdas ($n$ = `--subsurface-grid`, 64). Una celda que cubre el disco de una gaussiana es superficie; lo que alcanza el borde de la rejilla sin cruzar ninguna es exterior; el resto, superficie incluida, es el medio. Sus coeficientes salen solo del material, por canal, con la inversión que usa el random walk de Cycles [50]: con $A$ el color de subsurface,
+$$\alpha = 1-e^{A(-5.09406+A(2.61188-4.31805A))},\quad s = 1.9-A+3.5(A-0.8)^2,\quad \sigma_t = \frac{1}{r\,s},\quad \sigma_a=(1-\alpha)\sigma_t,\quad D=\frac{1}{3\sigma_t},$$
+con $r$ el recorrido libre medio (`subsurface_radius` por su escala). El borde es de Robin, $\phi + 2AD\,\partial_n\phi = 0$ con $A=(1+F_{dr})/(1-F_{dr})$ y $F_{dr}$ la reflectancia interna de Groenhuis al índice del material [51]. La fuente de cada celda es la luz que recibieron sus gaussianas de superficie, su transfer con albedo uno (mitad directa más indirecta), corregida de la escalera por el $|n|_1$ medio de sus normales. El balance de la celda,
+$$\big(\sigma_a h^2 + n_{\text{in}}D + n_{\text{out}}G\big)\,\phi - D\!\!\sum_{\text{in}}\!\phi_j = b,\qquad G=\frac{h}{h/2D+2A},$$
+se resuelve por SOR rojo-negro ($\omega=1.9$, 1500 barridos); la exitancia de una celda con caras al exterior es $J=G\phi/h$. Una gaussiana toma $J$ de forma trilineal de las celdas de salida que la rodean, dividida por el color de subsurface (el frame multiplica por su albedo); su parte $w$ de la respuesta difusa pasa a ser eso, y el resto queda como estaba. La devolución se escala por canal para que lo que dan las gaussianas, por su área, sea lo que el solve dejó salir respecto de lo que recibió.
+
+Como un sol que el domo separa (§4.3) llega al cuerpo por su coseno exacto, fuera del transfer, una parte que dispersa lo contaría dos veces. Por eso la nube lleva una tabla del peso $w$ por id de Cryptomatte (`primvars:athenea:splat:subsurfaceIds` y `subsurfaceWeights`), y el frame reduce en $1-w$ el difuso directo de un sol y de una lámpara; su parte a través del medio ya llega por la mitad indirecta.
+
+::: {.nota}
+**Por qué una rejilla y no un dipolo** — Un dipolo (Jensen et al. 2001) da la reflectancia de un semiespacio plano; el tallo de un peón mide unos pocos recorridos libres, y la luz que sale por un lado ha cruzado todo el cuerpo. La rejilla resuelve la forma real, a costa de resolución: a $64^3$ la celda mide $\approx$ 1,5 mm en el peón, y sus anillos se ven en el tallo.
+
+**Medido** — El peón de OpenChessSet en mármol blanco, frente al random walk de Cycles sobre las mallas, en la máscara del mármol: relMSE 0,372 → 0,068 a contraluz y 0,153 → 0,097 con luz lateral; el solve añade 2,3 s a un bake de 120 s en un M5 Pro, y el frame no cambia (49 ms de mediana a 1024²). A contraluz el mármol se queda en torno a 0,7 de Cycles: la difusión no es el random walk a pocos recorridos libres de la superficie.
+:::
+
 ## 4.6 Reflexión
 
 ### 4.6.1 Qué parte de un lobe ve el cielo

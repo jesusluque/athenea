@@ -46,6 +46,9 @@ Esto es lo que el coche de 1280 px con relight aún muestra frente al path trace
 - **Campo de rango uno.** El acoplamiento del reflected field al cielo pone en un reflejo el color de un suelo
   iluminado, no su forma, bajo un cielo iluminado desde un lado; con grado 3 resuelve un horizonte a unos veinte grados
   (correlación 0.56 con grado 3, 0.63 con grado 5, 0.85 con un mapa octaédrico de 32 × 32, en simulación) (§4.12).
+- **Subsurface.** El solve de difusión de §4.5.1 se hace en una rejilla de $64^3$ cuyos anillos se ven en tallos
+  finos; a contraluz un mármol se queda en torno a 0,7 de un random walk; un `subsurface_color` con textura toma su
+  valor por defecto; una nube con esqueleto necesitaría el solve en cada frame.
 - **Luces dentro de la escena.** Se extrae un sol por dome. Las lámparas dentro de una escena se sombrean con bits que
   dicen qué direcciones salen de la escena, no cuáles llegan a la lámpara (§4.12).
 - **Una normal, un footprint.** Una Gaussian tiene una normal y el footprint de una cell; las tiras finas curvadas y

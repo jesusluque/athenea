@@ -168,3 +168,17 @@ Electronic Arts' name is used here only to say where the algorithm comes
 from; it does not endorse this project, and none of EA's or SEED's marks or
 logos are distributed with it.
 
+## What it owes to VolS-GS
+
+VolS-GS ([arXiv 2610.04007](https://arxiv.org/abs/2610.04007)) adds
+subsurface scattering to gaussians by solving the diffusion equation on a
+grid over the object, with the light the surface receives as its source and
+what leaves the boundary handed back to the gaussians. athenea takes that
+idea for its TX bake and reimplements it from the paper, as compute kernels
+(`shaders/athenea/usd/mesh2splat_sss.slang`): the medium comes from the
+material alone, by the inversion Cycles' random walk uses (Chiang, Kutz and
+Burley 2016), the boundary is a Robin one at the material's index, the
+solve is red-black SOR over every harmonic at once, and the hand-back keeps
+the energy the solve let out. Since the transfer is linear in the sky, the
+solve runs once in the bake and a frame pays nothing for it. No code of
+VolS-GS is used.

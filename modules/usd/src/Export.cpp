@@ -340,6 +340,20 @@ Result<void> writeStage(gpu::ShaderLibrary& library, const io::SplatEncoding& e,
                                UsdGeomTokens->constant)
             .Set(VtValue(core::cryptomatteManifest(options.cryptoManifest)));
         splats.GetPrim().ApplyAPI(TfToken("AtheneaSplatCryptomatteAPI"));
+        if (!options.subsurface.empty()) {
+            VtIntArray which(options.subsurface.size());
+            VtFloatArray weight(options.subsurface.size());
+            for (size_t k = 0; k < options.subsurface.size(); ++k) {
+                which[k] = static_cast<int>(options.subsurface[k].first);
+                weight[k] = options.subsurface[k].second;
+            }
+            primvars.CreatePrimvar(TfToken("primvars:athenea:splat:subsurfaceIds"), SdfValueTypeNames->IntArray,
+                                   UsdGeomTokens->constant)
+                .Set(VtValue(which));
+            primvars.CreatePrimvar(TfToken("primvars:athenea:splat:subsurfaceWeights"),
+                                   SdfValueTypeNames->FloatArray, UsdGeomTokens->constant)
+                .Set(VtValue(weight));
+        }
     }
 
     // WHERE ON ITS SOURCE EACH GAUSSIAN STANDS, and that the cloud's order is

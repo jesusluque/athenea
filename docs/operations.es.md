@@ -3558,6 +3558,8 @@ por partes.
 |---|---|---|
 | `primvars:athenea:splat:cryptoObject` | int[] | un id por gaussiana |
 | `primvars:athenea:splat:cryptoManifest` | string | `{"<ruta>":"<ocho dígitos hex>", ...}` |
+| `primvars:athenea:splat:subsurfaceIds` | int[], constante | los ids de los prims cuyo material dispersa por dentro; los escribe `mesh2splat --transfer` cuando `--subsurface-grid` es mayor que 0 |
+| `primvars:athenea:splat:subsurfaceWeights` | float[], constante | el peso de subsurface de cada uno, de 0 a 1: la parte del difuso directo de un sol y de una lámpara que el frame deja fuera, porque el transfer ya la contiene |
 
 **Coordenadas de origen** — en qué punto de su origen está cada gaussiana, las
 escribe `athenea mesh2splat` (sin schema: primvars del campo, vertex salvo los

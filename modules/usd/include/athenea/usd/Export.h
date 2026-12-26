@@ -139,6 +139,10 @@ struct ExportOptions {
     /// written and the schema is not applied.
     std::span<const uint32_t>       cryptoObject;
     std::map<std::string, uint32_t> cryptoManifest;
+    /// (Cryptomatte id, weight) for each prim whose material scatters inside
+    /// (`primvars:athenea:splat:subsurfaceIds` / `subsurfaceWeights`). Needs
+    /// `cryptoObject`; empty writes nothing.
+    std::vector<std::pair<uint32_t, float>> subsurface;
     /// Where on its source each gaussian stands (`primvars:athenea:splat:source*`);
     /// nothing is written where it is null or does not hold every record.
     const SplatSources*             sources = nullptr;

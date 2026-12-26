@@ -182,6 +182,10 @@ struct SplatEntry {
     /// `primvars:athenea:splat:cryptoManifest` carries, path -> id. Empty for a
     /// capture, whose gaussians carry no ids.
     std::map<std::string, uint32_t>     cryptoManifest;
+    /// (Cryptomatte id, subsurface weight) for each prim of the cloud whose
+    /// material scatters inside: what the frame takes the direct cosines of a
+    /// sun and a lamp down by (splat_relight's `subsurface`).
+    std::vector<std::pair<uint32_t, float>> subsurface;
     /// Its level of detail, where it is one of several (ParticleFieldArrays).
     std::string                         lodGroup;
     float                               lodCell = 0.0F;

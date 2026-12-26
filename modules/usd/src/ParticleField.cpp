@@ -507,6 +507,10 @@ void HdAtheneaParticleField::Sync(HdSceneDelegate* delegate, HdRenderParam* rend
         static const TfToken kCryptoObject("athenea:splat:cryptoObject");
         static const TfToken kCryptoManifest("athenea:splat:cryptoManifest");
         arrays.cryptoObject = held(kCryptoObject);
+        static const TfToken kSubsurfaceIds("athenea:splat:subsurfaceIds");
+        static const TfToken kSubsurfaceWeights("athenea:splat:subsurfaceWeights");
+        arrays.subsurfaceIds = held(kSubsurfaceIds);
+        arrays.subsurfaceWeights = held(kSubsurfaceWeights);
         // AtheneaSplatLightingAPI's transfer: what an environment puts on each
         // gaussian, so a cloud can be lit by a sky it was never baked under.
         static const TfToken kTransferDirect("athenea:splat:transferDirect");

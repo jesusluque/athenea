@@ -52,6 +52,9 @@ the Blender and OpenFX integrations. It takes what a stage means from the
 [OpenUSD specification](https://openusd.org/release/spec.html), and the
 mesh-to-Gaussian conversion from Electronic Arts'
 [mesh2splat](https://github.com/electronicarts/mesh2splat).
+The subsurface term of the TX bake follows VolS-GS
+([arXiv 2610.04007](https://arxiv.org/abs/2610.04007)): diffusion solved on a
+grid over the part, with the medium of Chiang, Kutz and Burley's random walk.
 [docs/background.md](docs/background.md) details what it owes to each.
 
 ## A render engine for Blender
@@ -169,7 +172,7 @@ primvars and the commands that make each.
 | By | Kinds |
 |---|---|
 | Shape | 3D gaussians (3DGS); surfels (2DGS: flat discs met by the ray, so they do not swell edge on); hard surfels (a falloff from gaussian to nearly a box); volumetric gaussians (a medium, from `vdb2splat`); fibres (chains of gaussians along linear curves, from `mesh2splat --fibres`) |
-| Light | radiance (spherical harmonics as captured or baked); relit (a PBR material a gaussian, shaded by the stage's lights); **TX** (the light transport path traced once, relit by any sky in real time); emissive (lamps, in groups); shadow catchers |
+| Light | radiance (spherical harmonics as captured or baked); relit (a PBR material a gaussian, shaded by the stage's lights); **TX** (the light transport path traced once, relit by any sky in real time); emissive (lamps, in groups); shadow catchers; **subsurface** (marble, wax, jade: the light that diffuses inside a material, solved once in the TX bake and free at draw time) |
 | Motion | still; skinned (a skeleton, occlusion baked by part); time-sampled; sequences (SPZ pages or `.athv` HEVC video) |
 | Size | whole; levels of detail streamed by chunks (`.athc`, `.athz`); one cloud drawn many times (a `PointInstancer` or native instances of a ParticleField) |
 | Files read | `.ply`, `.splat`, `.spz`, `.sog`, `.asg`, `.athc`, `.athz`, USD `ParticleField3DGaussianSplat`; a neural scene (`.aths`) |

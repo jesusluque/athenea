@@ -125,6 +125,7 @@ void rtShade(uint3 tid: SV_DispatchThreadID) {
                 surface.roughness = splatOverrideOf(surface.roughness, said.roughness);
                 surface.materialRoughness = splatOverrideOf(surface.materialRoughness, said.roughness);
                 surface.transmission = splatOverrideOf(surface.transmission, said.transmission);
+                surface.subsurface = said.subsurface;
                 surface.albedo = splatOverrideColour(surface.albedo, said);
                 // Its maps, by three planes, at the gaussian's own size in the world.
                 if (splatOverrideHasMaps(said)) {

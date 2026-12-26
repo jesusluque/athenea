@@ -33717,10 +33717,19 @@ Cycles (Blender 5.3, random walk, 1024 samples, denoised) on the meshes. Measure
 - **Timings:** the solve on 1.78 M gaussians adds 2.3 s to a 120 s bake. A frame takes 49 ms median with
   the solve and 54-55 ms without; the files are the same size.
 
+**The sun, once.** A sun the dome gives up (`env_sun`) reaches the body by its exact cosine, outside the
+transfer, and on a scattering part it was counted twice: as diffuse, and through the medium by the indirect
+half (`splatIndirectAlong`). With a 14 degree patch taken as a sun, the side came to 1.5 of Cycles. The cloud
+now carries the weight per Cryptomatte id (`primvars:athenea:splat:subsurfaceIds`, `subsurfaceWeights`,
+the mean of a prim's gaussians' weights), the engine folds it into the override rows (the row's last float),
+and the frame takes a sun's and a lamp's direct diffuse down by 1 - w (`transferViewless`, `relitByOne`).
+No value a gaussian more; a frame walks the override table it already walks for picks. Under a sky with a
+14 degree patch taken as a sun, against Cycles on the marble's mask: side-lit, relMSE 0.323 before and
+0.126 after, mean 1.56 of Cycles before and 1.30 after; backlit 0.078 and 0.059. Frame medians at 1024
+px: 57 ms, as before.
+
 **Not done.**
-- A sun the dome gives up (`env_sun`) reaches the body by its exact cosine, outside the transfer. On a
-  scattering part it is then counted twice, as diffuse and inside the subsurface term. With a 14 degree
-  patch taken as a sun, the side came to 1.5 of Cycles. The frame would need the part's subsurface weight.
+- A decimated cloud does not carry the subsurface table yet.
 - The grid's 64 cells show as rings on the stem.
 - Backlit the marble stays about 0.7 of Cycles: diffusion is not the walk within a few free paths of the
   surface.

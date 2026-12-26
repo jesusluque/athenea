@@ -139,6 +139,13 @@ public struct SplatSurface {
     /// whether the reflected field answers the polish's closed part
     /// (`kPolishFieldRoughness`).
     public float  materialRoughness;
+    /// THE SHARE OF ITS DIFFUSE THAT SCATTERS INSIDE (a marble's), from the
+    /// cloud's subsurface table by its Cryptomatte id (splat_override's last
+    /// float). Its transfer already carries the light that came through the
+    /// medium, the sun's and the lamps' included (splatIndirectAlong); the
+    /// direct cosines a frame adds for a sun and a lamp are then this much
+    /// less, or that light is counted twice.
+    public float  subsurface = 0.0;
     /// What the material lets through, and the reason a splat can be
     /// translucent at all. A gaussian cannot refract; what it can do is send
     /// on the light that arrives from **behind** it, which is what glass lit
@@ -1215,7 +1222,7 @@ public void transferViewless<let kCells : int>(SplatSurface s, StructuredBuffer<
     const float3 irradiance = disc.w > 0.0 ? envSun[dome * 2 + 1].rgb : float3(0.0);
     const float cosine = max(dot(s.normal, disc.xyz), 0.0);
     sunShare = disc.w > 0.0 ? splatOpenToward(s, transfer, cellBits, disc.xyz) : 1.0;
-    front += irradiance * (cosine * sunShare * kOverPiSun);
+    front += irradiance * (cosine * sunShare * kOverPiSun) * (1.0 - s.subsurface);
     // WHAT A TX TRANSFER ADDS (docs/decisions.md, task TX): the open
     // directions by the lobe (step 1), and what the closed ones show
     // (step 2) -- the reflected field, scaled to this sky -- and the sun's
@@ -1807,7 +1814,10 @@ public float3 relitByOne(SplatSurface s, float3 wo, __constref LightSample ls, f
     // Under the coat and the sheen, which take their share at the eye and
     // add their own lobes on the lit side.
     const SplatLayers layers = splatLayers(s, max(dot(s.normal, wo), 1.0e-4));
-    const float3 diffuse = layers.under * body * ((1.0 - s.transmission) * front + transmittedWeight(s) * wrapped);
+    // A body that scatters inside gets its share of a lamp through the
+    // transfer (splatLightBounce), not here.
+    const float3 diffuse = layers.under * body *
+                           ((1.0 - s.transmission) * front * (1.0 - s.subsurface) + transmittedWeight(s) * wrapped);
     const float3 specular = layers.under * specularLobe(s, wo, ls.wi) * front * thinWallGain(s) +
                             (coatLobe(s, wo, ls.wi) + layers.belowCoat * sheenLobe(s, wo, ls.wi)) * front;
     return through * (diffuse + specular) * ls.radiance / ls.pdf;

@@ -3439,6 +3439,8 @@ and a weight outside [0, 1] logs `'<prim>': <n> joint weights outside [0, 1]`.
 |---|---|---|
 | `primvars:athenea:splat:cryptoObject` | int[] | one id a gaussian |
 | `primvars:athenea:splat:cryptoManifest` | string | `{"<path>":"<eight hex digits>", ...}` |
+| `primvars:athenea:splat:subsurfaceIds` | int[], constant | the ids of the prims whose material scatters inside; written by `mesh2splat --transfer` when `--subsurface-grid` is above 0 |
+| `primvars:athenea:splat:subsurfaceWeights` | float[], constant | each one's subsurface weight, 0 to 1: the share of a sun's and a lamp's direct diffuse the frame leaves out, since the transfer already holds it |
 
 **Source coordinates** — where on its source each gaussian stands, written by
 `athenea mesh2splat` (no schema: primvars of the field, vertex but the last two).

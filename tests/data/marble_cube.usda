@@ -1,0 +1,49 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+# Copyright (c) 2026 jesus luque.
+# A two-centimetre cube of white marble under a uniform sky (tests/mesh2splat):
+# its transfer is redone by the subsurface solve, which may let out no more
+# light than its surface received.
+def Xform "World"
+{
+    def Mesh "Cube" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 7, 6, 6, 7, 5, 4, 4, 5, 1, 0, 2, 6, 4, 0, 7, 3, 1, 5]
+        point3f[] points = [(-0.01, -0.01, 0.01), (0.01, -0.01, 0.01), (-0.01, 0.01, 0.01), (0.01, 0.01, 0.01),
+                            (-0.01, -0.01, -0.01), (0.01, -0.01, -0.01), (-0.01, 0.01, -0.01), (0.01, 0.01, -0.01)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Marble>
+    }
+    def Scope "Looks"
+    {
+        def Material "Marble"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Marble/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0.8, 0.78, 0.74)
+                float inputs:specular_roughness = 0.3
+                float inputs:specular_IOR = 1.5
+                float inputs:subsurface = 1
+                color3f inputs:subsurface_color = (0.8, 0.78, 0.74)
+                color3f inputs:subsurface_radius = (1, 0.6, 0.35)
+                float inputs:subsurface_scale = 0.003
+                token outputs:out
+            }
+        }
+    }
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+        color3f inputs:color = (1, 1, 1)
+    }
+}

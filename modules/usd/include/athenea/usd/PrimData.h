@@ -103,6 +103,12 @@ struct ParticleFieldArrays {
     /// merge` writes them). Empty for a cloud with no lamps.
     std::vector<std::pair<std::string, pxr::VtValue>> lightLayers;   ///< VtVec3fArray or VtVec3hArray each
     std::string  cryptoManifest;   ///< {"<path>":"<hex8>"} as the primvar holds it
+    /// THE SHARE OF EACH PRIM'S DIFFUSE THAT SCATTERS INSIDE: constant
+    /// `athenea:splat:subsurfaceIds` (Cryptomatte ids, VtIntArray) and
+    /// `athenea:splat:subsurfaceWeights` (VtFloatArray), one pair a prim whose
+    /// material scatters; `athenea mesh2splat --transfer` writes them.
+    pxr::VtValue subsurfaceIds;
+    pxr::VtValue subsurfaceWeights;
     /// A LEVEL OF DETAIL OF A CLOUD THAT MOVES: the same cloud converted at
     /// several cells, each its own prim with its own rig, named alike by
     /// `athenea:lod:group`; `athenea:lod:cell` is this one's cell in its own units,

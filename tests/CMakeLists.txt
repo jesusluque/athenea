@@ -354,6 +354,19 @@ set_tests_properties(mesh2splat_refine_default PROPERTIES
     PASS_REGULAR_EXPRESSION "wrote .*refine_default.usda"
     FAIL_REGULAR_EXPRESSION "refined x"
     LABELS gpe)
+# SUBSURFACE IN THE TRANSFER (mesh2splat_sss): a marble cube's transfer is
+# redone by the diffusion solve. Its log line says what the solve let out of
+# what the surface received, per channel, and the scale the hand-back took to
+# keep that: neither may exceed one, nor the solve lose most of the light.
+add_test(NAME mesh2splat_subsurface_energy
+    COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/marble_cube.usda --transfer --bake-samples 16
+            --bake-extra 0 --no-camera --resolution 64 --subsurface-grid 32 --subsurface-sweeps 600
+            -o ${CMAKE_CURRENT_BINARY_DIR}/marble_cube.usdc)
+set_tests_properties(mesh2splat_subsurface_energy PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "subsurface /World/Looks/Marble: [0-9]+ gaussians.* out of in 0[.][4-9][0-9]* 0[.][4-9][0-9]* 0[.][4-9][0-9]*, hand-back scaled by [0-9.]+ [0-9.]+ [0-9.]+"
+    FAIL_REGULAR_EXPRESSION "out of in [^,]*[1-9][.][0-9]|nan|inf "
+    LABELS gpe)
 # Levels of detail from a camera: each level's cell is the camera's pixel
 # 2^level wide (the resolution says nothing to a camera's cell, so every
 # level used to be the first).

@@ -2769,6 +2769,28 @@ public:
     [[nodiscard]] const std::map<std::string, uint32_t>& cryptoManifest() const noexcept {
         return cryptoManifest_;
     }
+    /// (Cryptomatte id, subsurface weight) for each prim whose gaussians
+    /// scatter inside: the mean of its gaussians' weights, which is its
+    /// material's where one material covers it and the dominant one's share
+    /// where its subsets mix. Bookkeeping over the per-gaussian lists.
+    [[nodiscard]] std::vector<std::pair<uint32_t, float>> subsurfaceTable() const {
+        std::map<uint32_t, std::pair<double, size_t>> sums;
+        if (sssParts_.empty() || sssPartOf_.size() != cryptoIds_.size()) {
+            return {};
+        }
+        for (size_t i = 0; i < cryptoIds_.size(); ++i) {
+            auto& [sum, n] = sums[cryptoIds_[i]];
+            const int32_t part = sssPartOf_[i];
+            sum += part >= 0 ? double(sssParts_[size_t(part)].material->subsurfaceWeight) : 0.0;
+            ++n;
+        }
+        std::vector<std::pair<uint32_t, float>> out;
+        for (const auto& [id, s] : sums) {
+            const float w = float(s.first / double(s.second));
+            if (w > 0.0F) out.emplace_back(id, std::min(w, 1.0F));
+        }
+        return out;
+    }
     /// (joint, weight) four times a gaussian, empty when nothing carries it:
     /// read back for the file, which wants them as an array.
     [[nodiscard]] Result<std::vector<float>> influences() const {
@@ -4522,6 +4544,11 @@ void addMesh2Splat(CLI::App& app) {
                 // inherited it from the prims it read.
                 options.cryptoObject = converter.cryptoIds();
                 options.cryptoManifest = converter.cryptoManifest();
+                // What the frame takes a sun's and a lamp's direct light down
+                // by, for the prims whose transfer the subsurface solve redid.
+                if (o->transfer && o->subsurfaceGrid > 0) {
+                    options.subsurface = converter.subsurfaceTable();
+                }
                 // Where on its source each gaussian stands, which is the order
                 // the cloud is in.
                 auto sources = converter.sources();

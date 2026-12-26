@@ -99,6 +99,10 @@ struct SplatOverride {
     float                sharpness = 4.0F;
     /// Scales the normal map's slopes; 0 flattens it.
     float                normalStrength = 1.0F;
+    /// The share of the prim's diffuse that scatters inside, 0 to 1: its
+    /// transfer already holds that light, so a sun's and a lamp's direct
+    /// cosines are this much less. Filled from the cloud's own table.
+    float                subsurface = 0.0F;
 
     [[nodiscard]] bool hasMaps() const noexcept {
         return !albedoMap.empty() || !roughnessMap.empty() || !normalMap.empty();

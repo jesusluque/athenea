@@ -639,6 +639,22 @@ Result<void> Engine::commitSplatOverrides() {
         rows = splatOverrides_;
         splatOverridesDirty_ = false;
     }
+    // THE CLOUDS' OWN SUBSURFACE TABLES, folded into the same rows: a prim a
+    // pick touched keeps its row and takes the weight; any other gets a row
+    // that overrides nothing else (every value negative, no map).
+    for (const auto& [path, entry] : splats_) {
+        for (const auto& [id, weight] : entry.subsurface) {
+            auto found = std::find_if(rows.begin(), rows.end(),
+                                      [id = id](const render::SplatOverride& row) { return row.id == id; });
+            if (found == rows.end()) {
+                render::SplatOverride row;
+                row.id = id;
+                rows.push_back(row);
+                found = rows.end() - 1;
+            }
+            found->subsurface = weight;
+        }
+    }
     splatOverrideRows_ = static_cast<uint32_t>(rows.size());
     if (rows.empty()) {
         return ok();
@@ -750,7 +766,7 @@ Result<void> Engine::commitSplatOverrides() {
         row[12] = rows[k].rotationDegrees * 0.017453292519943295F;
         row[13] = rows[k].sharpness > 0.0F ? rows[k].sharpness : 4.0F;
         row[14] = rows[k].normalStrength;
-        row[15] = 0.0F;
+        row[15] = rows[k].subsurface;
     }
     for (size_t m = 0; m < maps.size(); ++m) {
         float* header = packed.data() + (size_t(splatOverrideRows_) * kRow + m) * 4;
@@ -1831,6 +1847,22 @@ Result<size_t> Engine::commit() {
         // What this cloud's ids are called, as its primvar holds them: read
         // with the arrays, since a manifest is the cloud's, not a frame's.
         entry.cryptoManifest = core::parseCryptomatteManifest(entry.pending->cryptoManifest);
+        {
+            std::vector<std::pair<uint32_t, float>> scattering;
+            const pxr::VtValue& ids = entry.pending->subsurfaceIds;
+            const pxr::VtValue& weights = entry.pending->subsurfaceWeights;
+            if (ids.IsHolding<pxr::VtIntArray>() && weights.IsHolding<pxr::VtFloatArray>()) {
+                const auto& i = ids.UncheckedGet<pxr::VtIntArray>();
+                const auto& w = weights.UncheckedGet<pxr::VtFloatArray>();
+                for (size_t k = 0; k < std::min(i.size(), w.size()); ++k) {
+                    scattering.emplace_back(static_cast<uint32_t>(i[k]), w[k]);
+                }
+            }
+            if (scattering != entry.subsurface) {
+                entry.subsurface = std::move(scattering);
+                splatOverridesDirty_ = true;   // guard_ is held by commit
+            }
+        }
         // A capture named by its prim, where asked: one id for all of it.
         // The array is that id repeated, bookkeeping as a count is.
         if (cryptoWholeClouds_.load() && entry.pending->cryptoObject.IsEmpty()) {

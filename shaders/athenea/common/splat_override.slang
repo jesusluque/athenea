@@ -76,6 +76,7 @@ public struct SplatOverride {
     public float  rotation;       ///< radians, within each plane
     public float  sharpness;      ///< the exponent on |n| that mixes the planes
     public float  normalStrength;
+    public float  subsurface;     ///< the share of the diffuse that scatters inside (the cloud's table)
 };
 
 public SplatOverride splatOverrideNone() {
@@ -93,6 +94,7 @@ public SplatOverride splatOverrideNone() {
     o.rotation = 0.0;
     o.sharpness = 4.0;
     o.normalStrength = 1.0;
+    o.subsurface = 0.0;
     return o;
 }
 
@@ -121,6 +123,7 @@ public SplatOverride splatOverrideFor(StructuredBuffer<float4> rows, uint count,
         o.rotation = lay.x;
         o.sharpness = lay.y > 0.0 ? lay.y : 4.0;
         o.normalStrength = lay.z;
+        o.subsurface = saturate(lay.w);
         o.found = true;
         return o;
     }
