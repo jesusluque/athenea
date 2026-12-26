@@ -86,6 +86,17 @@ struct StageMaterial {
     /// A sheet, not a solid (OpenPBR's `geometry_thin_walled`): what it
     /// transmits leaves along the direction it came in.
     bool                   thinWalled = false;
+    /// SUBSURFACE (standard_surface's `subsurface`, OpenPBR's
+    /// `subsurface_weight`): how much of the diffuse base scatters inside,
+    /// the colour that comes back out (the multiple-scattering albedo), and
+    /// how far light travels inside per channel, in the stage's units --
+    /// `subsurface_radius` times `subsurface_scale` (OpenPBR: its scalar
+    /// `subsurface_radius` times `subsurface_radius_scale`). Read for the
+    /// transfer's diffusion solve (mesh2splat --transfer); the renderers
+    /// still shade it as a diffuse lobe.
+    float                  subsurfaceWeight = 0.0F;
+    std::array<float, 3>   subsurfaceColour{0.8F, 0.8F, 0.8F};
+    std::array<float, 3>   subsurfaceRadius{1.0F, 1.0F, 1.0F};
     /// ITS METAL IS A SCHLICK, not a conductor: OpenPBR's (MaterialX's
     /// `generalized_schlick_bsdf`, the base colour head on and the specular
     /// colour at 82 degrees) and glTF's. standard_surface's and

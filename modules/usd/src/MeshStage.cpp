@@ -474,6 +474,24 @@ void warnOnce(const std::string& material, const std::string& topic, std::format
     } else {
         takeFloat(read(gltf ? "ior" : openPbr ? "specular_ior" : "specular_IOR"), out.ior);
         out.schlickMetal = openPbr || gltf;
+        if (!gltf) {
+            // SUBSURFACE: what the transfer's diffusion solve needs; a
+            // connected colour keeps the default and the base colour's mean
+            // stands in for it where the solve runs.
+            takeFloat(read(openPbr ? "subsurface_weight" : "subsurface"), out.subsurfaceWeight);
+            takeColour(read("subsurface_color"), out.subsurfaceColour);
+            float scale = 1.0F;
+            if (openPbr) {
+                float radius = 1.0F;
+                takeFloat(read("subsurface_radius"), radius);
+                takeColour(read("subsurface_radius_scale"), out.subsurfaceRadius);
+                for (float& r : out.subsurfaceRadius) r *= radius;
+            } else {
+                takeColour(read("subsurface_radius"), out.subsurfaceRadius);
+                takeFloat(read("subsurface_scale"), scale);
+                for (float& r : out.subsurfaceRadius) r *= scale;
+            }
+        }
         if (openPbr) {
             const Resolved thin = read("geometry_thin_walled");
             if (thin.hasValue && thin.value.IsHolding<bool>()) {

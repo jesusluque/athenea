@@ -33671,3 +33671,59 @@ Not done: the viewer's panel (the maps are set from `athenea stage` only); a zen
 mesh carrying the same texture, which would measure the scale and orientation rather than show them; a
 flicker measure with `--drift`; images fixed to the object rather than the world, for a cloud that moves; an
 instanced cloud, which reads no override at all; CUDA and Vulkan runs.
+
+## Marble scatters inside the transfer, by diffusion on a grid (26 Dec)
+
+Research proposal 119, after VolS-GS (arXiv 2610.04007), reimplemented from the paper. A part whose material
+scatters inside -- standard_surface's `subsurface`, OpenPBR's `subsurface_weight`, above 0 -- has its TX
+transfer redone after the bake (`mesh2splat_sss.slang`, `Converter::subsurfaceTransfer`):
+
+- **The light in** is each gaussian's own transfer, direct half plus indirect half: at albedo one that is
+  the radiance a unit of each sky harmonic gives it, occlusion included.
+- **The grid** is `--subsurface-grid` cells a side (64) over the part's box. The cells a gaussian's disc
+  covers are surface; what the grid's edge reaches without crossing one is outside; the rest, the surface
+  included, is the medium.
+- **The medium**, per channel, from the material alone: Chiang, Kutz and Burley's inversion of
+  `subsurface_color` (the one Cycles' random walk takes), the mean free path `subsurface_radius` times its
+  scale, isotropic; D = 1/(3 sigma_t), a Robin boundary at the material's index.
+- **The solve** is red-black SOR, all sixteen harmonics and three channels at once; it is linear, so a frame
+  takes the same product as before. The share `subsurface` of the gaussian's diffuse answer is replaced by
+  what leaves the surface beside it, divided by `subsurface_color` (the frame multiplies by its albedo), in
+  the indirect half, since the direct half is grey. No value a gaussian more, nothing a frame more.
+- **The hand-back keeps the energy.** The staircase of cells that show faces outside and the gaussians that
+  read them do not count area alike. Handed back as it was, the light that left came to 1.24 of what the
+  solve let out. What the gaussians give, by their share of the surface, is scaled to the solve's own out
+  over in times what they received (`sssBalance`). That scale came to 0.80 on the pawn.
+
+Two faults found on the way. The order by source (`orderBySource`) lays the cloud out again after the
+conversion, so a part's gaussians are a list a gaussian long carried with the others, not runs. A
+gaussian's centre alone left gaps the outside flooded in through; the medium was a shell a cell thick.
+
+**Measured** (M5 Pro, release). The OpenChessSet pawn, its body a white marble: standard_surface base and
+subsurface colour (0.8, 0.78, 0.74), radius (1, 0.6, 0.35) x 0.003 m, roughness 0.3, under a dark sky with
+one soft patch (24 degrees sigma, no sun taken out) behind it and beside it. 1024 px. The reference is
+Cycles (Blender 5.3, random walk, 1024 samples, denoised) on the meshes. Measured on the marble's mask:
+
+| | relMSE backlit | p99 backlit | relMSE side | p99 side |
+|---|---|---|---|---|
+| athenea's path tracer against Cycles without subsurface (the scene is the same) | 0.046 | 56.6 | 0.006 | 25.5 |
+| TX cloud without the solve, against Cycles with subsurface | 0.372 | 191.3 | 0.153 | 131.9 |
+| TX cloud with the solve, against Cycles with subsurface | 0.068 | 93.1 | 0.097 | 56.0 |
+
+- **Means against Cycles':** backlit 0.39-0.60 without the solve, 0.68-0.71 with it; side 0.95-0.99
+  without, 1.12-1.18 with.
+- **Under a uniform sky** the solve gives 1.17, 1.13, 1.05 of the cloud without it, the solve's out over in
+  divided by the colour: 0.933/0.8, 0.879/0.78, 0.778/0.74.
+- **Timings:** the solve on 1.78 M gaussians adds 2.3 s to a 120 s bake. A frame takes 49 ms median with
+  the solve and 54-55 ms without; the files are the same size.
+
+**Not done.**
+- A sun the dome gives up (`env_sun`) reaches the body by its exact cosine, outside the transfer. On a
+  scattering part it is then counted twice, as diffuse and inside the subsurface term. With a 14 degree
+  patch taken as a sun, the side came to 1.5 of Cycles. The frame would need the part's subsurface weight.
+- The grid's 64 cells show as rings on the stem.
+- Backlit the marble stays about 0.7 of Cycles: diffusion is not the walk within a few free paths of the
+  surface.
+- No ctest yet (a slab whose reflectance the dipole gives; the energy check).
+- A skinned cloud, which would need the solve a frame.
+- A textured `subsurface_color` takes its default.

@@ -247,6 +247,10 @@ struct Options {
     /// Gaussians a slice of the transfer's bake (Converter::transfer); 0
     /// chooses by memory.
     uint32_t                 transferSlice = 0;
+    /// --subsurface-grid / --subsurface-sweeps: the diffusion solve of a
+    /// material that scatters inside (0: none).
+    uint32_t                 subsurfaceGrid = 64;
+    uint32_t                 subsurfaceSweeps = 1500;
     /// --validate DIR (Mesh2SplatValidate.h) and what it is measured with.
     std::string              validate;
     std::string              validateCamera;
@@ -383,6 +387,14 @@ public:
         ATHENEA_TRY(make("athenea/usd/mesh2splat_span", "m2sRaySpan", raySpan_));
         ATHENEA_TRY(make("athenea/usd/mesh2splat_bake", "m2sBakeInto", bakeInto_));
         ATHENEA_TRY(make("athenea/usd/mesh2splat_bake", "m2sTransferInto", transferInto_));
+        for (auto& [entry, into] : std::initializer_list<std::pair<const char*, gpu::ComputeKernel*>>{
+                 {"sssZero", &sss_.zero}, {"sssBoxInit", &sss_.boxInit}, {"sssBox", &sss_.box},
+                 {"sssFrame", &sss_.frame}, {"sssInject", &sss_.inject}, {"sssSeed", &sss_.seed},
+                 {"sssFlood", &sss_.flood}, {"sssRhs", &sss_.rhs}, {"sssSweep", &sss_.sweep},
+                 {"sssResidual", &sss_.residual}, {"sssOut", &sss_.out},
+                 {"sssExit", &sss_.exit}, {"sssBalance", &sss_.balance}}) {
+            ATHENEA_TRY(make("athenea/usd/mesh2splat_sss", entry, *into));
+        }
         ATHENEA_TRY(make("athenea/usd/transfer_zonal_io", "zonalPoseRays", zonalPoseRays_));
         ATHENEA_TRY(make("athenea/usd/transfer_zonal_io", "zonalPack", zonalPack_));
         ATHENEA_TRY(make("athenea/usd/transfer_zonal_io", "zonalUnpack", zonalUnpack_));
@@ -1845,6 +1857,18 @@ public:
                 // it -- this run is one mesh -- so the ancestry a matte needs
                 // is inherited here and nowhere else (AtheneaSplatCryptomatteAPI).
                 cryptoIds_.insert(cryptoIds_.end(), out->written, meshCrypto);
+                // A MATERIAL THAT SCATTERS INSIDE: its gaussians, for the
+                // transfer's diffusion solve (subsurfaceTransfer).
+                // A list a gaussian long like the others, so that the
+                // order by source (orderBySource) carries it along.
+                int32_t sssIndex = -1;
+                if (material.subsurfaceWeight > 0.0F) {
+                    const auto found = std::find_if(sssParts_.begin(), sssParts_.end(),
+                                                    [&](const SssPart& p) { return p.material == &material; });
+                    sssIndex = static_cast<int32_t>(found - sssParts_.begin());
+                    if (found == sssParts_.end()) sssParts_.push_back(SssPart{&material});
+                }
+                sssPartOf_.insert(sssPartOf_.end(), out->written, sssIndex);
                 // And whether it is a sheet: a thin wall's transmission is
                 // its gaussians' own transparency (see `glassOpacity`).
                 thinWalled_.insert(thinWalled_.end(), out->written,
@@ -2514,6 +2538,7 @@ private:
         ATHENEA_TRY(listed(closedOf_));
         ATHENEA_TRY(listed(schlickMetal_));
         ATHENEA_TRY(listed(materialRoughness_));
+        ATHENEA_TRY(listed(sssPartOf_));
         return ok();
     }
 
@@ -2601,6 +2626,7 @@ public:
     /// before the bake traces it, and what the file keeps is `zonalOut` --
     /// ten floats a gaussian -- and the bits in each gaussian's frame, in
     /// place of `direct` and `bounced`.
+    [[nodiscard]] Result<void> subsurfaceTransfer(usd::TransferArrays& out, uint32_t coefficients);
     [[nodiscard]] Result<void> transfer(const std::string& stage, double time, uint32_t samples,
                                         uint32_t bounces, bool indirect, uint32_t cells, uint32_t degree,
                                         aofx::Effect* filter, const ZonalTransfer* zonal,
@@ -2772,6 +2798,16 @@ private:
     gpu::ComputeKernel                       gather_, noInfluence_, recordChunks_, raySpan_, bakeInto_,
                                              transferInto_, subsetFlags_, subsetScatter_;
     gpu::ComputeKernel                       zonalPoseRays_, zonalPack_, zonalUnpack_;
+    /// The subsurface solve's kernels (mesh2splat_sss) and, by material,
+    /// the runs of gaussians whose material scatters inside.
+    struct SssKernels {
+        gpu::ComputeKernel zero, boxInit, box, frame, inject, seed, flood, rhs, sweep, residual, out, exit, balance;
+    } sss_;
+    struct SssPart {
+        const usd::StageMaterial* material = nullptr;
+    };
+    std::vector<SssPart>                     sssParts_;
+    std::vector<int32_t>                     sssPartOf_;   ///< a gaussian: its index in sssParts_, or -1
     gpu::ComputeKernel                       sourceKey_, permute_;
     gpu::PrefixSum                           prefix_;
     gpu::RadixSort                           sort_;
@@ -3352,6 +3388,209 @@ Result<void> Converter::transfer(const std::string& stage, double time, uint32_t
         out.shadowWords = 2;
         return fitZonal(*zonal, frames, *directs, *bits, out.zonal, out.shadowBits);
     }
+    if (!sssParts_.empty()) {
+        if (!indirect) {
+            cli::err("mesh2splat: a material scatters inside, but without the indirect half the transfer "
+                     "has nowhere to keep its colour; no subsurface\n");
+        } else if (options_->subsurfaceGrid > 0) {
+            ATHENEA_TRY(subsurfaceTransfer(out, coefficients));
+        }
+    }
+    return ok();
+}
+
+/// SUBSURFACE BY DIFFUSION ON A GRID (mesh2splat_sss.slang): each part whose
+/// material scatters inside has its transfer redone from the light its
+/// gaussians received. The host gathers and scatters the part's arrays and
+/// reads back counters; every number is the kernels'.
+Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t coefficients) {
+    gpu::Device& device = library_->device();
+    const uint32_t grid = std::clamp(options_->subsurfaceGrid, 8u, 256u);
+    const uint32_t cellCount = grid * grid * grid;
+    const uint32_t k3 = coefficients * 3;
+    const auto buffer = [&](uint64_t words, const char* label, const void* data = nullptr) {
+        gpu::BufferDesc desc;
+        desc.bytes = std::max<uint64_t>(words, 1) * 4;
+        desc.elementBytes = 4;
+        desc.label = label;
+        return gpu::Buffer::create(device, desc, data);
+    };
+    for (size_t partIndex = 0; partIndex < sssParts_.size(); ++partIndex) {
+        const auto started = std::chrono::steady_clock::now();
+        const usd::StageMaterial& m = *sssParts_[partIndex].material;
+        const std::string& path = m.path;
+        std::vector<uint32_t> ids;
+        for (size_t i = 0; i < sssPartOf_.size() && i < count_; ++i) {
+            if (sssPartOf_[i] == static_cast<int32_t>(partIndex)) ids.push_back(static_cast<uint32_t>(i));
+        }
+        if (ids.empty()) continue;
+        const uint32_t n = static_cast<uint32_t>(ids.size());
+        std::vector<float> direct(size_t{n} * coefficients);
+        std::vector<float> bounced(size_t{n} * k3);
+        for (uint32_t i = 0; i < n; ++i) {
+            std::copy_n(out.direct.data() + size_t{ids[i]} * coefficients, coefficients,
+                        direct.data() + size_t{i} * coefficients);
+            std::copy_n(out.bounced.data() + size_t{ids[i]} * k3, k3, bounced.data() + size_t{i} * k3);
+        }
+        auto idsB = buffer(n, "sss.ids", ids.data());
+        auto directB = buffer(direct.size(), "sss.direct", direct.data());
+        auto bouncedB = buffer(bounced.size(), "sss.bounced", bounced.data());
+        auto boxB = buffer(6, "sss.box");
+        auto frameB = buffer(4, "sss.frame");
+        auto stateB = buffer(cellCount, "sss.state");
+        auto sourceB = buffer(uint64_t{cellCount} * k3, "sss.source");
+        auto hitsB = buffer(cellCount, "sss.hits");
+        auto slantB = buffer(cellCount, "sss.slant");
+        auto rhsB = buffer(uint64_t{cellCount} * k3, "sss.rhs");
+        auto fluenceB = buffer(uint64_t{cellCount} * k3, "sss.fluence");
+        auto countersB = buffer(4, "sss.counters");
+        const uint32_t groups = (std::max(n, cellCount) + 63) / 64;
+        auto partialB = buffer(uint64_t{groups} * 6, "sss.partial");
+        auto sumsB = buffer(16, "sss.sums");
+        if (!idsB || !directB || !bouncedB || !boxB || !frameB || !stateB || !sourceB || !hitsB || !slantB || !rhsB ||
+            !fluenceB || !countersB || !partialB || !sumsB) {
+            return Error(ErrorCode::OutOfMemory, "mesh2splat: cannot allocate the subsurface grid");
+        }
+        // THE MEDIUM, per channel: Chiang, Kutz and Burley's inversion of the
+        // colour that comes back out (Cycles' random walk), isotropic.
+        float sigmaA[4] = {0, 0, 0, 0}, diffusion[4] = {1, 1, 1, 1}, colour[4] = {1, 1, 1, 1};
+        for (int c = 0; c < 3; ++c) {
+            const float a = std::clamp(m.subsurfaceColour[c], 0.001F, 0.999F);
+            const float alpha = 1.0F - std::exp(a * (-5.09406F + a * (2.61188F - a * 4.31805F)));
+            const float s = 1.9F - a + 3.5F * (a - 0.8F) * (a - 0.8F);
+            const float sigmaT = 1.0F / std::max(m.subsurfaceRadius[c] * s, 1e-9F);
+            sigmaA[c] = (1.0F - alpha) * sigmaT;
+            diffusion[c] = 1.0F / (3.0F * sigmaT);
+            colour[c] = a;
+        }
+        const float eta = std::max(m.ior, 1.01F);
+        const float fdr = -1.440F / (eta * eta) + 0.710F / eta + 0.668F + 0.0636F * eta;
+        const float boundary = (1.0F + fdr) / (1.0F - fdr);
+        const auto params = [&](rhi::ShaderCursor cursor, uint32_t parity = 0, uint32_t zeroCount = 0,
+                                uint32_t phase = 0, uint32_t partials = 0) {
+            cursor["partial"].setBinding(partialB->rhi());
+            cursor["sums"].setBinding(sumsB->rhi());
+            cursor["sss"]["phase"].setData(phase);
+            cursor["sss"]["partials"].setData(partials);
+            cursor["records"].setBinding(records_.rhi());
+            cursor["ids"].setBinding(idsB->rhi());
+            cursor["direct"].setBinding(directB->rhi());
+            cursor["bounced"].setBinding(bouncedB->rhi());
+            cursor["box"].setBinding(boxB->rhi());
+            cursor["frame"].setBinding(frameB->rhi());
+            cursor["state"].setBinding(stateB->rhi());
+            cursor["source"].setBinding(sourceB->rhi());
+            cursor["hits"].setBinding(hitsB->rhi());
+            cursor["slant"].setBinding(slantB->rhi());
+            cursor["rhs"].setBinding(rhsB->rhi());
+            cursor["fluence"].setBinding(fluenceB->rhi());
+            cursor["counters"].setBinding(countersB->rhi());
+            cursor["sss"]["count"].setData(n);
+            cursor["sss"]["perRecord"].setData(recordFloats());
+            cursor["sss"]["coefficients"].setData(coefficients);
+            cursor["sss"]["grid"].setData(grid);
+            cursor["sss"]["sigmaA"].setData(sigmaA, sizeof(sigmaA));
+            cursor["sss"]["diffusion"].setData(diffusion, sizeof(diffusion));
+            cursor["sss"]["colour"].setData(colour, sizeof(colour));
+            cursor["sss"]["weight"].setData(std::clamp(m.subsurfaceWeight, 0.0F, 1.0F));
+            cursor["sss"]["boundary"].setData(boundary);
+            cursor["sss"]["omega"].setData(1.9F);
+            cursor["sss"]["parity"].setData(parity);
+            cursor["sss"]["zeroCount"].setData(zeroCount);
+        };
+        const auto zero = [&](gpu::CommandBatch& batch, gpu::Buffer& target, uint32_t words) {
+            sss_.zero.dispatch(batch, {words, 1, 1}, [&](rhi::ShaderCursor cursor) {
+                params(cursor, 0, words);
+                cursor["zeroed"].setBinding(target.rhi());
+            });
+        };
+        {
+            gpu::CommandBatch batch(device);
+            zero(batch, *stateB, cellCount);
+            zero(batch, *sourceB, cellCount * k3);
+            zero(batch, *hitsB, cellCount);
+            zero(batch, *slantB, cellCount);
+            zero(batch, *fluenceB, cellCount * k3);
+            zero(batch, *countersB, 4);
+            sss_.boxInit.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            sss_.box.dispatch(batch, {n, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            sss_.frame.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            sss_.inject.dispatch(batch, {n, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            sss_.seed.dispatch(batch, {cellCount, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            ATHENEA_TRY(batch.submit(true));
+        }
+        // OUTSIDE spreads until a pass changes nothing (sixteen passes a read).
+        uint32_t floods = 0;
+        for (;;) {
+            gpu::CommandBatch batch(device);
+            zero(batch, *countersB, 4);
+            for (int pass = 0; pass < 16; ++pass) {
+                sss_.flood.dispatch(batch, {cellCount, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            }
+            ATHENEA_TRY(batch.submit(true));
+            floods += 16;
+            uint32_t changed = 0;
+            ATHENEA_TRY(countersB->read(device, 0, sizeof(changed), &changed));
+            if (changed == 0 || floods > 4 * grid) break;
+        }
+        {
+            gpu::CommandBatch batch(device);
+            sss_.rhs.dispatch(batch, {cellCount * k3, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            ATHENEA_TRY(batch.submit(true));
+        }
+        const uint32_t sweeps = options_->subsurfaceSweeps;
+        for (uint32_t done = 0; done < sweeps; done += 50) {
+            gpu::CommandBatch batch(device);
+            for (uint32_t s = 0; s < 50 && done + s < sweeps; ++s) {
+                for (uint32_t parity = 0; parity < 2; ++parity) {
+                    sss_.sweep.dispatch(batch, {cellCount * k3, 1, 1},
+                                        [&](rhi::ShaderCursor c) { params(c, parity); });
+                }
+            }
+            ATHENEA_TRY(batch.submit(true));
+        }
+        {
+            gpu::CommandBatch batch(device);
+            zero(batch, *countersB, 4);
+            sss_.residual.dispatch(batch, {cellCount * k3, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            // The hand-back scaled to keep the energy (sssBalance).
+            const uint32_t gaussianGroups = (n + 63) / 64;
+            const uint32_t cellGroups = (cellCount + 63) / 64;
+            sss_.out.dispatch(batch, {gaussianGroups * 64, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 0, 0); });
+            sss_.balance.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 0, 0, gaussianGroups); });
+            sss_.exit.dispatch(batch, {cellGroups * 64, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+            sss_.balance.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 6, 0, cellGroups); });
+            sss_.out.dispatch(batch, {n, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 0, 1); });
+            ATHENEA_TRY(batch.submit(true));
+        }
+        uint32_t counts[4] = {0, 0, 0, 0};
+        ATHENEA_TRY(countersB->read(device, 0, sizeof(counts), counts));
+        float cell[4] = {0, 0, 0, 0};
+        ATHENEA_TRY(frameB->read(device, 0, sizeof(cell), cell));
+        float balance[16] = {};
+        ATHENEA_TRY(sumsB->read(device, 0, sizeof(balance), balance));
+        ATHENEA_TRY(directB->read(device, 0, direct.size() * sizeof(float), direct.data()));
+        ATHENEA_TRY(bouncedB->read(device, 0, bounced.size() * sizeof(float), bounced.data()));
+        for (uint32_t i = 0; i < n; ++i) {
+            std::copy_n(direct.data() + size_t{i} * coefficients, coefficients,
+                        out.direct.data() + size_t{ids[i]} * coefficients);
+            std::copy_n(bounced.data() + size_t{i} * k3, k3, out.bounced.data() + size_t{ids[i]} * k3);
+        }
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        cli::out("mesh2splat: subsurface %s: %u gaussians, grid %u (cell %.4g), mean free path %.4g %.4g %.4g, "
+                 "%u flood passes, %u sweeps, residual %.3g of the source, out of in %.3f %.3f %.3f, hand-back "
+                 "scaled by %.3f %.3f %.3f, %.0f ms\n",
+                 path.c_str(), n, grid, static_cast<double>(cell[3]),
+                 static_cast<double>(m.subsurfaceRadius[0]), static_cast<double>(m.subsurfaceRadius[1]),
+                 static_cast<double>(m.subsurfaceRadius[2]), floods, sweeps,
+                 counts[2] > 0 ? static_cast<double>(counts[1]) / static_cast<double>(counts[2]) : 0.0,
+                 static_cast<double>(balance[6] != 0 ? balance[9] / balance[6] : 0),
+                 static_cast<double>(balance[7] != 0 ? balance[10] / balance[7] : 0),
+                 static_cast<double>(balance[8] != 0 ? balance[11] / balance[8] : 0),
+                 static_cast<double>(balance[12]), static_cast<double>(balance[13]),
+                 static_cast<double>(balance[14]), ms);
+    }
     return ok();
 }
 
@@ -3713,6 +3952,11 @@ void addMesh2Splat(CLI::App& app) {
     cmd->add_option("--transfer-slice", o->transferSlice,
                     "--transfer: gaussians baked at a time (0: as memory allows; a million where the bounced "
                     "halves are filtered)");
+    cmd->add_option("--subsurface-grid", o->subsurfaceGrid,
+                    "--transfer: cells a side of the grid a part whose material scatters inside (subsurface) is "
+                    "diffused on; 0 leaves its transfer a diffuse one");
+    cmd->add_option("--subsurface-sweeps", o->subsurfaceSweeps,
+                    "--transfer: red-black sweeps of the subsurface solve");
     cmd->add_option("--specular-filter", o->specularFilter,
                     "how much the turn of the surface under a gaussian widens its roughness and its coat's, "
                     "so a reflection off a curved strip is the mean over the gaussian rather than a bead as "
