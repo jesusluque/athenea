@@ -6,6 +6,29 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
+## 0.8.2 — 2026-12-26
+
+The branch `sss-viewless`, on 0.8.1.
+
+- **A sun is counted once on a scattering part, in the raster too**: 0.8.1
+  took a sun's direct diffuse down by the part's subsurface weight where a
+  frame shades a splat, but the raster keeps the transfer's view-independent
+  terms a splat each (`splatTransferViewless`) and reads them in place of
+  that shading, and the pass that keeps them did not read the subsurface
+  table. Under a kept sky the weight came to 0 and the sun was counted twice
+  still. The pass now reads the table, and the kept terms are worked out
+  again when the override rows change. The OpenChessSet marble pawn against
+  Cycles, side-lit under a 14-degree sun: mean 1.15 of Cycles in 0.8.1, 0.97
+  now; relMSE 0.075 and 0.041 (under a 24-degree sun 0.055 and 0.049).
+  Backlit is unchanged, since the sun does not reach the faces seen. The
+  0.8.1 figures above for this item (relMSE 0.323 before, 0.075 after) were
+  measured with this fault in place. Frame median at 1024²: 53.9 ms in
+  0.8.1, 53.2 ms now (M5 Pro).
+- **A test of it**: `stage_subsurface_sun_once` draws the marble cube of
+  `mesh2splat_subsurface_energy` under a sky with a 5-degree sun, with its
+  table and with the table's weight made 0, and wants the first under 0.95 of
+  the second.
+
 ## 0.8.1 — 2026-12-26
 
 The branch `sss-diffusion`, on 0.8.0.

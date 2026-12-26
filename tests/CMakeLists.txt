@@ -367,6 +367,16 @@ set_tests_properties(mesh2splat_subsurface_energy PROPERTIES
     PASS_REGULAR_EXPRESSION "subsurface /World/Looks/Marble: [0-9]+ gaussians.* out of in 0[.][4-9][0-9]* 0[.][4-9][0-9]* 0[.][4-9][0-9]*, hand-back scaled by [0-9.]+ [0-9.]+ [0-9.]+"
     FAIL_REGULAR_EXPRESSION "out of in [^,]*[1-9][.][0-9]|nan|inf "
     LABELS gpe)
+# The same cube under a sun, with its subsurface table and with it emptied:
+# the raster's kept terms take the sun down by the table's weight too.
+add_test(NAME stage_subsurface_sun_once
+    COMMAND ${CMAKE_COMMAND} -DATHENEA=$<TARGET_FILE:athenea> -DCLOUD=${CMAKE_CURRENT_BINARY_DIR}/marble_cube.usdc
+            -DSKY=${CMAKE_CURRENT_SOURCE_DIR}/data/sun_sky.exr -DOUT=${CMAKE_CURRENT_BINARY_DIR}/subsurface_sun
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckSubsurfaceSun.cmake)
+set_tests_properties(stage_subsurface_sun_once PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    DEPENDS mesh2splat_subsurface_energy
+    LABELS gpe)
 # Levels of detail from a camera: each level's cell is the camera's pixel
 # 2^level wide (the resolution says nothing to a camera's cell, so every
 # level used to be the first).

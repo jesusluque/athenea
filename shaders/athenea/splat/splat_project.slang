@@ -1446,6 +1446,16 @@ void splatTransferViewless(uint3 tid: SV_DispatchThreadID) {
     if (s.lit) {
         return;
     }
+    // A part that scatters inside takes its sun through the transfer, so
+    // the kept front is taken down by its weight here too, as relitToward
+    // takes it where nothing is kept (the cloud's subsurface table, folded
+    // into the override rows).
+    if (params.overrideCount != 0) {
+        const SplatOverride said = splatOverrideFor(splatOverrides, params.overrideCount, cloudCrypto[p]);
+        if (said.found) {
+            s.subsurface = said.subsurface;
+        }
+    }
     float3 front;
     float3 coupling;
     float  sunShare;

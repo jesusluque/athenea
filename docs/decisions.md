@@ -33737,8 +33737,23 @@ No value a gaussian more; a frame walks the override table it already walks for 
 0.075 after (held to the colour), mean 1.56 of Cycles before and 1.15 after; backlit 0.078 and 0.064. Frame medians at 1024
 px: 57 ms, as before.
 
+**The sun, once, where the terms are kept (0.8.2).** Those figures were taken with a fault: the raster keeps a
+splat's view-independent transfer terms from when the sky and the lights last changed
+(`splatTransferViewless`), and a frame reads the kept front in place of `transferViewless`; the pass that keeps
+them built its surface with `subsurface` 0 and never read the override rows. With a kept sky the weight did
+nothing, and a frame with the table emptied came out the same to the fourth digit (mask mean 0.3602 both). It
+was found porting the weight to the Unreal plugin, whose frame with the table came 18 % under athenea's. The pass
+now reads the row for the gaussian's Cryptomatte id, and the cache's key takes the override rows (their buffer
+and count), so a changed table works the terms out again. Against Cycles on the marble's mask, side-lit under
+the 14 degree sun: relMSE 0.075 to 0.041, mean 1.15 to 0.97; under the 24 degree patch 0.055 to 0.049, mean
+1.03 to 0.96; backlit unchanged (0.085, 0.064). The lit half with the table emptied is 0.589, with it 0.480,
+Cycles 0.510; the Unreal plugin with the table gives 0.392 against athenea's 0.394 on its own mask. Frame
+median at 1024 px 53.9 ms before, 53.2 ms after. `stage_subsurface_sun_once` holds it: the energy test's cube
+under a 5 degree sun (`tests/data/sun_sky.exr`, 128x64 half floats) with its table and with the weight 0.
+
 **Not done.**
 - A decimated cloud does not carry the subsurface table yet.
+- A `.athc` does not carry it either: the Unreal plugin takes a weight a cloud from its samples manifest.
 - The grid's 64 cells show as rings on the stem.
 - Backlit the marble stays about 0.63 of Cycles: diffusion is not the walk within a few free paths of the
   surface.

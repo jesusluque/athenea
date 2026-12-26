@@ -803,6 +803,10 @@ Result<FrameStats> TileRasterizer::render(const Projection& projection,
             mix(instance.transferIndirect ? 1u : 0u);
             mix(instance.categories);   // which lights reach it
             mix(instance.catcher ? 1u : 0u);
+            // The override rows: a scattering part's weight takes its sun
+            // down in the kept terms.
+            mix(reinterpret_cast<uintptr_t>(instance.overrides));
+            mix(instance.overrideCount);
             for (float v : instance.objectToWorld.rows3x4()) {
                 uint32_t bits = 0;
                 std::memcpy(&bits, &v, 4);
