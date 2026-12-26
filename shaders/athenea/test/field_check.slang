@@ -89,6 +89,7 @@ void fieldCouplingCheck(uint3 tid: SV_DispatchThreadID) {
         return;
     }
     SplatSurface s;
+    s.subsurface = 0.0;
     s.materialRoughness = -1.0;
     s.normal = float3(0.0, 0.0, 1.0);
     // A cloud the stage does not turn: its transfer is read in the world.

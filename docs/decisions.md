@@ -33626,7 +33626,7 @@ and no package takes from it.
 ## A prim's override lays images on by three planes (25 Dec)
 
 The look-dev table (`render::SplatOverride`, "What the frame says instead" above) said a prim's metallic,
-roughness, transmission and tint. A captured room wants more than a number: the floor of the Mundus gallery,
+roughness, transmission and tint. A captured room wants more than a number: the floor of a captured gallery,
 picked by its Cryptomatte id, should be able to become a tiled stone without converting anything again.
 
 **Three planes, because there are no coordinates.** A captured cloud has positions and no texture
@@ -33693,7 +33693,14 @@ transfer redone after the bake (`mesh2splat_sss.slang`, `Converter::subsurfaceTr
 - **The hand-back keeps the energy.** The staircase of cells that show faces outside and the gaussians that
   read them do not count area alike. Handed back as it was, the light that left came to 1.24 of what the
   solve let out. What the gaussians give, by their share of the surface, is scaled to the solve's own out
-  over in times what they received (`sssBalance`). That scale came to 0.80 on the pawn.
+  over in times what they received (`sssBalance`). That scale came to 0.80 on the pawn. The solve's out
+  over in is held to the subsurface colour: Chiang, Kutz and Burley invert the colour so that a thick
+  medium sends back that share, and diffusion does not hold where absorption wins. The whole ctest found
+  it: OpenPBR's ketchup (colour 0.164, 0.006, 0.002) let out 0.42 of the green and came 10 to 21 times
+  too bright in `matx_gate`.
+- **matx bakes without the solve.** The reference path tracer takes a subsurface lobe as diffuse
+  (`athenea_subsurface_bsdf`), so `bench/matx/run_matx.py` passes `--subsurface-grid 0`: the gate
+  compares like with like, and the solve is checked against Cycles and by `mesh2splat_subsurface_energy`.
 
 Two faults found on the way. The order by source (`orderBySource`) lays the cloud out again after the
 conversion, so a part's gaussians are a list a gaussian long carried with the others, not runs. A
@@ -33708,12 +33715,14 @@ Cycles (Blender 5.3, random walk, 1024 samples, denoised) on the meshes. Measure
 |---|---|---|---|---|
 | athenea's path tracer against Cycles without subsurface (the scene is the same) | 0.046 | 56.6 | 0.006 | 25.5 |
 | TX cloud without the solve, against Cycles with subsurface | 0.372 | 191.3 | 0.153 | 131.9 |
-| TX cloud with the solve, against Cycles with subsurface | 0.068 | 93.1 | 0.097 | 56.0 |
+| TX cloud with the solve, against Cycles with subsurface (first, no cap) | 0.068 | 93.1 | 0.097 | 56.0 |
+| TX cloud with the solve held to the colour (as shipped) | 0.085 | 98.5 | 0.055 | 52.8 |
 
-- **Means against Cycles':** backlit 0.39-0.60 without the solve, 0.68-0.71 with it; side 0.95-0.99
-  without, 1.12-1.18 with.
-- **Under a uniform sky** the solve gives 1.17, 1.13, 1.05 of the cloud without it, the solve's out over in
-  divided by the colour: 0.933/0.8, 0.879/0.78, 0.778/0.74.
+- **Means against Cycles':** backlit 0.39-0.60 without the solve, 0.62-0.66 with it as shipped; side
+  0.95-0.99 without, 1.03-1.07 with.
+- **Under a uniform sky**, before the cap, the solve gave 1.17, 1.13, 1.05 of the cloud without it, the
+  solve's out over in divided by the colour: 0.933/0.8, 0.879/0.78, 0.778/0.74. Held to the colour, the
+  part sends back what a diffuse one does, laid out as the medium carries it.
 - **Timings:** the solve on 1.78 M gaussians adds 2.3 s to a 120 s bake. A frame takes 49 ms median with
   the solve and 54-55 ms without; the files are the same size.
 
@@ -33725,13 +33734,13 @@ the mean of a prim's gaussians' weights), the engine folds it into the override 
 and the frame takes a sun's and a lamp's direct diffuse down by 1 - w (`transferViewless`, `relitByOne`).
 No value a gaussian more; a frame walks the override table it already walks for picks. Under a sky with a
 14 degree patch taken as a sun, against Cycles on the marble's mask: side-lit, relMSE 0.323 before and
-0.126 after, mean 1.56 of Cycles before and 1.30 after; backlit 0.078 and 0.059. Frame medians at 1024
+0.075 after (held to the colour), mean 1.56 of Cycles before and 1.15 after; backlit 0.078 and 0.064. Frame medians at 1024
 px: 57 ms, as before.
 
 **Not done.**
 - A decimated cloud does not carry the subsurface table yet.
 - The grid's 64 cells show as rings on the stem.
-- Backlit the marble stays about 0.7 of Cycles: diffusion is not the walk within a few free paths of the
+- Backlit the marble stays about 0.63 of Cycles: diffusion is not the walk within a few free paths of the
   surface.
 - No ctest yet (a slab whose reflectance the dipole gives; the energy check).
 - A skinned cloud, which would need the solve a frame.

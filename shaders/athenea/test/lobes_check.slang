@@ -74,6 +74,7 @@ void lobesPlainCheck(uint3 tid: SV_DispatchThreadID) {
 
     const SplatLobes plain = unpackLobes(packLobes(plainLobes()));
     SplatSurface s;
+    s.subsurface = 0.0;
     s.cloudTurned = false;   // not turned: the transfer read in the world
     s.skyCloud = 0u;
     s.materialRoughness = -1.0;
@@ -195,6 +196,7 @@ void lobesSchlickCheck(uint3 tid: SV_DispatchThreadID) {
     const float nDotV = (float(tid.x / n) + 0.5) / float(n);
     InterlockedAdd(counts[0], 1u);
     SplatSurface s;
+    s.subsurface = 0.0;
     s.cloudTurned = false;   // not turned: the transfer read in the world
     s.skyCloud = 0u;
     s.materialRoughness = -1.0;

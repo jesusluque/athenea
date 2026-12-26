@@ -988,6 +988,7 @@ void projectSplat<let kTransfer : int>(uint3 tid) {
             splatShadingNormal(r, scale, posOpacity.xyz, gEye,
                                params.hasNormals != 0, params.hasNormals != 0 ? normals[i] : 0u);
         SplatSurface surface;
+        surface.subsurface = 0.0;
         surface.position = relightToWorld(w0, w1, w2, posOpacity.xyz);
         surface.normal = relightNormalToWorld(w0, w1, w2, cloudNormal);
         // What the cloud shows in this direction, in linear light already.

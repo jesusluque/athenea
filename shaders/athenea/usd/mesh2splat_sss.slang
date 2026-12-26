@@ -79,6 +79,13 @@ float3 positionOf(uint i) {
     return float3(records[at], records[at + 1u], records[at + 2u]);
 }
 
+/// The gaussian's base colour (records 11-13), the albedo a frame multiplies
+/// its body by.
+float3 albedoOf(uint i) {
+    const uint at = ids[i] * sss.perRecord;
+    return float3(records[at + 11u], records[at + 12u], records[at + 13u]);
+}
+
 /// HOW MUCH MORE SURFACE THE GRID'S STAIRCASE HAS than the surface it
 /// stands for: a plane of normal n crosses cells whose faces add up to
 /// |n|_1 times its area (1 square on, sqrt 3 along a diagonal). The light
@@ -432,9 +439,14 @@ void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV
     const uint k3 = sss.coefficients * 3u;
     const float keep = 1.0 - sss.weight;
     const float stairs = staircaseOf(tid.x);
+    // The frame multiplies the body by the gaussian's own colour (its base
+    // colour, records 11-13), not by the medium's: what leaves is divided by
+    // that, so a ketchup whose subsurface colour is far from its base colour
+    // comes back as the solve let it out.
+    const float3 albedo = max(albedoOf(tid.x), float3(1e-3));
     float3 leaves;
     [unroll] for (uint c = 0; c < 3u; ++c) {
-        leaves[c] = stairs * boundaryConductance(c) / f.w / max(sss.colour[c], 1e-3) / total;
+        leaves[c] = stairs * boundaryConductance(c) / f.w / albedo[c] / total;
     }
     // PHASE 0: what it would give for the constant harmonic, and what it
     // received, each by its share of the surface (sssBalance sums them).
@@ -449,7 +461,7 @@ void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV
                 }
             }
             v[c] = a * (direct[tid.x * sss.coefficients] + bounced[tid.x * k3 + c]);
-            v[3u + c] = a * leaves[c] * max(sss.colour[c], 1e-3) * phi;
+            v[3u + c] = a * leaves[c] * albedo[c] * phi;
         }
         groupSums(lid.x, gid.x, v);
         return;
@@ -495,7 +507,8 @@ void sssExit(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: S
 /// left came to 1.44 of what the solve let out (a uniform sky, the pawn).
 /// So what the gaussians give, by their share of the surface, is scaled to
 /// be what the solve lets out of what they received: kappa = (out / in of
-/// the grid) x (sum a E) / (sum a M), per channel. One thread folds the
+/// the grid, at most the medium's colour) x (sum a E) / (sum a M), per
+/// channel. One thread folds the
 /// partial sums; `zeroCount` says which block of `sums` they go to.
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -508,7 +521,12 @@ void sssBalance(uint3 tid: SV_DispatchThreadID) {
     [unroll] for (uint q = 0; q < 6u; ++q) sums[at + q] = total[q];
     if (at == 6u) {
         [unroll] for (uint c = 0; c < 3u; ++c) {
-            const float ratio = sums[6u + c] != 0.0 ? sums[9u + c] / sums[6u + c] : 0.0;
+            // No more than the medium's colour: Chiang, Kutz and Burley
+            // invert the colour so that a thick medium sends back that share
+            // of what enters it, and diffusion, which does not hold where
+            // absorption wins (a ketchup's green, albedo 0.006), lets out far
+            // more near the boundary.
+            const float ratio = min(sums[6u + c] != 0.0 ? sums[9u + c] / sums[6u + c] : 0.0, sss.colour[c]);
             sums[12u + c] = sums[3u + c] != 0.0 ? ratio * sums[c] / sums[3u + c] : 1.0;
         }
     }

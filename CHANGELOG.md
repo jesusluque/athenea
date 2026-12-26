@@ -20,18 +20,23 @@ The branch `sss-diffusion`, on 0.8.0.
   soften; any sky relights it, and a frame pays nothing for it. Options
   `--subsurface-grid` (64; 0 off) and `--subsurface-sweeps` (1500). The
   OpenChessSet pawn in white marble against Cycles' random walk, relMSE on
-  the marble: backlit 0.372 without the solve, 0.068 with it; side-lit 0.153
-  and 0.097. The solve adds 2.3 s to a 120 s bake (M5 Pro); the frame median
+  the marble: backlit 0.372 without the solve, 0.085 with it; side-lit 0.153
+  and 0.055. The solve adds 2.3 s to a 120 s bake (M5 Pro); the frame median
   is unchanged (49 ms with it, 54 ms without, 1024²).
 - **A sun is counted once on a scattering part**: the cloud carries the
   subsurface weight per Cryptomatte id
   (`primvars:athenea:splat:subsurfaceIds`, `subsurfaceWeights`), and the
   frame takes a sun's and a lamp's direct diffuse down by that weight,
   since the transfer already brings their light through the medium.
+- **The solve gives back no more than the medium's colour**: diffusion does
+  not hold where absorption wins, and OpenPBR's ketchup came 10 to 21 times
+  too bright in `matx_gate` until the energy was held to what Chiang, Kutz
+  and Burley's medium sends back. `matx` bakes without the solve, its
+  reference path tracer taking subsurface as diffuse.
   Under a sky whose 14-degree patch the dome takes as a sun, side-lit:
-  relMSE 0.323 before, 0.126 after; mean 1.56 of Cycles before, 1.30 after.
+  relMSE 0.323 before, 0.075 after; mean 1.56 of Cycles before, 1.15 after.
 - Not done: the grid's rings show on thin stems at 64³; backlit, the marble
-  stays at about 0.7 of Cycles; a textured `subsurface_color` takes its
+  stays at about 0.63 of Cycles; a textured `subsurface_color` takes its
   default; a decimated cloud drops the table; no ctest of the solve yet.
 
 ## 0.8.0 — 2026-12-25
@@ -53,7 +58,7 @@ No test is known to fail.
   `mode=replace|multiply`), projected in world space by three planes and
   filtered by the size of each gaussian, so the image does not shimmer as
   the camera moves. The rasteriser and the ray tracer read the same rows.
-  Frame medians on the Mundus gallery at 1280x720: 37.26 ms without maps,
+  Frame medians on a captured gallery at 1280x720: 37.26 ms without maps,
   36.81 ms with them; the first frame with maps takes 6 s, for the textures'
   upload. Not done: a panel in the viewer, maps in object space, runs on
   CUDA and Vulkan.

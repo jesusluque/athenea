@@ -88,6 +88,12 @@ def convert_args(stage, run_dir, sky):
     args = [m.ATHENEA, "mesh2splat", stage, "--prim", PRIM, "--transfer",
             "--cell-from-camera", CAMERA, "--camera-pixels", str(CAMERA_PIXELS), "--max-splats", str(MAX_SPLATS),
             "--bake-samples", str(BAKE), "--bake-extra", "0",
+            # The reference path tracer takes a subsurface lobe as diffuse
+            # (athenea_subsurface_bsdf), so the cloud is baked without the
+            # subsurface solve: the gate compares like with like. The solve is
+            # checked against Cycles' random walk and by
+            # mesh2splat_subsurface_energy.
+            "--subsurface-grid", "0",
             "--validate", run_dir, "--validate-camera", CAMERA, "--validate-size", str(SIZE), str(SIZE),
             "--validate-paths", str(PATHS)]
     if m.SKIES[sky]:

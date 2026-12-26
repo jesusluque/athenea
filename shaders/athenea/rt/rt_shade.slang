@@ -103,6 +103,7 @@ void rtShade(uint3 tid: SV_DispatchThreadID) {
                                                       params.hasNormals != 0 ? normals[i] : 0u);
         const float3 eyeWorld = float3(params.eyeWorldX, params.eyeWorldY, params.eyeWorldZ);
         SplatSurface surface;
+        surface.subsurface = 0.0;
         surface.position = relightToWorld(w0, w1, w2, p.xyz);
         surface.normal = relightNormalToWorld(w0, w1, w2, cloudNormal);
         // What the cloud shows in this direction, in linear light already.
