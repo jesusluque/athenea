@@ -10,12 +10,10 @@
 #   cmake -DATHENEA=<binary> -DCLOUD=<marble_cube.usdc> -DSKY=<sun_sky.exr>
 #         -DOUT=<dir> -P CheckSubsurfaceSun.cmake
 file(MAKE_DIRECTORY "${OUT}")
-foreach(case "table;" "empty;over \"Splats\" { float[] primvars:athenea:splat:subsurfaceWeights = [0] }")
-    list(GET case 0 name)
-    list(LENGTH case n)
+foreach(name table empty)
     set(override "")
-    if(n GREATER 1)
-        list(GET case 1 override)
+    if(name STREQUAL "empty")
+        set(override "over \"Splats\"\n        {\n            float[] primvars:athenea:splat:subsurfaceWeights = [0]\n        }")
     endif()
     file(WRITE "${OUT}/sun_${name}.usda" "#usda 1.0
 (
