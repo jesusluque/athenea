@@ -6,6 +6,34 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
+## 0.8.1 — 2026-12-26
+
+The branch `sss-diffusion`, on 0.8.0.
+
+- **Subsurface scattering in the TX bake** (`athenea mesh2splat --transfer`):
+  a part whose material scatters inside (standard_surface `subsurface`,
+  OpenPBR `subsurface_weight`) has its transfer redone by a diffusion solve
+  on a grid over the part, after VolS-GS (arXiv 2610.04007), with the medium
+  Cycles' random walk takes from `subsurface_color` and
+  `subsurface_radius` (Chiang, Kutz and Burley 2016). Light that enters on
+  one side leaves on another, so a marble backlit glows and its shadows
+  soften; any sky relights it, and a frame pays nothing for it. Options
+  `--subsurface-grid` (64; 0 off) and `--subsurface-sweeps` (1500). The
+  OpenChessSet pawn in white marble against Cycles' random walk, relMSE on
+  the marble: backlit 0.372 without the solve, 0.068 with it; side-lit 0.153
+  and 0.097. The solve adds 2.3 s to a 120 s bake (M5 Pro); the frame median
+  is unchanged (49 ms with it, 54 ms without, 1024²).
+- **A sun is counted once on a scattering part**: the cloud carries the
+  subsurface weight per Cryptomatte id
+  (`primvars:athenea:splat:subsurfaceIds`, `subsurfaceWeights`), and the
+  frame takes a sun's and a lamp's direct diffuse down by that weight,
+  since the transfer already brings their light through the medium.
+  Under a sky whose 14-degree patch the dome takes as a sun, side-lit:
+  relMSE 0.323 before, 0.126 after; mean 1.56 of Cycles before, 1.30 after.
+- Not done: the grid's rings show on thin stems at 64³; backlit, the marble
+  stays at about 0.7 of Cycles; a textured `subsurface_color` takes its
+  default; a decimated cloud drops the table; no ctest of the solve yet.
+
 ## 0.8.0 — 2026-12-25
 
 The branch `splat-override-maps`, on 0.7.0.
