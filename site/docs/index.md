@@ -4,7 +4,7 @@
 
 athenea converts production USD assets into Gaussian splats and bakes, into every Gaussian, the light transport that relights it at draw time. The result is judged against a path trace of the source mesh under the same camera and the same light. The baker runs on a USD and Hydra renderer in which every step that touches scene data is a GPU compute kernel.
 
-These pages describe the desktop version on the public `main` branch, at release 0.7.0: how it is installed and built, and how a USD asset becomes a relit cloud. The release's archives for macOS, Windows and Linux are listed in [Desktop installation](install.md#downloads).
+These pages describe the desktop version on the public `main` branch, at release 0.8.1: how it is installed and built, and how a USD asset becomes a relit cloud. The release's archives for macOS, Windows and Linux are listed in [Desktop installation](install.md#downloads).
 
 ## Live in the browser
 
@@ -29,7 +29,10 @@ path traced into every Gaussian, levels of detail, a compressed web format, and
 the Blender and OpenFX integrations. It takes what a stage means from the
 [OpenUSD specification](https://openusd.org/release/spec.html), and the
 mesh-to-Gaussian conversion from Electronic Arts'
-[mesh2splat](https://github.com/electronicarts/mesh2splat).
+[mesh2splat](https://github.com/electronicarts/mesh2splat). Since 0.8.1 a part
+that scatters inside, such as marble, takes that light into its transfer by a
+diffusion solve on a grid, after VolS-GS (arXiv 2610.04007): any sky relights
+it, and a frame pays nothing for it.
 [Background](https://github.com/jesusluque/athenea/blob/main/docs/background.md) details what it owes to each.
 
 ## A render engine for Blender

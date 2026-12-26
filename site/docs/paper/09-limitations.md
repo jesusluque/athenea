@@ -52,6 +52,9 @@ These are what the relit 1280 px car still shows against the path trace.
 - **Rank-one field.** The reflected field's coupling to the sky puts a lit ground's colour, not its shape, into a
   reflection under a sky lit from one side; at degree 3 it resolves a horizon to about twenty degrees (correlation
   0.56 at degree 3, 0.63 at degree 5, 0.85 with a 32 × 32 octahedral map, in simulation) (§4.12).
+- **Subsurface.** The diffusion solve of §4.5.1 runs on a $64^3$ grid whose rings show on thin stems; backlit, a
+  marble stays at about 0.63 of a random walk; a textured `subsurface_color` takes its default; a skinned cloud would
+  need the solve a frame.
 - **Lights inside the scene.** One sun is extracted per dome. Lamps inside a scene are shadowed by bits that say which
   directions leave the scene, not which reach the lamp (§4.12).
 - **One normal, one footprint.** A Gaussian has one normal and a cell's footprint; thin curved strips and rolled

@@ -596,6 +596,26 @@ and it couples the reflected field as the sun does (`splatLightBounce`).
 
 </div>
 
+### 4.5.1 Scattering inside the body (subsurface)
+
+A material that scatters inside (standard_surface's `subsurface`, OpenPBR's `subsurface_weight`) does not send back where light arrives: marble, wax and jade carry it a few millimetres and let it out elsewhere, so a backlit body glows and its shadows soften. The transfer of §4.4 is linear in the source, so the light that diffuses through the medium can be solved once, in the bake, over the sixteen harmonics and three channels, and stored in the indirect half; a frame then multiplies it by the sky like any other transfer and pays nothing for it. The method follows VolS-GS [49], reimplemented from the paper.
+
+The part's box is cut into a grid of $n^3$ cells ($n$ = `--subsurface-grid`, 64). A cell a gaussian's disc covers is surface; what the grid's edge reaches without crossing one is outside; the rest, surface included, is the medium. Its coefficients come from the material alone, per channel, by the inversion Cycles' random walk uses [50]: with $A$ the subsurface colour,
+$$\alpha = 1-e^{A(-5.09406+A(2.61188-4.31805A))},\quad s = 1.9-A+3.5(A-0.8)^2,\quad \sigma_t = \frac{1}{r\,s},\quad \sigma_a=(1-\alpha)\sigma_t,\quad D=\frac{1}{3\sigma_t},$$
+with $r$ the mean free path (`subsurface_radius` times its scale). The boundary is a Robin one, $\phi + 2AD\,\partial_n\phi = 0$ with $A=(1+F_{dr})/(1-F_{dr})$ and $F_{dr}$ Groenhuis's internal reflectance at the material's index [51]. The source of each cell is the light its surface gaussians received, their transfer at albedo one (direct plus indirect half), corrected for the staircase by the mean $|n|_1$ of their normals. The cell balance,
+$$\big(\sigma_a h^2 + n_{\text{in}}D + n_{\text{out}}G\big)\,\phi - D\!\!\sum_{\text{in}}\!\phi_j = b,\qquad G=\frac{h}{h/2D+2A},$$
+is solved by red-black SOR ($\omega=1.9$, 1500 sweeps); the exitance of a cell with faces outside is $J=G\phi/h$. A gaussian takes $J$ trilinearly from the exit cells around it, divided by the subsurface colour (the frame multiplies by its albedo); its share $w$ of the diffuse answer becomes that, the rest stays as it was. The hand-back is scaled per channel so that what the gaussians give, by their area, is what the solve let out over what it received, and never more than the subsurface colour: the inversion of [50] is made so that a thick medium sends back that share of what enters it, and diffusion, which does not hold where absorption wins (an OpenPBR ketchup's green, albedo 0.006), lets out far more near the boundary.
+
+Since a sun the dome gives up (§4.3) reaches the body by its exact cosine, outside the transfer, a scattering part would count it twice. The cloud therefore carries a table of the weight $w$ per Cryptomatte id (`primvars:athenea:splat:subsurfaceIds` and `subsurfaceWeights`), and the frame takes a sun's and a lamp's direct diffuse down by $1-w$; their share through the medium already arrives by the indirect half.
+
+<div class="nota" markdown data-label="Note">
+
+**Why a grid and not a dipole** — A dipole (Jensen et al. 2001) gives the reflectance of a flat half-space; a pawn's stem is a few free paths across, where light leaving one side has crossed the whole body. The grid solves the actual shape, at the cost of resolution: at $64^3$ the cell is $\approx$ 1.5 mm on the pawn, and its rings show on the stem.
+
+**Measured** — The OpenChessSet pawn in a white marble, against Cycles' random walk on the meshes, on the marble's mask: relMSE 0.372 → 0.085 backlit and 0.153 → 0.055 side-lit; the solve adds 2.3 s to a 120 s bake on an M5 Pro, and the frame is unchanged (49 ms median at 1024²). Backlit, the marble stays at about 0.63 of Cycles: diffusion is not the walk within a few free paths of the surface.
+
+</div>
+
 ## 4.6 Reflection
 
 ### 4.6.1 Which part of a lobe sees the sky
@@ -681,8 +701,10 @@ the polish-field gate:
 
 </div>
 
-- **The polish's openness and gate.** $\chi = 1$ and $O = O(\mathbf{m}, \alpha)$ only where the material's own
-  roughness is at least `kPolishFieldRoughness` = 0.3; elsewhere $\chi = 0$ and $O = O_{\text{L}}$. On the Corvette's
+- **The polish's openness and gate.** $\chi = 1$ and $O = O(\mathbf{m}, \alpha)$ where the material's own
+  roughness is at least `kPolishFieldRoughness` = 0.3, or where the Gaussian turns less than `kPolishFieldTurn` = 0.25 rad
+  across its footprint (twice the bake's spread, §4.9.1: it has one mirror direction, as a chrome ball's do and a thin
+  tube's do not); elsewhere $\chi = 0$ and $O = O_{\text{L}}$. On the Corvette's
   chrome (0) and rough metal (0.22) the cells' openness read 1.64 and 0.221 relMSE against the path trace where the
   harmonics' read 1.05 and 0.128 for the same mean, and the field read the metals a third bright (chrome 0.261 where the
   path trace reads 0.197). A lobe at 0.3 or wider is wider than the field's degree resolves, so what closes it (a ball's

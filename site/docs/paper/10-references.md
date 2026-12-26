@@ -117,6 +117,19 @@ work without its full bibliographic details, it is listed as cited and marked so
 
 </div>
 
+49. VolS-GS: subsurface scattering for Gaussian splatting by volumetric diffusion. arXiv 2610.04007 (2026). The
+    subsurface solve of §4.5.1.
+50. Chiang, M. J.-Y., Kutz, P., Burley, B. (2016). Practical and Controllable Subsurface Scattering for Production Path
+    Tracing. SIGGRAPH Talks.
+51. Groenhuis, R. A. J., Ferwerda, H. A., Ten Bosch, J. J. (1983). Scattering and absorption of turbid materials
+    determined from reflection measurements. Applied Optics 22(16).
+
+**[49] VolS-GS** — Solves the diffusion equation on a grid over a Gaussian scene, with the light its surface receives as the source, and hands what leaves the boundary back to the Gaussians. athenea takes the idea for its TX bake (§4.5.1), reimplemented from the paper as compute kernels (`shaders/athenea/usd/mesh2splat_sss.slang`, `Converter::subsurfaceTransfer` in `apps/athenea/src/CmdMesh2Splat.cpp`): it solves every spherical-harmonic coefficient of the transfer at once, so the result is relit by any sky, and it scales the hand-back to the solve's own energy. No code of the work is used. arXiv 2610.04007.
+
+**[50] Chiang, Kutz and Burley 2016** — Inverts a material's subsurface colour and mean free path into a single-scattering albedo and an extinction for a random walk, by fitted polynomials. athenea takes the same inversion for the medium of its diffusion solve, which is what makes its marble match Cycles' random walk from the same material values (§4.5.1).
+
+**[51] Groenhuis et al. 1983** — A polynomial fit of the diffuse internal reflectance $F_{dr}$ of an interface as a function of the index, used for the boundary of a diffusing medium. athenea's solve takes its Robin coefficient $A=(1+F_{dr})/(1-F_{dr})$ from it (§4.5.1).
+
 ## 10.4 Materials and shading
 
 24. Walter, B., Marschner, S., Li, H., Torrance, K. (2007). Microfacet Models for Refraction through Rough Surfaces.

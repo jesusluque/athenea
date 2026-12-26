@@ -4,23 +4,23 @@ The reference platform is **macOS on Apple Silicon** (Metal), where every measur
 
 ## Downloads
 
-[Release 0.7.0](https://github.com/jesusluque/athenea/releases/tag/v0.7.0) on GitHub carries archives for each system and no installer: an archive is unpacked and used from where it lies. Each holds its programs with the libraries they load; the GPU driver is the machine's own. `SHA256SUMS` checks every archive (`shasum -a 256 -c SHA256SUMS`).
+[Release 0.8.1](https://github.com/jesusluque/athenea/releases/tag/v0.8.1) on GitHub carries archives for each system and no installer: an archive is unpacked and used from where it lies. Each holds its programs with the libraries they load; the GPU driver is the machine's own. `SHA256SUMS` checks every archive (`shasum -a 256 -c SHA256SUMS`).
 
 | File | For | What it is |
 |---|---|---|
-| [`athenea-0.7.0-macos-arm64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-macos-arm64.zip) | macOS, Apple silicon (Metal) | the programs `athenea` and `athenea-mcp`, the Hydra plugin, the AOFX bundles, the shaders and the libraries they load |
-| [`athenea-0.7.0-windows-x64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-windows-x64.zip) | Windows x64, NVIDIA GPU (Vulkan) | the same |
-| [`athenea-0.7.0-linux-x86_64.tar.gz`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-linux-x86_64.tar.gz) | Linux x86_64, NVIDIA GPU (CUDA) | the same |
-| [`athenea-ofx-0.7.0-macos-arm64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-macos-arm64.zip) | Natron, Nuke and other OpenFX hosts on macOS | `Athenea.ofx.bundle`, self-contained |
-| [`athenea-ofx-0.7.0-windows-x86_64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-windows-x86_64.zip) | the same on Windows | the same |
-| [`athenea-ofx-0.7.0-linux-x86_64.tar.gz`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-linux-x86_64.tar.gz) | the same on Linux | the same |
-| [`athenea_hydra-0.7.0-macos-arm64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-macos-arm64.zip) | Blender 5.3 on macOS | the add-on `athenea_hydra` |
-| [`athenea_hydra-0.7.0-windows-x64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-windows-x64.zip) | Blender 5.3 on Windows | the same |
-| [`athenea_hydra-0.7.0-linux-x64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-linux-x64.zip) | Blender 5.3 on Linux | the same |
-| [`athenea-0.7.0-src.tar.gz`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-src.tar.gz) | | the tagged source, without its submodules |
-| [`SHA256SUMS`](https://github.com/jesusluque/athenea/releases/download/v0.7.0/SHA256SUMS) | | the checksum of every archive |
+| [`athenea-0.8.1-macos-arm64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-macos-arm64.zip) | macOS, Apple silicon (Metal) | the programs `athenea` and `athenea-mcp`, the Hydra plugin, the AOFX bundles, the shaders and the libraries they load |
+| [`athenea-0.8.1-windows-x64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-windows-x64.zip) | Windows x64, NVIDIA GPU (Vulkan) | the same |
+| [`athenea-0.8.1-linux-x86_64.tar.gz`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-linux-x86_64.tar.gz) | Linux x86_64, NVIDIA GPU (CUDA) | the same |
+| [`athenea-ofx-0.8.1-macos-arm64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-macos-arm64.zip) | Natron, Nuke and other OpenFX hosts on macOS | `Athenea.ofx.bundle`, self-contained |
+| [`athenea-ofx-0.8.1-windows-x86_64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-windows-x86_64.zip) | the same on Windows | the same |
+| [`athenea-ofx-0.8.1-linux-x86_64.tar.gz`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-linux-x86_64.tar.gz) | the same on Linux | the same |
+| [`athenea_hydra-0.8.1-macos-arm64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-macos-arm64.zip) | Blender 5.3 on macOS | the add-on `athenea_hydra` |
+| [`athenea_hydra-0.8.1-windows-x64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-windows-x64.zip) | Blender 5.3 on Windows | the same |
+| [`athenea_hydra-0.8.1-linux-x64.zip`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-linux-x64.zip) | Blender 5.3 on Linux | the same |
+| [`athenea-0.8.1-src.tar.gz`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-src.tar.gz) | | the tagged source, without its submodules |
+| [`SHA256SUMS`](https://github.com/jesusluque/athenea/releases/download/v0.8.1/SHA256SUMS) | | the checksum of every archive |
 
-**The programs.** Unpack the archive anywhere and run `bin/athenea --version`, which prints `athenea 0.7.0`. Nothing else is installed: the programs find the shaders, the AOFX bundles and the Hydra plugin relative to themselves. `bin/athenea-mcp` is the MCP server over standard input and output; an MCP client is given its path as the command. The licences are under `share/doc/athenea`.
+**The programs.** Unpack the archive anywhere and run `bin/athenea --version`, which prints `athenea 0.8.1`. Nothing else is installed: the programs find the shaders, the AOFX bundles and the Hydra plugin relative to themselves. `bin/athenea-mcp` is the MCP server over standard input and output; an MCP client is given its path as the command. The licences are under `share/doc/athenea`.
 
 **The OpenFX bundle.** Copy `Athenea.ofx.bundle`, whole, into a directory the host searches for OpenFX plugins, or name its directory in `OFX_PLUGIN_PATH`. The bundle starts the render server it carries; its own `README.txt` says where the Nuke menu and the Natron scripts are. See [OpenFX (Nuke, Natron)](ofx.md).
 

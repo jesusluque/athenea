@@ -122,6 +122,19 @@ este artículo nombran una obra sin sus datos bibliográficos completos, se enum
 
 </div>
 
+49. VolS-GS: subsurface scattering for Gaussian splatting by volumetric diffusion. arXiv 2610.04007 (2026). El
+    solve de subsurface de §4.5.1.
+50. Chiang, M. J.-Y., Kutz, P., Burley, B. (2016). Practical and Controllable Subsurface Scattering for Production Path
+    Tracing. SIGGRAPH Talks.
+51. Groenhuis, R. A. J., Ferwerda, H. A., Ten Bosch, J. J. (1983). Scattering and absorption of turbid materials
+    determined from reflection measurements. Applied Optics 22(16).
+
+**[49] VolS-GS** — Resuelve la ecuación de difusión en una rejilla sobre una escena de gaussianas, con la luz que recibe su superficie como fuente, y devuelve a las gaussianas lo que sale por el borde. athenea toma la idea para su bake TX (§4.5.1), reimplementada a partir del artículo como kernels de cómputo (`shaders/athenea/usd/mesh2splat_sss.slang`, `Converter::subsurfaceTransfer` en `apps/athenea/src/CmdMesh2Splat.cpp`): resuelve a la vez todos los coeficientes de armónicos esféricos del transfer, de modo que el resultado se reilumina con cualquier cielo, y escala la devolución a la energía del propio solve. No se usa código del trabajo. arXiv 2610.04007.
+
+**[50] Chiang, Kutz y Burley 2016** — Invierte el color de subsurface y el recorrido libre medio de un material en un albedo de dispersión simple y una extinción para un random walk, mediante polinomios ajustados. athenea toma la misma inversión para el medio de su solve de difusión, que es lo que hace que su mármol coincida con el random walk de Cycles a partir de los mismos valores de material (§4.5.1).
+
+**[51] Groenhuis et al. 1983** — Un ajuste polinómico de la reflectancia interna difusa $F_{dr}$ de una interfaz en función del índice, usado para el borde de un medio que difunde. El solve de athenea toma de él su coeficiente de Robin $A=(1+F_{dr})/(1-F_{dr})$ (§4.5.1).
+
 ## 10.4 Materiales y shading
 
 24. Walter, B., Marschner, S., Li, H., Torrance, K. (2007). Microfacet Models for Refraction through Rough Surfaces.

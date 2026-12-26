@@ -4,7 +4,7 @@
 
 athenea convierte assets USD de producción en Gaussian splats y hace el bake, en cada Gaussian, del transporte de luz que le da relight al dibujar. El resultado se juzga contra un path trace de la malla original con la misma cámara y la misma luz. El baker se apoya en un renderer de USD e Hydra en el que cada paso que toca datos de la escena es un kernel de cómputo en la GPU.
 
-Estas páginas describen la versión de escritorio de la rama pública `main`, en la release 0.7.0: cómo se instala y se compila, y cómo un asset USD se convierte en una nube con relight. Los archivos de la release para macOS, Windows y Linux están en [Instalación de escritorio](install.md#descargas).
+Estas páginas describen la versión de escritorio de la rama pública `main`, en la release 0.8.1: cómo se instala y se compila, y cómo un asset USD se convierte en una nube con relight. Los archivos de la release para macOS, Windows y Linux están en [Instalación de escritorio](install.md#descargas).
 
 ## En el navegador, en vivo
 
@@ -30,7 +30,10 @@ por el path tracer dentro de cada Gaussian, niveles de detalle, un formato web
 comprimido y las integraciones con Blender y OpenFX. Lo que significa un stage lo
 toma de la [especificación de OpenUSD](https://openusd.org/release/spec.html), y la
 conversión de mallas en Gaussians de [mesh2splat](https://github.com/electronicarts/mesh2splat),
-de Electronic Arts.
+de Electronic Arts. Desde la 0.8.1, una pieza que dispersa la luz por dentro, como el
+mármol, la lleva a su transfer con un solve de difusión en una rejilla, según
+VolS-GS (arXiv 2610.04007): cualquier cielo la reilumina y un frame no paga
+nada por ello.
 [Background](https://github.com/jesusluque/athenea/blob/main/docs/background.md)
 detalla lo que debe a cada uno.
 

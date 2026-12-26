@@ -17,8 +17,8 @@ botón en cada página para ocultar o mostrar las acotaciones, o descargar en PD
 
 | Descarga | Idioma |
 |---|---|
-| [gaussian-splat-relight-transfer-baking.en.pdf](https://github.com/jesusluque/athenea/releases/download/docs-2026-10-19/gaussian-splat-relight-transfer-baking.en.pdf) | inglés |
-| [gaussian-splat-relight-transfer-baking.es.pdf](https://github.com/jesusluque/athenea/releases/download/docs-2026-10-19/gaussian-splat-relight-transfer-baking.es.pdf) | español |
+| [gaussian-splat-relight-transfer-baking.en.pdf](https://github.com/jesusluque/athenea/releases/download/v0.8.1/gaussian-splat-relight-transfer-baking.en.pdf) | inglés |
+| [gaussian-splat-relight-transfer-baking.es.pdf](https://github.com/jesusluque/athenea/releases/download/v0.8.1/gaussian-splat-relight-transfer-baking.es.pdf) | español |
 
 !!! example "En vivo"
     El formato web de la Parte II, en vivo: [sparkwebgpu.lucab.co.uk](https://sparkwebgpu.lucab.co.uk).

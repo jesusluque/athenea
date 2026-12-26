@@ -232,7 +232,7 @@ is a primvar, so it inherits down the hierarchy.
 | `AtheneaSplatLightingAPI` | whether a cloud is relit by the scene (`relight`), already holds the light on its body (`litBody`), is in linear light (`linear`); its metallic, roughness, transmission, `ior`, transfer arrays (`transferDirect`, `transferIndirect`, `shadowBits`), `thinWalled`, shading `normal` and `emission` | `athenea mesh2splat`; `ior` by hand for a cloud from elsewhere |
 | `AtheneaSplatSkinningAPI` | the joints that carry a cloud | `athenea mesh2splat --skinned` |
 | `AtheneaSplatVisibilityAPI` | what a skinned cloud casts, baked by part | `athenea visibility` |
-| `AtheneaSplatCryptomatteAPI` | which prim each gaussian came from (`cryptoObject`, `cryptoManifest`) | the conversion |
+| `AtheneaSplatCryptomatteAPI` | which prim each gaussian came from (`cryptoObject`, `cryptoManifest`), and the subsurface weight of each (`subsurfaceIds`, `subsurfaceWeights`) | the conversion |
 | `AtheneaSplatEditAPI` | keep, remove or grade the clouds at and below a prim, inside a box or sphere | by hand |
 | `AtheneaStreamedAssetAPI` | a cloud drawn from a `.athc` | by hand |
 | `AtheneaPointStyleAPI` | how a `UsdGeomPoints` is drawn | by hand |

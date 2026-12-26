@@ -239,7 +239,7 @@ Todos los atributos son primvars, así que heredan hacia abajo.
 | `AtheneaSplatLightingAPI` | si a la nube la ilumina el stage (`relight`), si ya lleva la luz sobre su cuerpo (`litBody`), si está en luz lineal (`linear`); su metallic, roughness, transmission, `ior`, los arrays de transfer (`transferDirect`, `transferIndirect`, `shadowBits`), `thinWalled`, la `normal` de sombreado y la `emission` | `athenea mesh2splat`; `ior` a mano en una nube de otro origen |
 | `AtheneaSplatSkinningAPI` | los joints que llevan una nube | `athenea mesh2splat --skinned` |
 | `AtheneaSplatVisibilityAPI` | lo que proyecta una nube con esqueleto, horneado por partes | `athenea visibility` |
-| `AtheneaSplatCryptomatteAPI` | de qué prim vino cada gaussiana (`cryptoObject`, `cryptoManifest`) | la conversión |
+| `AtheneaSplatCryptomatteAPI` | de qué prim vino cada gaussiana (`cryptoObject`, `cryptoManifest`), y el peso de subsurface de cada uno (`subsurfaceIds`, `subsurfaceWeights`) | la conversión |
 | `AtheneaSplatEditAPI` | conservar, quitar o graduar las nubes que cuelgan de un prim, dentro de una caja o una esfera | a mano |
 | `AtheneaStreamedAssetAPI` | una nube dibujada desde un `.athc` | a mano |
 | `AtheneaPointStyleAPI` | cómo se dibuja un `UsdGeomPoints` | a mano |
