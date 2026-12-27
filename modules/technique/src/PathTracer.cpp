@@ -3922,7 +3922,7 @@ R"(            // deep before the ray is out again, and at the default of one
                                                                              closedCoefficients[c] * over);
             }
         }
-        // AND THE MATERIAL, four planes after everything else
+        // AND THE MATERIAL, six planes after everything else
         // (technique::kBakeMaterialPlanes).
         if (materialMode) {
             const uint after = count + (cellsMode ? 1u + cellPlanes + 16u : 2u);
@@ -3930,11 +3930,15 @@ R"(            // deep before the ray is out again, and at the default of one
             float4 p1;
             float4 p2;
             float4 p3;
-            materialSumsPlanes(materialSums, p0, p1, p2, p3);
+            float4 p4;
+            float4 p5;
+            materialSumsPlanes(materialSums, p0, p1, p2, p3, p4, p5);
             colour[after * pixels + at] = p0;
             colour[(after + 1u) * pixels + at] = p1;
             colour[(after + 2u) * pixels + at] = p2;
             colour[(after + 3u) * pixels + at] = p3;
+            colour[(after + 4u) * pixels + at] = p4;
+            colour[(after + 5u) * pixels + at] = p5;
         }
         return;
     }

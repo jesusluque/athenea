@@ -38,6 +38,12 @@ public static const uint kFlagThinWalled = 8;           // dielectric: a sheet w
 /// through, and a shadow ray (one Fresnel a face) disagreed with the
 /// material's rays through the same glass.
 public static const uint kFlagOwnFresnel = 16;
+/// A DIFFUSE THAT STANDS FOR A SUBSURFACE (standard_surface's and OpenPBR's
+/// subsurface, <subsurface_bsdf>): it shades as Oren-Nayar, and `colour1`
+/// carries the mean free path per channel (the radius times its scale),
+/// which only a reader of the material looks at -- mesh2splat's diffusion
+/// solve, through the bake's read-back (material_sample.slang).
+public static const uint kFlagSubsurface = 32;
 
 public static const uint kScatterReflect = 0;
 public static const uint kScatterTransmit = 1;

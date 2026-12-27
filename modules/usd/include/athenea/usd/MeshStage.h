@@ -219,6 +219,11 @@ struct StageMaterial {
         kSampleCoatRoughness = 4,
         kSampleMetallic = 8,
         kSampleEmission = 16,
+        /// The subsurface's colour and mean free path, for the diffusion
+        /// solve: per gaussian, averaged over each part by its area on the
+        /// device (`subsurfaceColour` and `subsurfaceRadius` stand where
+        /// this bit is clear).
+        kSampleSubsurface = 32,
     };
     uint32_t               sampled = 0;
     /// The base layer's weight (`base`, OpenPBR's `base_weight`), which a

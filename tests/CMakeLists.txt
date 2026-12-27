@@ -367,6 +367,19 @@ set_tests_properties(mesh2splat_subsurface_energy PROPERTIES
     PASS_REGULAR_EXPRESSION "subsurface /World/Looks/Marble: [0-9]+ gaussians.* out of in 0[.][4-9][0-9]* 0[.][4-9][0-9]* 0[.][4-9][0-9]*, hand-back scaled by [0-9.]+ [0-9.]+ [0-9.]+"
     FAIL_REGULAR_EXPRESSION "out of in [^,]*[1-9][.][0-9]|nan|inf "
     LABELS gpe)
+# The same marble with its colour and radius computed by a graph: the solve
+# reads them back from the material on the device (StageMaterial::
+# kSampleSubsurface) -- the cube's own 3 mm radius and colour, not the
+# stage's defaults of 1 m and 0.8.
+add_test(NAME mesh2splat_subsurface_graph
+    COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/marble_cube_graph.usda --transfer --bake-samples 16
+            --bake-extra 0 --no-camera --resolution 64 --subsurface-grid 32 --subsurface-sweeps 600
+            -o ${CMAKE_CURRENT_BINARY_DIR}/marble_cube_graph.usdc)
+set_tests_properties(mesh2splat_subsurface_graph PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "mean free path 0[.]00(3|29)[0-9]* 0[.]001[78][0-9]* 0[.]001[01][0-9]* and colour 0[.]8[0-9]* 0[.]7[78][0-9]* 0[.]7[34][0-9]* [(]read back from the material[)]"
+    FAIL_REGULAR_EXPRESSION "[(]the stage's[)]|nan|inf "
+    LABELS gpe)
 # The same cube under a sun, with its subsurface table and with it emptied:
 # the raster's kept terms take the sun down by the table's weight too.
 add_test(NAME stage_subsurface_sun_once

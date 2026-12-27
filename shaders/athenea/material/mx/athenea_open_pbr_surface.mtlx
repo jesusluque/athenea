@@ -33,6 +33,7 @@
     <input name="transmission_tint" type="color3" value="1, 1, 1" />
     <input name="transmission_weight" type="float" value="0" />
     <input name="subsurface_color" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="subsurface_radius" type="color3" value="1, 1, 1" />
     <input name="subsurface_brdf_factor" type="color3" value="0.8, 0.8, 0.8" />
     <input name="subsurface_btdf_factor" type="color3" value="0.8, 0.8, 0.8" />
     <input name="subsurface_weight" type="float" value="0" />
@@ -387,6 +388,7 @@
       <input name="transmission_tint" type="color3" nodename="if_transmission_tint" />
       <input name="transmission_weight" type="float" interfacename="transmission_weight" />
       <input name="subsurface_color" type="color3" nodename="subsurface_color_nonnegative" />
+      <input name="subsurface_radius" type="color3" nodename="subsurface_radius_scaled" />
       <input name="subsurface_brdf_factor" type="color3" nodename="subsurface_thin_walled_brdf_factor" />
       <input name="subsurface_btdf_factor" type="color3" nodename="subsurface_thin_walled_btdf_factor" />
       <input name="subsurface_weight" type="float" interfacename="subsurface_weight" />

@@ -33,7 +33,7 @@ void athenea_standard_surface_bsdf(ClosureData closureData, float coat, float co
                                    float3 specular_color, float specular_ior, float2 roughness, float transmission,
                                    float3 transmission_color, float2 transmission_roughness, float sheen,
                                    float3 sheen_color, float sheen_roughness, float subsurface,
-                                   float3 subsurface_color, float thin_walled, float base, float3 base_color,
+                                   float3 subsurface_color, float3 subsurface_radius, float thin_walled, float base, float3 base_color,
                                    float diffuse_roughness, float3 coat_attenuation, float3 N, float3 coatN, float3 X,
                                    float3 coatX, out BSDF result)
 {
@@ -93,7 +93,7 @@ void athenea_standard_surface_bsdf(ClosureData closureData, float coat, float co
     index[kStandardSurfaceTranslucent] =
         athenea_node_diffuse(kLobeTranslucent, translucentWeight, subsurface_color, 0.0, 0u, N);
     index[kStandardSurfaceSubsurface] =
-        athenea_node_diffuse(kLobeOrenNayar, subsurfaceWeight, subsurface_color, 0.0, 0u, N);
+        athenea_node_subsurface(subsurfaceWeight, subsurface_color, subsurface_radius, N);
     index[kStandardSurfaceDiffuse] =
         athenea_node_diffuse(kLobeOrenNayar, diffuseWeight, base_color, diffuse_roughness, 0u, N);
 

@@ -12,9 +12,10 @@
     every vertex of a path. ATHENEA_STANDARD_SURFACE_GRAPH in the environment
     keeps MaterialX's graph (MaterialCompiler::create), to compare the two.
 
-    The node that fed only the subsurface's radius (subsurface_radius_scaled)
-    is left where it was and reaches nothing: the generator writes only what
-    the output reads, and the engine's subsurface is a diffuse lobe.
+    The subsurface's radius (subsurface_radius_scaled) reaches the node and
+    rides on the subsurface's diffuse lobe (kFlagSubsurface), where a shading
+    kernel never reads it and mesh2splat's diffusion solve does, through the
+    bake's read-back of the material.
   -->
   <nodedef name="ND_athenea_standard_surface_bsdf" node="athenea_standard_surface_bsdf" nodegroup="pbr">
     <input name="coat" type="float" value="0" />
@@ -35,6 +36,7 @@
     <input name="sheen_roughness" type="float" value="0.3" />
     <input name="subsurface" type="float" value="0" />
     <input name="subsurface_color" type="color3" value="1, 1, 1" />
+    <input name="subsurface_radius" type="color3" value="1, 1, 1" />
     <input name="thin_walled" type="float" value="0" />
     <input name="base" type="float" value="0.8" />
     <input name="base_color" type="color3" value="1, 1, 1" />
@@ -219,6 +221,7 @@
       <input name="sheen_roughness" type="float" interfacename="sheen_roughness" />
       <input name="subsurface" type="float" interfacename="subsurface" />
       <input name="subsurface_color" type="color3" nodename="coat_affected_subsurface_color" />
+      <input name="subsurface_radius" type="color3" nodename="subsurface_radius_scaled" />
       <input name="thin_walled" type="float" nodename="subsurface_selector" />
       <input name="base" type="float" interfacename="base" />
       <input name="base_color" type="color3" nodename="coat_affected_diffuse_color" />

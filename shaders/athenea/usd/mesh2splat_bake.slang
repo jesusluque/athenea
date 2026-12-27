@@ -49,8 +49,9 @@ struct BakeParams {
     uint indirect;       ///< the transfer keeps its indirect half
     uint cells;          ///< words a gaussian of a TX grid, 8 or 32, in entries of four after the coverage; 0 the first two
     uint first;          ///< m2sTransferInto: the slice's first gaussian in `records` (the answer and arrays are the slice's)
-    uint material;       ///< m2sTransferInto: three entries more a gaussian, the material read back
+    uint material;       ///< m2sTransferInto: six entries more a gaussian, the material read back
     uint layered;        ///< the records end in the thirteen floats of what the material layers over its base
+    uint subsurface;     ///< m2sTransferInto: write the subsurface's medium read back into `sssSampled`
 };
 
 StructuredBuffer<float4>     baked;
@@ -61,6 +62,11 @@ RWStructuredBuffer<int>      shadowBits; // 2 a gaussian, or `cells`
 RWStructuredBuffer<float>    reflected;  // 48 a gaussian, with `cells` and `indirect`: the reflected field
 RWStructuredBuffer<uint>     counts;
 StructuredBuffer<uint4>      samplings;  // m2sTransferInto, one a gaussian of the whole cloud (mesh2splat_gather)
+// m2sTransferInto, with `subsurface`: two a gaussian of the whole cloud --
+// (the subsurface's colour, the share of samples that met one), (its mean
+// free path, 0) -- zero where the material had none or was not read back.
+// What mesh2splat_sss's sssMediumSum averages over a part.
+RWStructuredBuffer<float4>   sssSampled;
 ConstantBuffer<BakeParams>   bake;
 
 [shader("compute")]
@@ -101,7 +107,7 @@ void m2sTransferInto(uint3 tid: SV_DispatchThreadID) {
     // The coverage, the bits, and with the cells the reflected field's
     // sixteen (technique::transferPlanes).
     const uint entries = coefficients + 1u + (bake.cells != 0 ? bake.cells / 4u + 16u : 1u) +
-                         (bake.material != 0 ? 4u : 0u);
+                         (bake.material != 0 ? 6u : 0u);
     const uint first = k * entries;
     const bool found = baked[first + coefficients].w > 0.0;
     if (!found) {
@@ -156,7 +162,14 @@ void m2sTransferInto(uint3 tid: SV_DispatchThreadID) {
         InterlockedAdd(counts[0], 1u);
     }
     if (found && bake.material != 0) {
-        m2sMaterialInto(k, first + entries - 4u);
+        m2sMaterialInto(k, first + entries - 6u);
+    }
+    if (bake.subsurface != 0u) {
+        const float4 colour = bake.material != 0 ? baked[first + entries - 2u] : float4(-1.0);
+        const float4 radius = bake.material != 0 ? baked[first + entries - 1u] : float4(-1.0);
+        const bool seen = found && colour.x >= 0.0 && radius.x >= 0.0 && colour.w > 0.0;
+        sssSampled[(bake.first + k) * 2u] = seen ? float4(max(colour.xyz, float3(0.0)), colour.w) : float4(0.0);
+        sssSampled[(bake.first + k) * 2u + 1u] = seen ? float4(max(radius.xyz, float3(0.0)), 0.0) : float4(0.0);
     }
 }
 
@@ -166,12 +179,14 @@ static const uint kSampleRoughness = 2u;
 static const uint kSampleCoatRoughness = 4u;
 static const uint kSampleMetallic = 8u;
 static const uint kSampleEmission = 16u;
+static const uint kSampleSubsurface = 32u;   // the host turns it into `bake.subsurface`
 
 /// WHAT THE STAGE COULD NOT SAY, FROM THE MATERIAL ITSELF: the fields its
-/// `samplings` name, taken from the three planes the bake read back
-/// (material_sample.slang: base colour and how much of it a diffuse lobe
-/// gave; roughness, metalness, coat roughness; emission and the samples; the
-/// tint over the reflection).
+/// `samplings` name, taken from the first four of the six planes the bake
+/// read back (material_sample.slang: base colour and how much of it a
+/// diffuse lobe gave; roughness, metalness, coat roughness; emission and the
+/// samples; the tint over the reflection). The last two, the subsurface's
+/// medium, go to `sssSampled`.
 /// -1 is a field the material had no lobe for, which keeps the record's.
 void m2sMaterialInto(uint k, uint planes) {
     const uint4 says = samplings[bake.first + k];

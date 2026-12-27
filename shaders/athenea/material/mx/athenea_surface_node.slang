@@ -96,6 +96,19 @@ uint athenea_node_diffuse(uint kind, float weight, float3 color, float roughness
     return atheneaPushLobe(lobe, N, float3(1.0, 0.0, 0.0));
 }
 
+// A solid's subsurface: a diffuse lobe marked as one, carrying its mean free
+// path (kFlagSubsurface).
+uint athenea_node_subsurface(float weight, float3 color, float3 radius, float3 N)
+{
+    if (weight < M_FLOAT_EPS)
+        return kBuildLobes;
+    Lobe lobe = atheneaLobe(kLobeOrenNayar);
+    lobe.colour0 = color;
+    lobe.colour1 = max(radius, float3(0.0));
+    lobe.flags = kFlagSubsurface;
+    return atheneaPushLobe(lobe, N, float3(1.0, 0.0, 0.0));
+}
+
 // athenea_layer_bsdf, for the base's lobe `index` weighing `weight` under a top
 // that reflects as a dielectric of index `overIor` (negative: it does not)
 // and lets `throughput` by: the lobe's weight in the layer. A dielectric

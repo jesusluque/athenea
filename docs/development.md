@@ -1394,8 +1394,14 @@ back from the material itself: the path tracer's first vertex evaluates the
 compiled material at the gaussian anyway, and with `BakePoints::material` it
 reduces that lobe stack to the gaussian's numbers
 (`athenea/material/material_sample`) and averages them over the samples into
-four planes after the transfer's; `m2sTransferInto` writes the fields the
-gaussian's `samplings` word names into its record. The reduction reads two
+six planes after the transfer's; `m2sTransferInto` writes the fields the
+gaussian's `samplings` word names into its record. The last two planes are
+the subsurface's medium -- the colour and the mean free path a lobe marked
+`kFlagSubsurface` carries -- which go to a buffer of their own
+(`sssSampled`), since a record has no room for them, and which the
+diffusion solve averages over each part by area (`sssMediumSum`,
+`sssMedium`). A surface node that adds a subsurface lobe pushes it with
+`athenea_node_subsurface`, radius and all. The reduction reads two
 things the closures leave on each lobe: the colours `multiply` nodes put on
 it (`lobeTint`, how a coat colour reaches the base) and how many `layer`
 nodes it is the base of (`lobeLayersOver`, how a coat is told from the

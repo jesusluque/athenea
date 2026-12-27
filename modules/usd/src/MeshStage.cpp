@@ -787,6 +787,17 @@ void warnOnce(const std::string& material, const std::string& topic, std::format
                 (!preview && graph(gltf ? "emissive_strength" : openPbr ? "emission_luminance" : "emission"))) {
                 out.sampled |= M::kSampleEmission;
             }
+            // THE SUBSURFACE'S MEDIUM, where a graph or a map gives its
+            // colour or its radius (a marble's veins, a skin's scatter
+            // map): the solve's mean free path and colour are then the
+            // part's area-weighted mean of what the device reads back, not
+            // the defaults read here. A metre where a bust's marble said
+            // five centimetres lit it two and a half times too bright.
+            if (!preview && out.subsurfaceWeight > 0.0F &&
+                (connected("subsurface_color") || connected("subsurface_radius") ||
+                 connected(openPbr ? "subsurface_radius_scale" : "subsurface_scale"))) {
+                out.sampled |= M::kSampleSubsurface;
+            }
         }
         // A colour the material lets light through keeps what is read here:
         // the conversion tints it towards the transmission colour, which a

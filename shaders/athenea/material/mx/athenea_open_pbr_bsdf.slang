@@ -35,7 +35,7 @@ void athenea_open_pbr_bsdf(ClosureData closureData, float fuzz_weight, float3 fu
                            float coat_weight, float coat_ior, float2 coat_roughness, float specular_weight,
                            float thin_film_weight, float3 metal_reflectivity, float3 specular_color, float2 roughness,
                            float ior, float3 transmission_tint, float transmission_weight, float3 subsurface_color,
-                           float3 subsurface_brdf_factor, float3 subsurface_btdf_factor, float subsurface_weight,
+                           float3 subsurface_radius, float3 subsurface_brdf_factor, float3 subsurface_btdf_factor, float subsurface_weight,
                            float thin_walled, float base_weight, float3 base_color, float base_diffuse_roughness,
                            float base_metalness, float3 base_darkening, float3 coat_attenuation, float3 N,
                            float3 coatN, float3 X, float3 coatX, out BSDF result)
@@ -114,7 +114,7 @@ void athenea_open_pbr_bsdf(ClosureData closureData, float fuzz_weight, float3 fu
         athenea_node_diffuse(kLobeOrenNayar, 1.0, subsurface_color, base_diffuse_roughness, 0u, N);
     index[kOpenPbrThinTranslucent] = athenea_node_diffuse(kLobeTranslucent, 1.0, subsurface_color, 0.0, 0u, N);
     index[kOpenPbrSubsurface] =
-        athenea_node_diffuse(kLobeOrenNayar, subsurfaceLobeWeight, subsurface_color, 0.0, 0u, N);
+        athenea_node_subsurface(subsurfaceLobeWeight, subsurface_color, subsurface_radius, N);
     index[kOpenPbrDiffuse] = athenea_node_diffuse(kLobeOrenNayar, diffuseWeight, base_color,
                                                       base_diffuse_roughness, kFlagEnergyCompensation, N);
 

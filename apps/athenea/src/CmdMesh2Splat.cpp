@@ -392,7 +392,8 @@ public:
                  {"sssFrame", &sss_.frame}, {"sssInject", &sss_.inject}, {"sssSeed", &sss_.seed},
                  {"sssFlood", &sss_.flood}, {"sssRhs", &sss_.rhs}, {"sssSweep", &sss_.sweep},
                  {"sssResidual", &sss_.residual}, {"sssOut", &sss_.out},
-                 {"sssExit", &sss_.exit}, {"sssBalance", &sss_.balance}}) {
+                 {"sssExit", &sss_.exit}, {"sssBalance", &sss_.balance},
+                 {"sssMediumSum", &sss_.mediumSum}, {"sssMedium", &sss_.medium}}) {
             ATHENEA_TRY(make("athenea/usd/mesh2splat_sss", entry, *into));
         }
         ATHENEA_TRY(make("athenea/usd/transfer_zonal_io", "zonalPoseRays", zonalPoseRays_));
@@ -2674,6 +2675,11 @@ private:
     /// Four words a gaussian: what its material's bake reads back, and what
     /// the conversion was handed (mesh2splat_gather's `samplings`).
     gpu::Buffer                              samplings_;
+    /// Two float4 a gaussian, where a part's subsurface is read back from
+    /// its material (StageMaterial::kSampleSubsurface): the colour and the
+    /// mean free path the bake found there (mesh2splat_bake's `sssSampled`),
+    /// averaged over the part by subsurfaceTransfer. Empty otherwise.
+    std::optional<gpu::Buffer>               sssSampled_;
     gpu::Buffer                              curvatures_;
     /// WHERE ON ITS SOURCE EACH GAUSSIAN STANDS (mesh2splat_gather): (mesh
     /// rank, triangle, cell i | j << 16, rank in its triangle), its st (NaN
@@ -2823,7 +2829,8 @@ private:
     /// The subsurface solve's kernels (mesh2splat_sss) and, by material,
     /// the runs of gaussians whose material scatters inside.
     struct SssKernels {
-        gpu::ComputeKernel zero, boxInit, box, frame, inject, seed, flood, rhs, sweep, residual, out, exit, balance;
+        gpu::ComputeKernel zero, boxInit, box, frame, inject, seed, flood, rhs, sweep, residual, out, exit, balance,
+            mediumSum, medium;
     } sss_;
     struct SssPart {
         const usd::StageMaterial* material = nullptr;
@@ -3252,7 +3259,7 @@ Result<void> Converter::transfer(const std::string& stage, double time, uint32_t
     const bool field = side > 0 && indirect;
     gpu::Device& device = library_->device();
     // The material read back where a material has a field the stage could not
-    // say (StageMaterial::sampled): three entries after the rest. Not for a
+    // say (StageMaterial::sampled): six entries after the rest. Not for a
     // zonal transfer, whose bake is of the bind pose's frames.
     const bool material = sampling_ && zonal == nullptr;
     const uint32_t transferEntries = coefficients + technique::transferPlanes(true, side);
@@ -3305,6 +3312,24 @@ Result<void> Converter::transfer(const std::string& stage, double time, uint32_t
         out.bounced.resize(indirect ? size_t{count_} * coefficients * 3 : 0);
         out.reflected.resize(field ? size_t{count_} * 48 : 0);
     }
+    // THE SUBSURFACE'S MEDIUM read back, where a part's colour or radius is a
+    // graph's or a map's (StageMaterial::kSampleSubsurface).
+    sssSampled_.reset();
+    const bool sssRead = material && options_->subsurfaceGrid > 0 &&
+                         std::any_of(sssParts_.begin(), sssParts_.end(), [](const SssPart& part) {
+                             return (part.material->sampled & usd::StageMaterial::kSampleSubsurface) != 0;
+                         });
+    if (sssRead) {
+        gpu::BufferDesc desc;
+        desc.bytes = uint64_t{count_} * 2 * 16;
+        desc.elementBytes = 16;
+        desc.label = "mesh2splat.sssSampled";
+        auto made16 = gpu::Buffer::create(device, desc);
+        if (!made16) return std::move(made16).error();
+        sssSampled_.emplace(std::move(*made16));
+    }
+    auto sssNone = made(4, "mesh2splat.sssSampledNone");
+    if (!sssNone) return std::move(sssNone).error();
     uint32_t reached = 0;
     uint32_t readBack = 0;   // gaussians the material was read back into
     double traced = 0.0;
@@ -3362,7 +3387,9 @@ Result<void> Converter::transfer(const std::string& stage, double time, uint32_t
             cursor["bake"]["cells"].setData(side == 0 ? 0u : words);
             cursor["bake"]["material"].setData(material ? 1u : 0u);
             cursor["bake"]["layered"].setData(layered_ ? 1u : 0u);
+            cursor["bake"]["subsurface"].setData(sssSampled_ ? 1u : 0u);
             cursor["samplings"].setBinding(samplings_.rhi());
+            cursor["sssSampled"].setBinding(sssSampled_ ? sssSampled_->rhi() : sssNone->rhi());
         });
         ATHENEA_TRY(batch.submit(true));
         uint32_t here[2] = {0, 0};
@@ -3467,23 +3494,42 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         auto fluenceB = buffer(uint64_t{cellCount} * k3, "sss.fluence");
         auto countersB = buffer(4, "sss.counters");
         const uint32_t groups = (std::max(n, cellCount) + 63) / 64;
-        auto partialB = buffer(uint64_t{groups} * 6, "sss.partial");
+        // Six floats a group for what sssOut and sssExit sum, seven for sssMediumSum.
+        auto partialB = buffer(uint64_t{groups} * 7, "sss.partial");
         auto sumsB = buffer(16, "sss.sums");
         if (!idsB || !directB || !bouncedB || !boxB || !frameB || !stateB || !sourceB || !hitsB || !slantB || !rhsB ||
             !fluenceB || !countersB || !partialB || !sumsB) {
             return Error(ErrorCode::OutOfMemory, "mesh2splat: cannot allocate the subsurface grid");
         }
         // THE MEDIUM, per channel: Chiang, Kutz and Burley's inversion of the
-        // colour that comes back out (Cycles' random walk), isotropic.
-        float sigmaA[4] = {0, 0, 0, 0}, diffusion[4] = {1, 1, 1, 1}, colour[4] = {1, 1, 1, 1};
+        // colour that comes back out (Cycles' random walk), isotropic -- of
+        // the stage's constants here, which sssMedium replaces with the
+        // part's mean of what the material gave where a graph or a map gives
+        // them (StageMaterial::kSampleSubsurface).
+        float mediumInit[16] = {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
         for (int c = 0; c < 3; ++c) {
             const float a = std::clamp(m.subsurfaceColour[c], 0.001F, 0.999F);
             const float alpha = 1.0F - std::exp(a * (-5.09406F + a * (2.61188F - a * 4.31805F)));
             const float s = 1.9F - a + 3.5F * (a - 0.8F) * (a - 0.8F);
             const float sigmaT = 1.0F / std::max(m.subsurfaceRadius[c] * s, 1e-9F);
-            sigmaA[c] = (1.0F - alpha) * sigmaT;
-            diffusion[c] = 1.0F / (3.0F * sigmaT);
-            colour[c] = a;
+            mediumInit[c] = (1.0F - alpha) * sigmaT;
+            mediumInit[4 + c] = 1.0F / (3.0F * sigmaT);
+            mediumInit[8 + c] = a;
+            mediumInit[12 + c] = m.subsurfaceRadius[c];
+        }
+        const bool readMedium = sssSampled_ && (m.sampled & usd::StageMaterial::kSampleSubsurface) != 0;
+        gpu::BufferDesc mediumDesc;
+        mediumDesc.bytes = sizeof(mediumInit);
+        mediumDesc.elementBytes = 16;
+        mediumDesc.label = "sss.medium";
+        auto mediumB = gpu::Buffer::create(device, mediumDesc, mediumInit);
+        gpu::BufferDesc noneDesc;
+        noneDesc.bytes = 32;
+        noneDesc.elementBytes = 16;
+        noneDesc.label = "sss.sampledNone";
+        auto sampledNone = gpu::Buffer::create(device, noneDesc);
+        if (!mediumB || !sampledNone) {
+            return Error(ErrorCode::OutOfMemory, "mesh2splat: cannot allocate the subsurface medium");
         }
         const float eta = std::max(m.ior, 1.01F);
         const float fdr = -1.440F / (eta * eta) + 0.710F / eta + 0.668F + 0.0636F * eta;
@@ -3511,9 +3557,8 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
             cursor["sss"]["perRecord"].setData(recordFloats());
             cursor["sss"]["coefficients"].setData(coefficients);
             cursor["sss"]["grid"].setData(grid);
-            cursor["sss"]["sigmaA"].setData(sigmaA, sizeof(sigmaA));
-            cursor["sss"]["diffusion"].setData(diffusion, sizeof(diffusion));
-            cursor["sss"]["colour"].setData(colour, sizeof(colour));
+            cursor["medium"].setBinding(mediumB->rhi());
+            cursor["sssSampled"].setBinding(readMedium ? sssSampled_->rhi() : sampledNone->rhi());
             cursor["sss"]["weight"].setData(std::clamp(m.subsurfaceWeight, 0.0F, 1.0F));
             cursor["sss"]["boundary"].setData(boundary);
             cursor["sss"]["omega"].setData(1.9F);
@@ -3528,6 +3573,12 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         };
         {
             gpu::CommandBatch batch(device);
+            if (readMedium) {
+                const uint32_t gaussianGroups = (n + 63) / 64;
+                sss_.mediumSum.dispatch(batch, {gaussianGroups * 64, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
+                sss_.medium.dispatch(batch, {1, 1, 1},
+                                     [&](rhi::ShaderCursor c) { params(c, 0, 0, 0, gaussianGroups); });
+            }
             zero(batch, *stateB, cellCount);
             zero(batch, *sourceB, cellCount * k3);
             zero(batch, *hitsB, cellCount);
@@ -3591,6 +3642,8 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         ATHENEA_TRY(frameB->read(device, 0, sizeof(cell), cell));
         float balance[16] = {};
         ATHENEA_TRY(sumsB->read(device, 0, sizeof(balance), balance));
+        float medium[16] = {};
+        ATHENEA_TRY(mediumB->read(device, 0, sizeof(medium), medium));
         ATHENEA_TRY(directB->read(device, 0, direct.size() * sizeof(float), direct.data()));
         ATHENEA_TRY(bouncedB->read(device, 0, bounced.size() * sizeof(float), bounced.data()));
         for (uint32_t i = 0; i < n; ++i) {
@@ -3600,12 +3653,13 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         }
         const double ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-        cli::out("mesh2splat: subsurface %s: %u gaussians, grid %u (cell %.4g), mean free path %.4g %.4g %.4g, "
-                 "%u flood passes, %u sweeps, residual %.3g of the source, out of in %.3f %.3f %.3f, hand-back "
+        cli::out("mesh2splat: subsurface %s: %u gaussians, grid %u (cell %.4g), mean free path %.4g %.4g %.4g "
+                 "and colour %.3g %.3g %.3g %s, %u flood passes, %u sweeps, residual %.3g of the source, out of in %.3f %.3f %.3f, hand-back "
                  "scaled by %.3f %.3f %.3f, %.0f ms\n",
                  path.c_str(), n, grid, static_cast<double>(cell[3]),
-                 static_cast<double>(m.subsurfaceRadius[0]), static_cast<double>(m.subsurfaceRadius[1]),
-                 static_cast<double>(m.subsurfaceRadius[2]), floods, sweeps,
+                 static_cast<double>(medium[12]), static_cast<double>(medium[13]), static_cast<double>(medium[14]),
+                 static_cast<double>(medium[8]), static_cast<double>(medium[9]), static_cast<double>(medium[10]),
+                 medium[15] > 0.0F ? "(read back from the material)" : "(the stage's)", floods, sweeps,
                  counts[2] > 0 ? static_cast<double>(counts[1]) / static_cast<double>(counts[2]) : 0.0,
                  static_cast<double>(balance[6] != 0 ? balance[9] / balance[6] : 0),
                  static_cast<double>(balance[7] != 0 ? balance[10] / balance[7] : 0),

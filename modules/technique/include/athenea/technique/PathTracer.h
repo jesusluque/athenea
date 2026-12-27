@@ -181,10 +181,12 @@ struct BakePoints {
     /// `kBakeMaterialPlanes` planes after everything else -- (base colour,
     /// the share of it a diffuse lobe gave), (roughness, metalness, the
     /// coat's roughness, 0), (emission, the samples), (the tint over the
-    /// metal's or the specular's reflection, 0) -- with -1 where the
-    /// material had no such lobe (`athenea/material/material_sample`). What
-    /// a conversion uses where an input is computed by a graph and a
-    /// constant or a plain map cannot carry it.
+    /// metal's or the specular's reflection, 0), (the subsurface's colour,
+    /// the share of samples that met one), (its mean free path, 0) -- with
+    /// -1 where the material had no such lobe
+    /// (`athenea/material/material_sample`). What a conversion uses where an
+    /// input is computed by a graph and a constant or a plain map cannot
+    /// carry it.
     bool               material = false;
     /// SEEN FROM ONE PLACE (`mesh2splat --bake-toward`): every path of a
     /// gaussian that faces it looks from a point within `towardRadius` of
@@ -198,7 +200,7 @@ struct BakePoints {
 };
 
 /// The planes a transfer that reads the material back writes after the rest.
-inline constexpr uint32_t kBakeMaterialPlanes = 4;
+inline constexpr uint32_t kBakeMaterialPlanes = 6;
 [[nodiscard]] inline uint32_t bakeMaterialPlanes(bool transfer, bool material) noexcept {
     return transfer && material ? kBakeMaterialPlanes : 0u;
 }

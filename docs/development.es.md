@@ -1462,8 +1462,14 @@ un material así los lee del propio material: el primer vértice del path tracer
 evalúa de todos modos el material compilado en la gaussiana, y con
 `BakePoints::material` reduce esa pila de lóbulos a los números de la
 gaussiana (`athenea/material/material_sample`) y los promedia sobre las
-muestras en cuatro planos tras los del transfer; `m2sTransferInto` escribe en su
-registro los campos que nombra la palabra `samplings` de la gaussiana. La
+muestras en seis planos tras los del transfer; `m2sTransferInto` escribe en su
+registro los campos que nombra la palabra `samplings` de la gaussiana. Los dos
+últimos planos son el medio del subsurface -- el color y el recorrido libre
+medio que lleva un lóbulo marcado `kFlagSubsurface` --, que van a un buffer
+propio (`sssSampled`), porque en el registro no caben, y que el solve de
+difusión promedia por área sobre cada parte (`sssMediumSum`, `sssMedium`). Un
+nodo de superficie que añade un lóbulo de subsurface lo empuja con
+`athenea_node_subsurface`, con su radio. La
 reducción lee dos cosas que los closures dejan en cada lóbulo: los colores que
 le ponen los nodos `multiply` (`lobeTint`, por donde el color del coat llega a
 la base) y de cuántos nodos `layer` es la base (`lobeLayersOver`, por donde se

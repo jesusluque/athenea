@@ -33751,7 +33751,40 @@ Cycles 0.510; the Unreal plugin with the table gives 0.392 against athenea's 0.3
 median at 1024 px 53.9 ms before, 53.2 ms after. `stage_subsurface_sun_once` holds it: the energy test's cube
 under a 5 degree sun (`tests/data/sun_sky.exr`, 128x64 half floats) with its table and with the weight 0.
 
+**The medium from the material (0.8.3).** The medium was read off the stage, and a colour or a radius
+computed by a graph -- what Blender and Poly Haven exports write: the Poly Haven marble bust's radius is
+`(0.5, 0.3, 0.3)` times a channel of a texture times 0.15, its colour the same texture graph as its base --
+kept the defaults, a mean free path of 1 m and a colour of 0.8. The bust came out 2.2 to 2.9 times the path
+trace's mean (relMSE 2.50), and with the solve off 1.08 (0.081). Now:
+
+- standard_surface's and OpenPBR's fused nodes take `subsurface_radius` (the radius times its scale, the
+  node the generator used to drop) and push the solid's subsurface with `athenea_node_subsurface`: an
+  Oren-Nayar lobe flagged `kFlagSubsurface` with the radius in `colour1`, which no shading kernel reads.
+  `<subsurface_bsdf>` does the same.
+- The bake's material read-back (`material_sample.slang`) reduces those lobes too, by their weights: two
+  planes more (`kBakeMaterialPlanes` 4 to 6), the subsurface's colour with the share of samples that met
+  one, and its mean free path. `m2sTransferInto` writes them to `sssSampled`, two float4 a gaussian, since
+  a record has no room.
+- `MeshStage` sets `kSampleSubsurface` where a graph or a map gives `subsurface_color`, the radius or its
+  scale. For such a part `sssMediumSum` sums colour and radius by each gaussian's area (and its share of
+  samples that met a subsurface), and one thread (`sssMedium`) takes the means through Chiang, Kutz and
+  Burley into the medium buffer the solve reads in place of the constants it was handed. A part of
+  constants keeps the stage's numbers, worked out by the host as before. The log says which it took.
+
+Measured against the path trace at 960x540, 600 000 gaussians, 256 paths (the reference takes the
+subsurface lobe as diffuse, so the solve is not expected to reach the solve-off numbers):
+
+| part | before: relMSE, mean / path trace | after | the medium the solve took |
+|---|---|---|---|
+| marble bust (Poly Haven) | 2.50, 2.22 2.44 2.91 | 0.129, 1.05 1.06 1.05 | 2.8, 1.7, 1.7 cm; colour 0.36 0.32 0.27 |
+| skin head | 1.38, 1.36 2.30 2.70 | 0.090, 0.92 1.01 1.05 | 1.0, 0.35, 0.2 cm; colour 0.53 0.33 0.28 |
+
+`mesh2splat_subsurface_graph` holds it: the energy test's cube with its colour and radius computed by a
+graph must print the cube's 3 mm radius and its colour, read back from the material.
+
 **Not done.**
+- A `subsurface` weight computed by a graph still reads as its constant (0: no solve).
+- The medium is one per part, the mean: a map that varies the radius across a part is averaged.
 - A decimated cloud does not carry the subsurface table yet.
 - A `.athc` does not carry it either: the Unreal plugin takes a weight a cloud from its samples manifest.
 - The grid's 64 cells show as rings on the stem.
@@ -33759,4 +33792,3 @@ under a 5 degree sun (`tests/data/sun_sky.exr`, 128x64 half floats) with its tab
   surface.
 - The ctest is the energy check (`mesh2splat_subsurface_energy`, a marble cube under a uniform sky); a slab whose reflectance the dipole gives is not done.
 - A skinned cloud, which would need the solve a frame.
-- A textured `subsurface_color` takes its default.

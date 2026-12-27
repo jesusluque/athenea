@@ -6,6 +6,20 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
+## 0.8.3 — 2026-12-27
+
+The branch `sss-graph`, on 0.8.2.
+
+- **The subsurface solve reads its medium from the material**: where a graph
+  or a map gives `subsurface_color`, `subsurface_radius` or its scale -- as
+  Blender and Poly Haven exports write them -- the diffusion solve took the
+  defaults, a mean free path of 1 m and a colour of 0.8, and a textured
+  marble bust came out 2.2 to 2.9 times too bright. The bake now reads the
+  subsurface's colour and radius back from the material at each gaussian,
+  and the solve takes each part's mean by area. The marble bust's relMSE
+  against the path trace went from 2.50 to 0.13, a skin head's from 1.38 to
+  0.09. The log line says which medium the solve took.
+
 ## 0.8.2 — 2026-12-26
 
 The branch `sss-viewless`, on 0.8.1.

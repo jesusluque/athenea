@@ -54,6 +54,13 @@ public struct MaterialSample {
     /// left white whitens what the coat tints gold at every angle.
     public float3 reflectionTint;
     public float  reflectionTintSeen;
+    /// THE SUBSURFACE'S MEDIUM, where a lobe stands for one
+    /// (kFlagSubsurface): the colour that comes back out and the mean free
+    /// path, by the lobes' weights. What mesh2splat's diffusion solve takes
+    /// when a graph computes them; nothing else reads them.
+    public float3 subsurfaceColour;
+    public float3 subsurfaceRadius;
+    public float  subsurfaceSeen;
 };
 
 float sampleHeft(float3 weight) { return dot(max(weight, float3(0.0)), kSampleLuminance) + 1.0e-6; }
@@ -97,6 +104,10 @@ public MaterialSample materialSampleOf(__constref LobeStack stack, bool saidMeta
     out.emission = stack.emission;
     out.reflectionTint = float3(1.0);
     out.reflectionTintSeen = 0.0;
+    out.subsurfaceColour = float3(0.0);
+    out.subsurfaceRadius = float3(0.0);
+    out.subsurfaceSeen = 0.0;
+    float subsurfaceHeft = 0.0;
     bool conductor = false;
     for (uint k = 0; k < stack.count; ++k) {
         conductor = conductor || stack.lobes[k].kind == kLobeConductor;
@@ -118,6 +129,11 @@ public MaterialSample materialSampleOf(__constref LobeStack stack, bool saidMeta
         if (sampleIsDiffuse(lobe)) {
             diffuse += lobe.colour0 * lobeTint(lobe) * heft;
             diffuseHeft += heft;
+            if ((lobe.flags & kFlagSubsurface) != 0u) {
+                out.subsurfaceColour += lobe.colour0 * heft;
+                out.subsurfaceRadius += lobe.colour1 * heft;
+                subsurfaceHeft += heft;
+            }
         } else if (sampleIsMetal(lobe, saidMetal, conductor)) {
             const float3 reflectivity =
                 lobe.kind == kLobeConductor ? conductorReflectivity(lobe.colour0, lobe.colour1) : lobe.colour0;
@@ -194,10 +210,15 @@ public MaterialSample materialSampleOf(__constref LobeStack stack, bool saidMeta
         out.reflectionTint = specularTint / specularHeft;
         out.reflectionTintSeen = 1.0;
     }
+    if (subsurfaceHeft > 0.0) {
+        out.subsurfaceColour /= subsurfaceHeft;
+        out.subsurfaceRadius /= subsurfaceHeft;
+        out.subsurfaceSeen = 1.0;
+    }
     return out;
 }
 
-/// THE SUMS A BAKE KEEPS OVER ITS SAMPLES, and the four planes they become
+/// THE SUMS A BAKE KEEPS OVER ITS SAMPLES, and the six planes they become
 /// (materialSumsPlanes).
 public struct MaterialSums {
     public float4 albedo;      ///< rgb summed where seen, w the count
@@ -208,6 +229,8 @@ public struct MaterialSums {
     public float3 emission;
     public float  samples;
     public float4 reflectionTint;   ///< rgb summed where seen, w the count
+    public float4 subsurfaceColour; ///< rgb summed where seen, w the count
+    public float3 subsurfaceRadius; ///< summed where the colour was seen
 };
 
 public MaterialSums materialSumsZero() {
@@ -220,6 +243,8 @@ public MaterialSums materialSumsZero() {
     s.emission = float3(0.0);
     s.samples = 0.0;
     s.reflectionTint = float4(0.0);
+    s.subsurfaceColour = float4(0.0);
+    s.subsurfaceRadius = float3(0.0);
     return s;
 }
 
@@ -232,12 +257,16 @@ public void materialSumsAdd(inout MaterialSums sums, MaterialSample m) {
     sums.emission += m.emission;
     sums.samples += 1.0;
     sums.reflectionTint += float4(m.reflectionTint * m.reflectionTintSeen, m.reflectionTintSeen);
+    sums.subsurfaceColour += float4(m.subsurfaceColour * m.subsurfaceSeen, m.subsurfaceSeen);
+    sums.subsurfaceRadius += m.subsurfaceRadius * m.subsurfaceSeen;
 }
 
 /// The planes, as means: (albedo, diffuse share), (roughness or -1, metallic,
 /// coat roughness or -1, 0), (emission, samples), (the reflection's tint or
-/// -1, 0). -1: never seen.
-public void materialSumsPlanes(MaterialSums sums, out float4 p0, out float4 p1, out float4 p2, out float4 p3) {
+/// -1, 0), (the subsurface's colour or -1, the share of samples that met
+/// one), (its mean free path or -1, 0). -1: never seen.
+public void materialSumsPlanes(MaterialSums sums, out float4 p0, out float4 p1, out float4 p2, out float4 p3,
+                               out float4 p4, out float4 p5) {
     const float n = max(sums.samples, 1.0);
     p0 = sums.albedo.w > 0.0 ? float4(sums.albedo.xyz / sums.albedo.w, sums.diffuse / sums.albedo.w)
                              : float4(-1.0, -1.0, -1.0, 0.0);
@@ -246,4 +275,7 @@ public void materialSumsPlanes(MaterialSums sums, out float4 p0, out float4 p1, 
     p2 = float4(sums.emission / n, sums.samples);
     p3 = sums.reflectionTint.w > 0.0 ? float4(sums.reflectionTint.xyz / sums.reflectionTint.w, 0.0)
                                      : float4(-1.0, -1.0, -1.0, 0.0);
+    const float sss = sums.subsurfaceColour.w;
+    p4 = sss > 0.0 ? float4(sums.subsurfaceColour.xyz / sss, sss / n) : float4(-1.0, -1.0, -1.0, 0.0);
+    p5 = sss > 0.0 ? float4(sums.subsurfaceRadius / sss, 0.0) : float4(-1.0, -1.0, -1.0, 0.0);
 }

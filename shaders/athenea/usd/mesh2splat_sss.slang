@@ -18,7 +18,10 @@
 // `subsurface_radius` times its scale, the single-scattering albedo is
 // inverted from the colour that comes back out by Chiang, Kutz and Burley's
 // fit (2016) -- the one Cycles' random walk takes -- and the scattering is
-// isotropic. Diffusion: D = 1 / (3 sigma_t), a Robin boundary of
+// isotropic. Where a graph or a map gives the colour or the radius
+// (StageMaterial::kSampleSubsurface) they are the part's mean, by area, of
+// what the bake read back of the material at each gaussian (sssMediumSum,
+// sssMedium); otherwise the stage's constants, which the host writes. Diffusion: D = 1 / (3 sigma_t), a Robin boundary of
 // A = (1 + Fdr) / (1 - Fdr) at the material's index (Groenhuis' Fdr).
 //
 // The grid: `grid` cells a side over the part's box with two cells of
@@ -33,9 +36,6 @@ struct SssParams {
     uint   perRecord;     ///< floats a record
     uint   coefficients;  ///< harmonics a gaussian: 9 or 16
     uint   grid;          ///< cells a side
-    float4 sigmaA;        ///< absorption per unit length, rgb
-    float4 diffusion;     ///< D per channel, rgb (unit length)
-    float4 colour;        ///< the colour that comes back out, rgb
     float  weight;        ///< `subsurface`: the share of the diffuse that scatters inside
     float  boundary;      ///< A, the Robin boundary's factor
     float  omega;         ///< SOR's relaxation
@@ -61,6 +61,11 @@ RWStructuredBuffer<uint>    counters;  // [0] cells changed (sssFlood); [1], [2]
 RWStructuredBuffer<uint>    zeroed;    // sssZero's target
 RWStructuredBuffer<float>   partial;   // six floats a group of 64: what sssOut and sssExit sum
 RWStructuredBuffer<float>   sums;      // [0..5] the gaussians' a E and a M, [6..11] the grid's in and out, [12..14] kappa
+// THE MEDIUM, per channel: [0] sigma_a (per unit length), [1] D, [2] the
+// colour that comes back out, [3] the mean free path and the area it was
+// averaged over (0: the stage's constants stood).
+RWStructuredBuffer<float4>  medium;
+StructuredBuffer<float4>    sssSampled;   // two a gaussian of the cloud (mesh2splat_bake's `sssSampled`)
 ConstantBuffer<SssParams>   sss;
 
 static const float kFixed = 1048576.0;   // 2^20: the source's fixed point
@@ -159,7 +164,7 @@ static const int3 kSteps[6] = { int3(1, 0, 0), int3(-1, 0, 0), int3(0, 1, 0),
 /// is G phi, with G = h / (h / 2D + 2A).
 float boundaryConductance(uint channel) {
     const float h = frame[0].w;
-    const float d = sss.diffusion[channel];
+    const float d = medium[1][channel];
     return h / (h / (2.0 * d) + 2.0 * sss.boundary);
 }
 
@@ -331,10 +336,10 @@ void balance(uint cell, uint j, out float diagonal, out float neighbours) {
     const uint k3 = sss.coefficients * 3u;
     const uint channel = j % 3u;
     const float h = frame[0].w;
-    const float d = sss.diffusion[channel];
+    const float d = medium[1][channel];
     const float gOut = boundaryConductance(channel);
     const uint3 c = uint3(cell % g, (cell / g) % g, cell / (g * g));
-    diagonal = sss.sigmaA[channel] * h * h;
+    diagonal = medium[0][channel] * h * h;
     neighbours = 0.0;
     [unroll] for (uint s = 0; s < 6u; ++s) {
         if (outsideAt(c, kSteps[s])) {
@@ -526,8 +531,78 @@ void sssBalance(uint3 tid: SV_DispatchThreadID) {
             // of what enters it, and diffusion, which does not hold where
             // absorption wins (a ketchup's green, albedo 0.006), lets out far
             // more near the boundary.
-            const float ratio = min(sums[6u + c] != 0.0 ? sums[9u + c] / sums[6u + c] : 0.0, sss.colour[c]);
+            const float ratio = min(sums[6u + c] != 0.0 ? sums[9u + c] / sums[6u + c] : 0.0, medium[2][c]);
             sums[12u + c] = sums[3u + c] != 0.0 ? ratio * sums[c] / sums[3u + c] : 1.0;
         }
     }
+}
+
+groupshared float gMedium[64 * 7];
+
+/// THE MEDIUM FROM THE MATERIAL ITSELF (StageMaterial::kSampleSubsurface):
+/// each gaussian's colour and mean free path as the bake read them back,
+/// weighed by its share of the surface and by the share of its samples that
+/// met a subsurface -- seven sums a group of 64 into `partial`, a*colour,
+/// a*radius, a.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void sssMediumSum(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV_GroupThreadID) {
+    float v[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    if (tid.x < sss.count) {
+        const uint g = ids[tid.x];
+        const float4 colour = sssSampled[g * 2u];
+        const float4 radius = sssSampled[g * 2u + 1u];
+        const float a = areaOf(tid.x) * colour.w;
+        v[0] = a * colour.x;
+        v[1] = a * colour.y;
+        v[2] = a * colour.z;
+        v[3] = a * radius.x;
+        v[4] = a * radius.y;
+        v[5] = a * radius.z;
+        v[6] = a;
+    }
+    [unroll] for (uint q = 0; q < 7u; ++q) gMedium[lid.x * 7u + q] = v[q];
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 32u; stride > 0u; stride >>= 1) {
+        if (lid.x < stride) {
+            [unroll] for (uint q = 0; q < 7u; ++q) gMedium[lid.x * 7u + q] += gMedium[(lid.x + stride) * 7u + q];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lid.x == 0u) {
+        [unroll] for (uint q = 0; q < 7u; ++q) partial[gid.x * 7u + q] = gMedium[q];
+    }
+}
+
+/// The part's means, and the medium they describe (the header's: Chiang,
+/// Kutz and Burley's inversion, D = 1 / (3 sigma_t)), over the host's
+/// constants. One thread folds the `partials` groups; a part none of whose
+/// samples met a subsurface keeps the constants.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void sssMedium(uint3 tid: SV_DispatchThreadID) {
+    float total[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    for (uint g = 0; g < sss.partials; ++g) {
+        [unroll] for (uint q = 0; q < 7u; ++q) total[q] += partial[g * 7u + q];
+    }
+    if (!(total[6] > 0.0)) {
+        return;
+    }
+    float4 sigmaA = float4(0.0);
+    float4 diffusion = float4(1.0);
+    float4 colour = float4(1.0);
+    float3 radius = float3(total[3], total[4], total[5]) / total[6];
+    [unroll] for (uint c = 0; c < 3u; ++c) {
+        const float a = clamp(total[c] / total[6], 0.001, 0.999);
+        const float alpha = 1.0 - exp(a * (-5.09406 + a * (2.61188 - a * 4.31805)));
+        const float s = 1.9 - a + 3.5 * (a - 0.8) * (a - 0.8);
+        const float sigmaT = 1.0 / max(radius[c] * s, 1e-9);
+        sigmaA[c] = (1.0 - alpha) * sigmaT;
+        diffusion[c] = 1.0 / (3.0 * sigmaT);
+        colour[c] = a;
+    }
+    medium[0] = sigmaA;
+    medium[1] = diffusion;
+    medium[2] = colour;
+    medium[3] = float4(radius, total[6]);
 }
