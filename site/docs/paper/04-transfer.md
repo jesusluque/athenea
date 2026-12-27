@@ -616,7 +616,7 @@ Since a sun the dome gives up (§4.3) reaches the body by its exact cosine, outs
 
 </div>
 
-![Figure 13. The OpenChessSet pawn in white marble, drawn by athenea's raster from the cloud baked without the subsurface solve (left) and with it (right), backlit (top) and side-lit under a sun (bottom). Against Cycles' random walk on the marble: relMSE 0.372 without the solve and 0.085 with it backlit; 0.041 with it side-lit under a sun (0.8.2).](figures/img-subsurface.jpg)
+![Figure 13. The OpenChessSet pawn in white marble, drawn by athenea's raster from the cloud baked without the subsurface solve (left) and with it (right), backlit (top) and side-lit under a sun (bottom). Against Cycles' random walk on the marble: relMSE 0.372 without the solve and 0.085 with it backlit; 0.041 with it side-lit under a 14-degree sun (0.8.2).](figures/img-subsurface.jpg)
 
 **Reading Figure 13** — Backlit, the part without the solve is dark: what it bakes is the light its surface receives, and the light comes from behind. With the solve, the light that enters the far side leaves through the stem, the collar and the base, thinner parts brighter. Side-lit, the solve warms the shadowed side and softens the terminator. The rings on the stem are the 64³ grid's cells (§4.5.1, not done).
 

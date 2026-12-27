@@ -631,7 +631,7 @@ Como un sol que el domo separa (§4.3) llega al cuerpo por su coseno exacto, fue
 
 </div>
 
-![Figura 13. El peón del OpenChessSet en mármol blanco, dibujado por el raster de athenea desde la nube horneada sin el solve de subsurface (izquierda) y con él (derecha), a contraluz (arriba) y con luz lateral bajo un sol (abajo). Frente al random walk de Cycles sobre el mármol: relMSE 0,372 sin el solve y 0,085 con él a contraluz; 0,041 con él y luz lateral bajo un sol (0.8.2).](figures/img-subsurface.jpg)
+![Figura 13. El peón del OpenChessSet en mármol blanco, dibujado por el raster de athenea desde la nube horneada sin el solve de subsurface (izquierda) y con él (derecha), a contraluz (arriba) y con luz lateral bajo un sol (abajo). Frente al random walk de Cycles sobre el mármol: relMSE 0,372 sin el solve y 0,085 con él a contraluz; 0,041 con él y luz lateral bajo un sol de 14° (0.8.2).](figures/img-subsurface.jpg)
 
 **Lectura de la figura 13** — A contraluz, la pieza sin el solve sale oscura: lo que hornea es la luz que recibe su superficie, y la luz viene de detrás. Con el solve, la luz que entra por la cara de atrás sale por el fuste, el cuello y la base, más clara donde la pieza es más fina. Con luz lateral, el solve calienta la cara en sombra y suaviza el terminador. Los anillos del fuste son las celdas de la rejilla de 64³ (§4.5.1, no hecho).
 

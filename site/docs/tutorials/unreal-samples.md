@@ -159,11 +159,20 @@ stages (`levels/<level>_athz.usda`) carry these
 values copied from each source cloud, and `manifest.json` lists them by prim
 name. In Unreal a `.athz` is imported directly, and its glass index and
 subsurface weight are set on the imported asset (`GlassIor`, `Subsurface`)
-from that manifest. Each level's stage also holds a RenderSettings prim
-that renders its frame at 1920x1080 with the dome hidden
+from that manifest.
+
+athenea itself does not yet relight a TX cloud it streams from a `.athz` or a
+`.athc`: that path draws the gaussians without their transfer, in their base
+colour, even with `relight` on (`docs/decisions.md`, "Not done"). athenea's
+reference frame for each level therefore comes from the stage that references
+the full `.usdc` clouds, `levels/<level>.usda`. Each level's stage holds a
+RenderSettings prim that renders its frame at 1920x1080 with the dome hidden
 (`athenea:domeVisible` off), the frame the plugin's `Athenea.Samples` test
 compares its capture with:
 
 ```sh
-athenea stage levels/L_Chess_athz.usda --render-settings /Render/Settings
+athenea stage levels/L_Chess.usda --render-settings /Render/Settings
 ```
+
+A shadow catcher writes only the frame's alpha in athenea, the shadow to
+composite, and no colour; the comparison hides Unreal's catcher too.

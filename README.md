@@ -61,7 +61,7 @@ gallery of the [athenea Samples for Unreal](https://jesusluque.github.io/athenea
 raster from the cloud baked without the subsurface solve and with it: the
 light that enters the far side leaves through the stem and the base. Against
 Cycles' random walk on the marble, relMSE 0.372 without the solve and 0.085
-with it; side lit under a sun, 0.041 and mean 0.97 of Cycles (0.8.2). The solve
+with it; side-lit under a 14-degree sun, 0.041 and mean 0.97 of Cycles (0.8.2). The solve
 adds 2.3 s to a 120 s bake, and nothing to a frame
 ([§4.5.1](https://jesusluque.github.io/athenea/paper/04-transfer/#451-scattering-inside-the-body-subsurface)).*
 
