@@ -361,7 +361,7 @@ struct RenderSettings {
     /// nearly opaque are blended front to back, and the one that comes first
     /// covers part of its neighbour: a scene made of a frame's pixels stands
     /// a part of a pixel aside of that frame, and blurred. With this the
-    /// gaussians that follow one another within 2 % of a depth are one
+    /// gaussians that follow one another within 5 % of a depth are one
     /// surface: together they cover what the blend says they cover, and its
     /// colour is theirs weighed by opacity times exp(-this * (d^2 - the
     /// least d^2)), d a centre's distance from the pixel in pixels -- the

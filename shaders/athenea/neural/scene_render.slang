@@ -66,7 +66,6 @@ struct RenderLookParams {
     float centreX; float centreY;
     float tolerance;                 // a surface is held where the scene's depth is within this share of its own
     float spread;                    // a disc's standard deviation, in footprints at its own depth
-    float asideX; float asideY;      // where in its pixel a gaussian is made, off the middle (pixels)
     float r0x; float r0y; float r0z; float r0w;   // view to world, three rows
     float r1x; float r1y; float r1z; float r1w;
     float r2x; float r2y; float r2z; float r2w;
@@ -502,11 +501,7 @@ void renderPack(uint3 tid: SV_DispatchThreadID) {
             }
         }
     }
-    // OFF THE MIDDLE OF ITS PIXEL, where asked (`aside`). Discs a pixel apart and nearly opaque are drawn
-    // in an order, and the one drawn first covers part of the next: seen from the eye that made them the
-    // picture stands a part of a pixel to one side of the frame it was made of. Made that much to the
-    // other side it stands on it -- from that eye, and from no other.
-    const float3 here = viewPoint(float(mid.x) + 0.5 + params.asideX, float(mid.y) + 0.5 + params.asideY, z);
+    const float3 here = viewPoint(float(mid.x) + 0.5, float(mid.y) + 0.5, z);
     const float3 world = toWorld(here);
     const float3 eye = float3(params.r0w, params.r1w, params.r2w);
     const float3 eyeward = normalize(eye - world);

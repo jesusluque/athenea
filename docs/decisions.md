@@ -34252,7 +34252,9 @@ and the one drawn first covers part of its neighbour; from the eye that made the
 grid on its pixels, that is the whole picture a part of a pixel to one side. From another eye the order
 is another and there is no one side.
 
-**What is done.** `shoot --aside X Y` (0 0): a gaussian made that far off its pixel's middle
+**What was done, and taken away the same day** (the section after the next: the blend by the nearest
+cures it for every eye, and with it a gaussian made aside reads 32.86 and 29.91 dB for 35.01 in the
+middle). `shoot --aside X Y` (0 0): a gaussian made that far off its pixel's middle
 (`RenderLookSettings::asideX/Y`, scene_render.slang). Not the default:
 
 | | as it is | `--aside -0.25 -0.3` |
@@ -34289,7 +34291,7 @@ So it is the overlap: discs a pixel apart, nearly opaque, blended front to back,
 first takes its neighbour's pixel as well as its own.
 
 **What is done.** `RenderSettings::surfaceNearest` (splat_blend.slang; 0 everywhere but here). The
-gaussians that follow one another within 2 % of a depth are one surface at a pixel. What they cover is
+gaussians that follow one another within 5 % of a depth are one surface at a pixel. What they cover is
 what the blend took from the transmittance over them, unchanged; the colour is theirs weighed by opacity
 times exp(-k (d² - the least d²)), d a centre's distance from the pixel. Weights, depth, mattes and lifts
 stay the blend's. `neural-scene shoot` draws its scene so, and `render` a scene that a shoot made
@@ -34327,10 +34329,43 @@ k = 1 for Sponza's sake: 2 gives the stage a decibel more and takes from every v
 - Two of Sponza's views not taken read lower (23.20 to 23.12, 25.68 to 25.50). No weight tried spared
   them; why those two is not looked at -- a guess is gaussians of two sizes on one surface, where the
   order let the nearer one rule.
-- 2 % of a depth is a guess, not measured; a surface seen at a slant and two surfaces close together
-  fall on either side of it.
-- `--aside` is kept, and was not measured together with this; it should now be worth nothing.
 - The ray tracer's route has no such blend: a scene so drawn has no traced equal.
 - A scene that was fitted (`fit`) is drawn by the order, as it was fitted.
 - No test of its own; Metal only. The 53 tests matching the scene's and the render tests (87 cases) pass.
+
+### After it: the depth that makes one surface, the still frame, `--aside` gone (27 Dec)
+
+**The depth.** The scenes of the table above (shot by the order, drawn by the nearest, k = 1), the share
+of a depth within which gaussians are one surface; the stage reads 34.99 to 35.03 at every one:
+
+| share | Sponza, taken | Sponza, not taken |
+|---|---|---|
+| 0.5 % | 29.25, 26.48, 22.40, 24.38 | 27.79, 23.09, 25.77, 23.97 |
+| 1 % | 29.31, 26.50, 22.40, 24.40 | 27.82, 23.09, 25.79, 23.97 |
+| 2 % (as first written) | 29.73, 26.70, 22.44, 24.40 | 28.11, 23.10, 25.48, 23.98 |
+| 5 % (kept) | 29.75, 26.75, 22.46, 24.48 | 28.14, 23.15, 25.47, 23.98 |
+| 10 % | 29.72, 26.79, 22.50, 24.73 | 28.16, 23.33, 25.41, 23.97 |
+| 20 % | 29.56, 26.73, 22.52, 24.75 | 28.08, 23.32, 25.39, 23.97 |
+| 40 % | 29.38, 26.65, 22.51, 24.75 | 27.95, 23.32, 25.30, 23.97 |
+| 100 % | 28.88, 26.57, 22.53, 25.08 | 27.82, 23.43, 25.12, 23.90 |
+
+5 %: the last that takes from no view more than 0.01 dB of what 2 % gave. 10 % reads 0.05 dB more on
+the mean of the eight and is not taken, a share that wide joining things that are apart.
+
+**The still frame** after the stage that moved makes 1 470 gaussians again for 4 150 by the order (440
+pixels flagged again a round for 3 000). The 714 pixels seen through -- the rims of the cube and of the
+ball that rolled -- are as they were.
+
+**Shot with 5 %**, the stage that moves reads 34.85, 33.21, 31.99, 32.07, 31.29 dB (34.85, 33.20, 32.00,
+32.03, 31.29 with 2 %), its frames 0.9 to 1.5 s each as before; the 53 tests matching the scene's and the
+render tests (87 cases) pass.
+
+**`--aside` is taken away**: with the blend by the nearest a gaussian made at (-0.12, -0.15) reads 32.86
+dB and at (-0.25, -0.3) 29.91, for 35.01 in the middle.
+
+**Not done.**
+- The third view not taken reads best at 1 % (25.79) and lower the wider the share: two surfaces close
+  together there, by the look of it. One share for a whole scene cannot serve both; what would is a
+  surface's own mark on its gaussians (the piece, or the normal), not tried.
+- The 714 pixels seen through at every still frame.
 

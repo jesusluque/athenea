@@ -186,7 +186,7 @@ each measured):
 
 - **One surface's gaussians by the nearest** (`RenderSettings::surfaceNearest`, in
   `splat_blend.slang`): over 0, the gaussians that follow one another within
-  2 % of a depth are one surface at that pixel; what they cover is the
+  5 % of a depth are one surface at that pixel; what they cover is the
   blend's, and the colour is theirs weighed by opacity and by how near each
   centre is to the pixel. Only the colour changes -- weights, depth, mattes
   and lifts are the blend's. `neural-scene shoot` and `render` set it for a

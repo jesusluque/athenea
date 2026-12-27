@@ -268,7 +268,7 @@ void blendPixel(uint3 tid, uint3 groupThread, uint3 group, bool composite, bool 
     float depthSum = 0.0;
     float depthAt = -1.0;
     // ONE SURFACE'S GAUSSIANS, BY HOW NEAR AND NOT BY THEIR ORDER (params.surfaceNearest over 0;
-    // RenderSettings::surfaceNearest says why). A run is the gaussians that follow one another within 2 %
+    // RenderSettings::surfaceNearest says why). A run is the gaussians that follow one another within 5 %
     // of the first one's depth: what it covers is what the blend took from the transmittance over it, and
     // its colour the members' weighed by opacity and by how near their centres are to the pixel, the
     // nearest so far at one (the sums are scaled down when a nearer one comes, so no weight underflows
@@ -530,7 +530,7 @@ void blendPixel(uint3 tid, uint3 groupThread, uint3 group, bool composite, bool 
                 shade = max(shade + sky, float3(0.0));
             }
             if (nearest) {
-                if (!(runWeight > 0.0 && abs(screen.z - runZ) <= 0.02 * runZ)) {
+                if (!(runWeight > 0.0 && abs(screen.z - runZ) <= 0.05 * runZ)) {
                     if (runWeight > 0.0) {
                         rgb += (runFrom - transmittance) * runColour / runWeight;
                     }

@@ -194,7 +194,7 @@ cada una):
 
 - **Las gaussianas de una superficie, por la más cercana** (`RenderSettings::surfaceNearest`, en
   `splat_blend.slang`): por encima de 0, las gaussianas que se siguen dentro
-  de un 2 % de una profundidad son una superficie en ese píxel; lo que cubren
+  de un 5 % de una profundidad son una superficie en ese píxel; lo que cubren
   es lo de la mezcla, y el color es el suyo pesado por la opacidad y por lo
   cerca que queda cada centro del píxel. Solo cambia el color: los pesos, la
   profundidad, los mattes y los lifts son los de la mezcla. `neural-scene

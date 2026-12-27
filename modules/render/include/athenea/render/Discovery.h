@@ -83,8 +83,6 @@ struct KnownScene {
 struct RenderLookSettings {
     float    tolerance = 0.06F;     ///< a surface is held where the scene's depth is within this share of its own
     float    spread = 1.0F;         ///< a disc's standard deviation, in footprints at its own depth
-    float    asideX = 0.0F;         ///< where in its pixel a gaussian is made, off the middle (pixels)
-    float    asideY = 0.0F;
     float    repaint = 0.0F;        ///< scene_frame.slang's: a held surface off the frame's colour by this share is made again
     float    refine = 0.0F;         ///< and one held by gaussians this many times as wide as the look's
     uint32_t footprint = 1;         ///< pixels a side of the cell one gaussian is made of
