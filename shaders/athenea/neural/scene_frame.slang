@@ -111,7 +111,45 @@ bool repainted(uint at) {
     was /= max(cover, 1.0e-3);   // the scene's colour where it covers
     now /= taken;
     const float3 off = abs(now - was) / (max(now, was) + 0.02);
-    return max(off.x, max(off.y, off.z)) > params.repaint;
+    if (max(off.x, max(off.y, off.z)) > params.repaint) {
+        return true;
+    }
+    // AND BY THE PIXEL, AGAINST WHAT IS ROUND IT. The means do not see what is narrower than they are: the
+    // foot of a ball that rolled on left a red line a pixel wide along the floor, and a cube that turned
+    // kept the squares of every face it had shown, laid over each other -- five pixels of either have the
+    // floor's mean, or a chequer's. A pixel of the frame is asked against the range of the scene's nine
+    // round it, and the scene's against the frame's nine: an edge a pixel to one side is inside both
+    // ranges, which is what a pixel against a pixel got wrong, and a line that is in one and not in the
+    // other is outside one.
+    float3 lowWas = float3(1.0e30);
+    float3 highWas = float3(-1.0e30);
+    float3 lowNow = float3(1.0e30);
+    float3 highNow = float3(-1.0e30);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int x = clamp(x0 + dx, 0, int(params.width) - 1);
+            const int y = clamp(y0 + dy, 0, int(params.height) - 1);
+            const uint p = uint(y) * params.width + uint(x);
+            const float4 held = knownColour[p];
+            if (held.a > 0.5) {
+                const float3 there = held.rgb / held.a;
+                lowWas = min(lowWas, there);
+                highWas = max(highWas, there);
+            }
+            lowNow = min(lowNow, colour[p].rgb);
+            highNow = max(highNow, colour[p].rgb);
+        }
+    }
+    const float4 mine = knownColour[at];
+    if (!(mine.a > 0.5)) {
+        return false;
+    }
+    const float3 scene = mine.rgb / mine.a;
+    const float3 frame = colour[at].rgb;
+    const float3 frameOut = max(max(lowWas - frame, frame - highWas), float3(0.0)) / (max(frame, highWas) + 0.02);
+    const float3 sceneOut = max(max(lowNow - scene, scene - highNow), float3(0.0)) / (max(scene, highNow) + 0.02);
+    const float3 out3 = max(frameOut, sceneOut);
+    return max(out3.x, max(out3.y, out3.z)) > params.repaint;
 }
 
 /// Whether what the scene has at a pixel is coarser than this frame would make it.

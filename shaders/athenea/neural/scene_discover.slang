@@ -162,7 +162,15 @@ void discoverGone(uint3 tid: SV_DispatchThreadID) {
                     const int tx = clamp(int(x) + taps[k].x, 0, int(params.maskWidth) - 1);
                     const int ty = clamp(int(y) + taps[k].y, 0, int(params.maskHeight) - 1);
                     const float there = depthRead[uint(ty) * params.maskWidth + uint(tx)];
-                    if (there > 0.0 && there <= z * (1.0 + params.nearness)) {
+                    // ... and that tap is another surface than the one seen past the gaussian: the rim of
+                    // a thing has the thing on one side and, a step behind, what is seen past it. A gaussian
+                    // left in the air over a floor -- made of the pixels along a ball's foot, between the
+                    // ball's depth and the floor's -- has the same floor at every tap, a little nearer two
+                    // pixels down the picture, and by the tap's depth alone it stood for ever, with what was
+                    // made behind it made again every frame (1 475 such pixels of a still frame, never one
+                    // fewer in a round, and 8 600 gaussians made a frame behind them).
+                    if (there > 0.0 && there <= z * (1.0 + params.nearness) &&
+                        (nothing || there < seenAt * (1.0 - params.nearness))) {
                         return;
                     }
                 }

@@ -2458,7 +2458,8 @@ int runShoot(const SceneOptions& all) {
                         }
                     }
                 }
-                roundsTook += " " + std::to_string(now);
+                roundsTook += " " + std::to_string(now) + " (of " + std::to_string(through) + " through, " +
+                              std::to_string(again) + " again)";
                 if (now == 0) {
                     break;
                 }

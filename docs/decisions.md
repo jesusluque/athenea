@@ -34169,3 +34169,48 @@ pass. `ATHENEA_SHOOT_TIMES` now says a look's rounds and what each took.
 - Why a round goes on taking a hundredth where a light moved -- whether they are repaints that the next
   frame would take anyway -- is not looked into.
 - The rule is a constant, not an option.
+
+## What a thing that moved leaves behind: the repaint by the pixel, the rim by the step behind (27 Dec)
+
+The 24th frame of the stage that moves, drawn beside the stage: a red line along the floor where the ball
+rolled, a band of blurred floor in its wake, and the squares of every face the turning cube had shown
+laid over each other. Six more frames shot at the last time, nothing moving, kept all three, and every
+one of them made 8 600 gaussians and took 8 500 out.
+
+**Two causes.**
+- *The repaint is by means of five pixels each way*, so that an edge a pixel to one side is not a change;
+  and what is narrower than the mean is not seen either: a line a pixel wide has the floor's mean, a
+  chequer out of place has a chequer's.
+- *A gaussian in the air is kept by the rule for a rim.* The pixels along the ball's foot make gaussians
+  between the ball's depth and the floor's. The ball gone, the frame sees past them, and they are taken
+  out unless a pixel two away has a surface no farther than they are -- which is how a gaussian on the
+  rim of a thing is told. The floor two pixels down the picture is a little nearer than under the
+  gaussian, and by that it stood: 1 475 pixels of the still frame seen through, the same 1 475 after
+  every round, with what was made behind them made again at every frame.
+
+**What is done.**
+- `repainted` (scene_frame.slang) asks, after the means, the frame's pixel against the range of the
+  scene's nine round it and the scene's pixel against the frame's nine, by the same share. An edge a
+  pixel aside is inside both ranges; a line in one and not in the other is outside one.
+- `discoverGone` keeps a gaussian for a tap only where the tap is another surface than the one seen past
+  the gaussian: nearer than that by the tolerance. A rim has its thing on one side and a step behind it.
+
+The stage that moves (24 frames, 960x540, Metal, `--repaint 0.3 --skip-held`):
+
+| | frames 6, 12, 18, 24 (dB) | a frame | a still frame after: made |
+|---|---|---|---|
+| before | 28.49, 27.94, 27.78, 27.58 | 1.26 s | 8 600 (1 475 pixels seen through) |
+| the repaint by the pixel | 28.58, 28.13, 27.95, 27.82 | 1.32 s | 8 600 |
+| and the rim by the step behind | 28.74, 28.41, 28.30, 28.28 | 1.20 s | 4 350 (721) |
+
+Every path traced, before either, it read 28.55, 28.05, 28.01, 27.69 at 2.53 s a frame. Sponza's two
+passes: 1 872 827 and 1 878 013 gaussians standing (1 877 973 before), the views not taken 27.51, 23.15,
+25.66, 23.95 dB for 27.51, 23.15, 25.66, 23.96; the second pass makes 12 195 for 12 389. The 53 tests
+matching the scene's, `refin`, `neural`, `gone`, `discover` and `held` pass.
+
+**Not done.**
+- A still frame still makes 4 350 gaussians and 721 of its pixels stay seen through: the cube's faces are
+  still not clean and a faint band is left on the floor. Which gaussians those are is not found.
+- The probes' tiles are still by means: a narrow change inside what the scene holds is seen only by a
+  frame that traces it.
+- No test of either rule alone; the stage that moves is what shows them.
