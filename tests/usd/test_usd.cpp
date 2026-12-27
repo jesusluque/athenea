@@ -49,6 +49,7 @@
 #include "athenea/io/Readers.h"
 #include "athenea/lod/Lod.h"
 #include "athenea/lod/Athc.h"
+#include "athenea/render/Discovery.h"
 #include "athenea/render/ReferenceRenderer.h"
 #include "athenea/render/GaussianRayTracer.h"
 #include "athenea/render/TileRasterizer.h"
@@ -3547,6 +3548,149 @@ TEST_CASE("a path traced frame accumulates over passes and starts again when it 
                 (*renderer)->pathAccumulated(), (*renderer)->pathConverged() ? "yes" : "no");
     CHECK((*renderer)->pathConverged());
     CHECK((*renderer)->pathAccumulated() < 100000);
+}
+
+// What whoever asks for a frame holds of it already (StageRenderer::
+// setPathHeld) is given back and not path traced: a pixel whose first hit is
+// at the depth held takes the colour held, and one whose first hit is
+// anywhere else is traced as ever. The held picture is made by the kernel a
+// shoot makes it with (Discovery::heldForPaths) from a plain frame's own
+// depth and a colour no path would give; a frame drawn with it must read
+// that colour over the square, and the same picture handed to a camera
+// nearer the square -- every depth another -- must change nothing.
+TEST_CASE("a path traced pixel its owner holds takes the held colour, and one held at another depth is traced",
+          "[usd][gpu][mesh][path][held]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    if (!gpu->device->caps().rasterization) {
+        SKIP("no rasterisation on this device");
+    }
+    const fs::path path = scratch("rt_held.usda");
+    {
+        std::ofstream out(path);
+        out << kSquareStage
+            << "def SphereLight \"Key\"\n{\n"
+               "    bool inputs:shadow:enable = 0\n"
+               "    float inputs:radius = 0.4\n"
+               "    float inputs:intensity = 1\n"
+               "    bool inputs:normalize = 0\n"
+               "    double3 xformOp:translate = (0, 0, -3)\n"
+               "    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}\n"
+               "def Scope \"Materials\"\n{\n"
+               "    def Material \"Mat\"\n    {\n"
+               "        token outputs:mtlx:surface.connect = </Materials/Mat/Surface.outputs:out>\n"
+               "        def Shader \"Surface\"\n        {\n"
+               "            uniform token info:id = \"ND_surface\"\n"
+               "            token inputs:bsdf.connect = </Materials/Mat/Diffuse.outputs:out>\n"
+               "            token outputs:out\n        }\n"
+               "        def Shader \"Diffuse\"\n        {\n"
+               "            uniform token info:id = \"ND_oren_nayar_diffuse_bsdf\"\n"
+               "            color3f inputs:color = (0.8, 0.8, 0.8)\n"
+               "            float inputs:roughness = 0\n"
+               "            token outputs:out\n        }\n    }\n}\n";
+    }
+    const uint32_t w = 96;
+    const uint32_t h = 72;
+    // A renderer a frame, all on the test's device: each keeps its frame's buffers where they are.
+    const auto make = [&]() {
+        auto opened = usd::StageRenderer::open(path, gpu->device);
+        if (!opened) FAIL(opened.error().toString());
+        (*opened)->setPathSamples(4);
+        (*opened)->setPathBounces(1);
+        (*opened)->setPathTotal(16);
+        return std::move(*opened);
+    };
+    render::Camera camera = render::Camera::lookingAt({0.0, 0.0, 0.0}, {0.0, 0.0, -1.0});
+    camera.lens.focal = 35.0;
+    camera.lens.haperture = 24.576;
+    render::Camera nearer = render::Camera::lookingAt({0.0, 0.0, -1.5}, {0.0, 0.0, -5.0});
+    nearer.lens = camera.lens;
+    struct Frame {
+        const gpu::Buffer* colour = nullptr;
+        const gpu::Buffer* depth = nullptr;
+    };
+    const auto frame = [&](usd::StageRenderer& renderer, const render::Camera& from) {
+        for (uint32_t pass = 0; pass < 4; ++pass) {
+            if (auto drawn = renderer.draw(from, 0.0, w, h, "rt"); !drawn) FAIL(drawn.error().toString());
+        }
+        auto colourOf = renderer.displaySource("color");
+        auto depthOf = renderer.displaySource("depth");
+        if (!colourOf) FAIL(colourOf.error().toString());
+        if (!depthOf) FAIL(depthOf.error().toString());
+        REQUIRE(colourOf->buffer != nullptr);
+        REQUIRE(depthOf->buffer != nullptr);
+        return Frame{colourOf->buffer, depthOf->buffer};
+    };
+    auto plainOf = make();
+    auto nearerOf = make();
+    auto heldOf = make();
+    const Frame plain = frame(*plainOf, camera);
+    const Frame plainNearer = frame(*nearerOf, nearer);
+
+    // The colour held: one no path of this stage gives, opaque everywhere.
+    const std::vector<float> flat = [&] {
+        std::vector<float> v(size_t{w} * h * 4);
+        for (size_t i = 0; i < v.size(); i += 4) {
+            v[i] = 0.25F;
+            v[i + 1] = 0.5F;
+            v[i + 2] = 0.125F;
+            v[i + 3] = 1.0F;
+        }
+        return v;
+    }();
+    gpu::BufferDesc f;
+    f.bytes = flat.size() * sizeof(float);
+    f.elementBytes = 16;
+    auto known = gpu::Buffer::create(*gpu->device, f, flat.data());
+    REQUIRE(known);
+    auto discovery = render::Discovery::create(*gpu->library);
+    if (!discovery) FAIL(discovery.error().toString());
+    const render::Projection projection = render::projectionFor(camera, w, h);
+    auto held = discovery->heldForPaths(*known, *plain.depth, *plain.depth, *known, w, h, 0.06F, 0.0F, projection, 0.7F);
+    if (!held) FAIL(held.error().toString());
+
+    heldOf->setPathHeld(*held, 0.06F);
+    Frame given = frame(*heldOf, camera);
+    // The square covers the middle 57% of the frame: the middle 40%, clear of its edge -- there a pass's
+    // ray falls on the square or beside it, and the pixel is held or traced by where the first pass's fell.
+    auto before = render::imageStats(*gpu->library, *plain.colour, w, h, w * 3 / 10, h * 3 / 10, w * 7 / 10, h * 7 / 10);
+    auto after = render::imageStats(*gpu->library, *given.colour, w, h, w * 3 / 10, h * 3 / 10, w * 7 / 10, h * 7 / 10);
+    REQUIRE(before);
+    REQUIRE(after);
+    std::printf("  plain: mean (%.4f, %.4f, %.4f) alpha %.4f; held: mean (%.4f, %.4f, %.4f) alpha %.4f\n",
+                before->mean[0], before->mean[1], before->mean[2], before->mean[3], after->mean[0], after->mean[1],
+                after->mean[2], after->mean[3]);
+    // Covered as before, and the colour the held one; the plain frame's is the light's, another.
+    CHECK(before->mean[3] == Catch::Approx(1.0).margin(1e-6));
+    CHECK(after->mean[3] == Catch::Approx(1.0).margin(1e-6));
+    CHECK(after->mean[0] == Catch::Approx(0.25).margin(1e-5));
+    CHECK(after->mean[1] == Catch::Approx(0.5).margin(1e-5));
+    CHECK(after->mean[2] == Catch::Approx(0.125).margin(1e-5));
+    CHECK(std::abs(before->mean[2] - 0.125) > 1e-3);
+    // Over the whole frame, edge and all: as much of it covered as the plain frame has, within the edge's
+    // pixels (held whole where the plain frame has a share of the square).
+    auto wholeBefore = render::imageStats(*gpu->library, *plain.colour, w, h);
+    auto wholeAfter = render::imageStats(*gpu->library, *given.colour, w, h);
+    REQUIRE(wholeBefore);
+    REQUIRE(wholeAfter);
+    std::printf("  the whole frame's cover: plain %.4f, held %.4f\n", wholeBefore->mean[3], wholeAfter->mean[3]);
+    CHECK(wholeAfter->mean[3] == Catch::Approx(wholeBefore->mean[3]).margin(0.03));
+    CHECK(wholeAfter->mean[1] / wholeAfter->mean[3] == Catch::Approx(0.5).margin(0.08));
+    CHECK(heldOf->pathConverged());
+
+    // From nearer, the square is at another depth in every pixel: all traced, the frame as without.
+    given = frame(*heldOf, nearer);
+    auto same = render::countDifferent(*gpu->library, *plainNearer.colour, *given.colour, w * h * 4);
+    REQUIRE(same);
+    std::printf("  from nearer, held at the first camera's depth: %llu floats differ from the plain frame\n",
+                static_cast<unsigned long long>(*same));
+    CHECK(*same == 0);
+
+    // And taken away, the first camera's frame is the plain one again.
+    heldOf->setPathHeld(gpu::Buffer{}, 0.0F);
+    given = frame(*heldOf, camera);
+    auto back = render::countDifferent(*gpu->library, *plain.colour, *given.colour, w * h * 4);
+    REQUIRE(back);
+    CHECK(*back == 0);
 }
 
 // The denoiser from the engine: athenea:denoise runs OIDN over a path traced

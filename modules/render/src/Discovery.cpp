@@ -53,6 +53,9 @@ Result<Discovery> Discovery::create(gpu::ShaderLibrary& library) {
         auto through = gpu::ComputeKernel::create(library, "athenea/neural/scene_frame", "frameSeenThrough");
         if (!through) return std::move(through).error();
         d.frameThrough_ = std::move(*through);
+        auto heldOf = gpu::ComputeKernel::create(library, "athenea/neural/scene_frame", "frameHeld");
+        if (!heldOf) return std::move(heldOf).error();
+        d.frameHeld_ = std::move(*heldOf);
         auto renderValid = gpu::ComputeKernel::create(library, "athenea/neural/scene_render", "renderValid");
         if (!renderValid) return std::move(renderValid).error();
         d.renderValid_ = std::move(*renderValid);
@@ -722,6 +725,43 @@ Result<gpu::Buffer> Discovery::seenThrough(const gpu::Buffer& colour, const gpu:
         *repainted = read[3];
     }
     return *mask;
+}
+
+Result<gpu::Buffer> Discovery::heldForPaths(const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
+                                            const gpu::Buffer& knownFirst, const gpu::Buffer& knownSize, uint32_t width,
+                                            uint32_t height, float tolerance, float refine,
+                                            const Projection& projection, float spread) {
+    gpu::Device& device = library_->device();
+    gpu::BufferDesc desc;
+    desc.bytes = std::max<uint64_t>(uint64_t{width} * height, 1) * 16;
+    desc.elementBytes = 16;
+    desc.label = "frame.held";
+    auto held = gpu::Buffer::create(device, desc);
+    if (!held) return std::move(held).error();
+    gpu::CommandBatch batch(device);
+    frameHeld_->dispatch(batch, {width, height, 1}, [&](rhi::ShaderCursor cursor) {
+        cursor["colour"].setBinding(knownColour.rhi());
+        cursor["depth"].setBinding(knownFirst.rhi());
+        cursor["knownColour"].setBinding(knownColour.rhi());
+        cursor["knownDepth"].setBinding(knownDepth.rhi());
+        cursor["knownSize"].setBinding(knownSize.rhi());
+        cursor["valid"].setBinding(spareWords_.rhi());
+        cursor["validRead"].setBinding(spareWords_.rhi());
+        cursor["dest"].setBinding(spareWords_.rhi());
+        cursor["records"].setBinding(held->rhi());
+        cursor["counters"].setBinding(counters_.rhi());
+        cursor["seenThrough"].setBinding(spareFloats_.rhi());
+        rhi::ShaderCursor p = cursor["params"];
+        p["width"].setData(width);
+        p["height"].setData(height);
+        p["tolerance"].setData(tolerance);
+        p["hasKnown"].setData(uint32_t{1});
+        p["refine"].setData(refine);
+        p["spread"].setData(spread);
+        p["focalX"].setData(static_cast<float>(projection.focalX));
+    });
+    ATHENEA_TRY(batch.submit(true));
+    return *held;
 }
 
 Result<gpu::Buffer> Discovery::relight(scene::GpuSplats& cloud, const gpu::Buffer& frameColour,

@@ -802,6 +802,13 @@ void StageRenderer::setSceneCache(const gpu::Buffer& cells, uint32_t side, uint3
     }
 }
 
+void StageRenderer::setPathHeld(const gpu::Buffer& held, float tolerance) {
+    auto* param = static_cast<HdAtheneaRenderParam*>(impl_->delegate->GetRenderParam());
+    if (Engine* engine = param != nullptr ? param->GetEngine() : nullptr; engine != nullptr) {
+        engine->setPathHeld(held, tolerance);
+    }
+}
+
 Result<void> StageRenderer::setLightGroup(const std::string& prim, const std::string& group) {
     Impl& impl = *impl_;
     const UsdPrim carrier = impl.stage->GetPrimAtPath(SdfPath(prim));

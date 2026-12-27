@@ -24,6 +24,11 @@ The `neural` branch, not merged.
   look's surface -- a sheet was made again at every pass where a fringe of
   something nearer stood before it. Sponza's passes over the same views make
   12 496 and 6 400 gaussians for 26 351 and 20 086, the views not taken the same.
+- `neural-scene shoot --skip-held`: no path is traced where the scene already
+  holds the view's surface -- the pixel is the scene's, and only what the scene
+  lacks or what moved is path traced (`StageRenderer::setPathHeld`). A view of
+  Sponza shot again takes 1.28 s for 3.42 s (its path passes 0.11 s for 2.36 s),
+  the views not taken the same. Off unless asked.
 
 ## 0.8.1 — 2026-12-26
 

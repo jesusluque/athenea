@@ -33970,3 +33970,59 @@ views let the eye through at 21 900 pixels and none has the scene before it. The
 - That the layers of sheet laid at every pass darkened what they showed is reasoned, not measured: the
   views not taken read the same after one pass and after two with and without.
 - CUDA and D3D12 are not run.
+
+## A pass with nothing changed traces no path where the scene holds the surface (27 Dec)
+
+A scene shot again over the same views makes next to nothing now, and costs what the first pass cost: a
+view of Sponza 2.4 s of path passes and 1 s of looks with 97 % of it covered before a path is traced. The
+paths say again what the scene already says.
+
+**What is done** (`shoot --skip-held`, off unless asked). Before a view's paths the scene is drawn from it
+as a look asks it -- where it is, where it begins, how fine (`frameHeld`, scene_frame.slang) -- and the
+path tracer is handed a float4 a pixel, the scene's colour and the depth it holds a surface at
+(`technique::PathSettings::held`, through `StageRenderer::setPathHeld`). A pixel whose first hit is within
+the tolerance of that depth is written with the scene's colour, covered, at the hit's depth, and traces no
+path. The first hit is still found: the stage is committed and its visibility drawn every pass, which is
+what says that something moved, came or went -- a first hit anywhere else is traced as ever, and the look
+that follows takes out and makes what it always did.
+
+Left to the paths: a pixel with anything of the scene before its surface, however faint (a pane, the
+fringe of something nearer); one the scene holds more than `--refine` times too coarse; one beside a pixel
+the scene does not cover. And only in a view that takes its last look alone (`--covered-enough`), without
+`--repaint`, `--relight` or light groups: those read the frame's colour at every pixel.
+
+**Decided once a frame.** Each pass moves a pixel's ray within it. A pixel on an edge held in one pass and
+traced in the next was the mean of a few paths over all the passes -- darkened. The first pass decides and
+the pixel's flag (2, beside adaptive sampling's 1) keeps it; the test written for this found it, the
+frame's cover reading 0.4219 for 0.4317.
+
+**The kernel binds nothing more.** It is at the number of buffers a Metal kernel binds, so the picture
+rides in `sum` after the scene cache's cells, copied in when it changes; a new picture is a new frame.
+
+| Sponza with its lamps, 20 views, 960x540, Metal, second pass | without | `--skip-held` |
+|---|---|---|
+| a view after the first: path passes | 2.36 s | 0.11 s |
+| its looks | 1.04 s | 1.04 s |
+| the whole view | 3.42 s | 1.28 s |
+| the first view (the stage committed) | 49.8 s | 47.7 s |
+| the pass, wall | 129 s | 86 s |
+| gaussians made, gone | 12 496, 50 | 12 389, 44 |
+| standing | 1 878 220 | 1 877 970 |
+| four views not taken (dB) | 27.51, 23.12, 25.66, 23.96 | 27.51, 23.15, 25.66, 23.96 |
+| their SSIM | 0.8889, 0.7396, 0.8542, 0.7960 | 0.8889, 0.7397, 0.8541, 0.7959 |
+
+A view is 2.7 times shorter; the pass a third, since 48 s of it are the stage's first frame. A test draws a
+square through the stage renderer with a colour no path gives held at a plain frame's depth: the colour
+comes back over the square, the same picture handed to a camera nearer -- every depth another -- changes
+no float of the frame, and taken away the plain frame is back. The path tracer's 40 tests pass, and the 89
+matching the scene's, `refin`, `neural` and `path` (one skipped: the compute BVH route, as before).
+
+**Not done.**
+- A light that changed with nothing moved is not seen: the pixel is the scene's. `--repaint` and `--relight`
+  are how a shoot sees it, and they trace everything.
+- The 48 s of a run's first view -- the stage committed, its kernels made -- are not looked into. A
+  process that stays (the MCP server) pays them once.
+- The looks, now four fifths of a view, draw the whole scene several times a view; not looked into.
+- The denoiser runs over the whole frame with the held pixels in it as they are; that it reads the same
+  beside them is the views not taken, not a measure of its own.
+- Not on by default: only Sponza on Metal was measured. Vulkan, CUDA and D3D12 are not run.

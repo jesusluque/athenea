@@ -225,6 +225,17 @@ public:
     /// `only` 1 keeps the mask to what says the world changed (seen past,
     /// nothing where something was, repainted) and 2 to what says only that
     /// the frame is finer than what holds the surface.
+    /// WHAT THE SCENE HOLDS OF A VIEW, BEFORE A PATH IS TRACED: a float4 a
+    /// pixel, the scene's colour and in its w the depth it holds a surface
+    /// at -- 0 where a path has to say (the scene does not cover the pixel or
+    /// the one beside it, begins before its surface, or holds it more than
+    /// `refine` times as coarse as a look would make it). What technique::
+    /// PathSettings::held takes. `knownFirst` is the scene's depth where it
+    /// begins, `knownSize` the scene drawn by its sizes (sizes()).
+    [[nodiscard]] Result<gpu::Buffer> heldForPaths(const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
+                                                   const gpu::Buffer& knownFirst, const gpu::Buffer& knownSize,
+                                                   uint32_t width, uint32_t height, float tolerance, float refine,
+                                                   const Projection& projection, float spread);
     [[nodiscard]] Result<gpu::Buffer> seenThrough(const gpu::Buffer& colour, const gpu::Buffer& depth, uint32_t width,
                                                   uint32_t height, const gpu::Buffer& knownColour,
                                                   const gpu::Buffer& knownDepth, float tolerance, uint32_t& pixels,
@@ -427,6 +438,7 @@ private:
     uint32_t            cachePlanes_ = 0;
     gpu::Buffer         ownFrame_;   ///< framePlane's result, kept between calls
     gpu::ComputeKernel  clear_, mark_, count_, mask_, gone_, sizes_, frameValid_, framePack_, frameThrough_;
+    std::optional<gpu::ComputeKernel> frameHeld_;
     gpu::ComputeKernel  mattePrims_, matteGather_, matteOf_, matteIndex_, matteWords_;
     gpu::ComputeKernel  renderValid_, renderPack_, renderSpare_, cut_, cutFlags_, gather_, cutSpans_, exportFlat_, levelFlags_, levelGather_;
     std::optional<gpu::PrefixSum> prefix_;

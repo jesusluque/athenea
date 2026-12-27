@@ -131,6 +131,10 @@ struct PathParams {
     // axis and `cachePlanes` planes of them. 0 planes: none.
     uint  cachePlanes;
     uint  cacheBase;
+    // WHAT THE FRAME'S OWNER HOLDS (PathSettings::held): a float4 a pixel in
+    // `sum` from `heldBase`, depth in w and colour in rgb. 0: none.
+    uint  heldBase;
+    float heldTolerance;
     uint  cacheSide;
     float cacheMinX;
     float cacheMinY;
@@ -2761,6 +2765,32 @@ void tracePathsAt(uint2 group, uint index) {
         firstFound = kBake      ? foundBaked(at, 0u, sampleMask(tid, 0u))
                      : ownRays  ? foundLensSample(tid, 0u, sampleMask(tid, 0u))
                                 : foundAt(tid, seen);
+        // HELD ALREADY (PathSettings::held): the first hit is where the
+        // frame's owner has a surface. Its colour is the pixel's, and no path
+        // is traced. Decided by the frame's first pass and kept (the flag at
+        // 2): each pass moves the pixel's ray within it, and a pixel on an
+        // edge that was held in one pass and traced in the next would be the
+        // mean of a few paths over all the passes.
+        if (!kBake && !ownRays && path.heldBase != 0u) {
+            if (path.accumulated != 0) {
+                if (moments[pixels + at] >= 2u) {
+                    return;
+                }
+            } else if (firstFound.valid) {
+                const float4 held = sum[path.heldBase + at];
+                if (held.w > 0.0 && abs(held.w - firstFound.depth) <= path.heldTolerance * firstFound.depth) {
+                    sum[at] = float4(0.0);
+                    colour[at] = float4(held.rgb, 1.0);
+                    depth[at] = firstFound.depth;
+                    moments[at] = 0u;
+                    if (kKept && path.keptCapacity != 0u) {
+                        moments[keptHeadAt(at)] = 0u;
+                    }
+                    moments[pixels + at] = 2u;   // and, to adaptive sampling, a pixel that has stopped
+                    return;
+                }
+            }
+        }
     }
     Shaded first;
     first.valid = false;
@@ -4074,7 +4104,9 @@ void pathDecide(uint3 tid: SV_DispatchThreadID) {
     const uint4 seen = visibility.Load(int3(int(x), int(camera.height - 1 - y), 0));
     const uint pixels = camera.width * camera.height;
     if (seen.x == 0) {
-        moments[pixels + at] = 1;   // nothing drawn converges at once, and is not counted
+        if (moments[pixels + at] < 2u) {   // 2: held by the frame's owner (PathSettings::held), and stays so
+            moments[pixels + at] = 1;   // nothing drawn converges at once, and is not counted
+        }
         return;
     }
     InterlockedAdd(progress[0], 1u);
@@ -4522,6 +4554,10 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
                         settings.cachePlanes > 0 && settings.cacheCell > 0.0F;
     const uint64_t cacheEntries =
         cached ? uint64_t{settings.cacheSide} * settings.cacheSide * settings.cacheSide * settings.cachePlanes : 0;
+    // And after those, what the frame's owner holds a pixel (PathSettings::held), for the same reason.
+    const bool heldAsked = bake == nullptr && settings.held != nullptr && settings.held->valid() &&
+                           settings.heldTolerance > 0.0F && settings.held->bytes() >= uint64_t{width} * height * 16;
+    const uint64_t heldEntries = heldAsked ? uint64_t{width} * height : 0;
     // THE PATHS KEPT (kKept): room for them after the moments' planes, where
     // this kernel keeps any.
     // A quarter of a pass's paths, and no more than half a gigabyte of
@@ -4552,12 +4588,15 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
     }
     const uint64_t seenWords = seenCell > 0.0F ? uint64_t{kSeenCells} * kSeenLights * 2 : 0;
     if (resized || width_ != width || height_ != height || !sum_.valid() || planes != sumPlanes_ ||
-        cacheEntries != cacheEntries_ || keptCapacity > keptRoom_ || seenWords != seenWords_) {
+        cacheEntries != cacheEntries_ || heldEntries != heldEntries_ || keptCapacity > keptRoom_ ||
+        seenWords != seenWords_) {
         seenWords_ = seenWords;
         cacheEntries_ = cacheEntries;
         cacheRevision_ = 0;
+        heldEntries_ = heldEntries;
+        heldRevision_ = 0;
         gpu::BufferDesc sum;
-                sum.bytes = pixels * 16 * planes + cacheEntries * 16;
+                sum.bytes = pixels * 16 * planes + cacheEntries * 16 + heldEntries * 16;
         sum.elementBytes = 16;
         sum.label = "path.sum";
         auto made = gpu::Buffer::create(*device_, sum);
@@ -4613,6 +4652,22 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
             cursor["params"]["pixels"].setData(static_cast<uint32_t>(cacheEntries));
         });
         cacheRevision_ = settings.cacheRevision;
+    }
+    if (heldAsked && settings.heldRevision != heldRevision_) {
+        if (!cacheCopy_.has_value()) {
+            auto made = gpu::ComputeKernel::create(*library_, "athenea/technique/exposure", "copyScaled");
+            if (!made) return std::move(made).error();
+            cacheCopy_.emplace(std::move(*made));
+        }
+        cacheCopy_->dispatch(batch, {static_cast<uint32_t>(heldEntries), 1, 1}, [&](rhi::ShaderCursor cursor) {
+            cursor["source"].setBinding(settings.held->rhi());
+            cursor["sourceBase"].setData(uint32_t{0});
+            cursor["colourBase"].setData(static_cast<uint32_t>(pixels * planes + cacheEntries));
+            cursor["colour"].setBinding(sum_.rhi());
+            cursor["params"]["scale"].setData(1.0F);
+            cursor["params"]["pixels"].setData(static_cast<uint32_t>(heldEntries));
+        });
+        heldRevision_ = settings.heldRevision;
     }
     const uint64_t seenBase = keptRoom_ != 0 ? pixels * 3 + 1 + uint64_t{keptRoom_} * kKeptEntryWords : pixels * 2;
     if (seenWords != 0) {
@@ -4697,6 +4752,8 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         cursor["path"]["groupsIndirect"].setData(uint32_t{settings.groupsIndirect ? 1u : 0u});
         cursor["path"]["cachePlanes"].setData(cached ? settings.cachePlanes : 0u);
         cursor["path"]["cacheBase"].setData(static_cast<uint32_t>(pixels * planes));
+        cursor["path"]["heldBase"].setData(heldAsked ? static_cast<uint32_t>(pixels * planes + cacheEntries) : 0u);
+        cursor["path"]["heldTolerance"].setData(settings.heldTolerance);
         cursor["path"]["cacheSide"].setData(settings.cacheSide);
         cursor["path"]["cacheMinX"].setData(settings.cacheMin[0]);
         cursor["path"]["cacheMinY"].setData(settings.cacheMin[1]);

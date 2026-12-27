@@ -154,6 +154,40 @@ void frameValid(uint3 tid: SV_DispatchThreadID) {
     valid[at] = makes ? 1u : 0u;
 }
 
+/// WHAT THE SCENE HOLDS OF A VIEW, BEFORE A PATH IS TRACED (Discovery::
+/// heldForPaths): a pixel's colour and the depth it is held at, for the path
+/// tracer to give back where its first hit is there (technique::PathSettings::
+/// held). `depth` is bound to where the scene begins, not to a frame: a pixel
+/// with anything before its surface, however faint -- a pane, the fringe of
+/// something nearer -- is left to the paths. So is one held too coarse, and
+/// one beside a pixel the scene does not cover. Four floats a pixel in
+/// `records`: rgb, and the depth in the fourth (0: traced).
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void frameHeld(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= params.width || tid.y >= params.height) {
+        return;
+    }
+    const uint at = tid.y * params.width + tid.x;
+    const float4 held = knownColour[at];
+    const float z = knownDepth[at];
+    const float first = depth[at];
+    bool holds = held.a > 0.8 && z > 0.0 && isfinite(z) && first > 0.0 && abs(first - z) <= params.tolerance * z &&
+                 !coarser(at, z);
+    for (int dy = -1; dy <= 1 && holds; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int x = clamp(int(tid.x) + dx, 0, int(params.width) - 1);
+            const int y = clamp(int(tid.y) + dy, 0, int(params.height) - 1);
+            holds = holds && knownColour[uint(y) * params.width + uint(x)].a > 0.8;
+        }
+    }
+    const float3 own = holds ? held.rgb / max(held.a, 1.0e-3) : float3(0.0);
+    records[at * 4 + 0] = own.r;
+    records[at * 4 + 1] = own.g;
+    records[at * 4 + 2] = own.b;
+    records[at * 4 + 3] = holds ? z : 0.0;
+}
+
 /// WHERE THE FRAME SEES THROUGH THE SCENE. The scene, drawn through the
 /// frame's camera, has a surface nearer than the frame's own: the frame looked
 /// past where something used to be. What stood there has moved or gone, and

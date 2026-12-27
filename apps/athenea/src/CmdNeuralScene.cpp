@@ -148,6 +148,7 @@ struct SceneOptions {
     unsigned                 bounces = 4;
     std::string              lightChoice;             // shoot: what a path's one light a vertex is chosen by (athenea:lightChoice); empty: the engine's
     bool                     denoise = true;
+    bool                     skipHeld = false;        // shoot: no path where the scene holds the view's surface
     float                    rayMargin = 0.0F;
     unsigned                 coarsest = 8;
     float                    glassOpacity = 0.05F;
@@ -2866,6 +2867,44 @@ int runShoot(const SceneOptions& all) {
             stage.setSceneCache(*cells, discovery->cacheSide(), discovery->cachePlanes(), discovery->cacheMin(),
                                 discovery->cacheCell());
         }
+        // WHAT THE SCENE HOLDS OF THIS VIEW IS NOT PATH TRACED AGAIN (--skip-held). The scene is drawn as a
+        // look asks it -- where it is, where it begins, how fine -- and the path tracer is handed its colour
+        // and depth a pixel: where the first hit is at that depth the pixel is the scene's and no path is
+        // traced, and anywhere else -- something moved, came or went -- it is traced as ever. Not where the
+        // frame's colour is asked about (--repaint, --relight, the light groups): those read every pixel.
+        bool heldGiven = false;
+        if (all.skipHeld && !instances.empty() && levels.size() == 1 && !(all.repaint > 0.0F) && !all.relight &&
+            withinNames.empty()) {
+            render::RenderSettings asLook;
+            asLook.madeSpread = madeAs;
+            asLook.width = width;
+            asLook.height = height;
+            asLook.depth = render::RenderSettings::Depth::Threshold;
+            asLook.depthThreshold = 0.5F;
+            render::RenderSettings beginning = asLook;
+            beginning.depthThreshold = 0.4F * all.glassOpacity;
+            render::RenderTargets has;
+            render::RenderTargets begins;
+            render::RenderTargets sized;
+            if (auto drawn = raster->render(camera, instances, asLook, has); !drawn) return report(drawn.error());
+            if (auto drawn = raster->render(camera, instances, beginning, begins); !drawn) return report(drawn.error());
+            std::vector<render::SplatInstance> bySize;
+            for (size_t k = 0; k < clouds.size(); ++k) {
+                auto instance = bySizeOf(k);
+                if (!instance) return report(instance.error());
+                bySize.push_back(*instance);
+            }
+            if (auto drawn = raster->render(camera, bySize, asLook, sized); !drawn) return report(drawn.error());
+            const render::Projection projection = render::projectionFor(camera, width, height);
+            auto held = discovery->heldForPaths(has.colour, has.depth, begins.depth, sized.colour, width, height,
+                                                all.tolerance, all.refine, projection, all.shootSpread);
+            if (!held) return report(held.error());
+            stage.setPathHeld(*held, all.tolerance);
+            heldGiven = true;
+        }
+        if (!heldGiven) {
+            stage.setPathHeld(gpu::Buffer{}, 0.0F);
+        }
         size_t next = 0;
         double firstAt = 0.0;
         // Where a view's time goes, said in its line: the scene brought and drawn for its cover, the frame's
@@ -4760,6 +4799,7 @@ void addNeuralScene(CLI::App& app) {
     shoot->add_option("--bounces", o.bounces, "bounces after the first hit");
     shoot->add_option("--light-choice", o.lightChoice, "what a path's one light a vertex is chosen by (athenea:lightChoice)")
         ->check(CLI::IsMember({"power", "reach", "seen"}));
+    shoot->add_flag("--skip-held,!--no-skip-held", o.skipHeld, "no path is traced where the scene already holds the view's surface: the pixel is the scene's, and only what the scene lacks, or what moved, is path traced (off; not with --repaint, --relight or light groups)");
     shoot->add_flag("--denoise,!--no-denoise", o.denoise, "denoise the whole frame before its last look (on; --no-denoise leaves it as it gathered)");
     shoot->add_option("--ray-margin", o.rayMargin, "athenea:rayMargin");
     shoot->add_option("--coarsest", o.coarsest, "pixels a side of the first look's cells (a power of two; 1: one look, when the frame is whole)");

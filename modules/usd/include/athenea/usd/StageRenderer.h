@@ -887,6 +887,15 @@ public:
     void setSceneCache(const gpu::Buffer& cells, uint32_t side, uint32_t planes, const std::array<float, 3>& min,
                        float cell);
 
+    /// WHAT WHOEVER ASKS FOR THE FRAME HOLDS OF IT ALREADY (technique::
+    /// PathSettings::held): `held` is a float4 a pixel, bottom row first as the frame's own buffers are, its w
+    /// the view depth of the surface held there (0: none) and its rgb the
+    /// surface's colour. A path traced frame's pixel whose first hit is
+    /// within `tolerance` of that depth, as a share of it, is given the
+    /// colour and traces no path. An invalid buffer or a tolerance of 0:
+    /// none. Set between frames; each call is read anew and starts the frame.
+    void setPathHeld(const gpu::Buffer& held, float tolerance);
+
     /// The light at `prim` put in the light group `group` (`athenea:lightGroup`),
     /// as a session opinion: what it lights is gathered in the output
     /// `lightGroup:<group>` of a frame that asks for it (requestOutputs), and

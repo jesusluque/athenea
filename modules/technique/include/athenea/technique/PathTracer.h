@@ -99,6 +99,18 @@ struct PathSettings {
     /// rides in them.
     bool                 cacheFacings = false;
     uint64_t             cacheRevision = 0;
+    /// WHAT THE FRAME'S OWNER HOLDS ALREADY, A PIXEL (`athenea neural-scene
+    /// shoot`): `held` is a float4 a pixel in the frame's own order, its w
+    /// the view depth at which the owner has a surface there (0: none) and
+    /// its rgb that surface's colour. A pixel whose first hit is within
+    /// `heldTolerance` of that depth, as a share of it, takes the colour, is
+    /// written as covered at the hit's depth, and traces no path: the frame
+    /// says there what its owner knew. A first hit anywhere else -- something
+    /// moved, came or went -- is traced as ever. Not with a lens, nor a bake.
+    /// Copied into the tracer's own buffer when `heldRevision` changes.
+    const gpu::Buffer*   held = nullptr;
+    float                heldTolerance = 0.0F;
+    uint64_t             heldRevision = 0;
     /// Trace through `MaterialFrame::bvh` even where the device has inline
     /// rays: the route a device without them takes, for a check that the two
     /// agree. Without a BVH in the frame it changes nothing.
@@ -323,6 +335,8 @@ private:
     uint32_t                          sumPlanes_ = 1;   ///< 1 + 2 * light groups
     uint64_t                          cacheEntries_ = 0;    ///< float4 after the planes: PathSettings::sceneCache, copied
     uint64_t                          cacheRevision_ = 0;   ///< which copy that is
+    uint64_t                          heldEntries_ = 0;     ///< float4 after those: PathSettings::held
+    uint64_t                          heldRevision_ = 0;    ///< which copy that is
     std::optional<gpu::ComputeKernel> cacheCopy_;
     uint64_t                          seenWords_ = 0;       ///< words of the counts a pass reads of what was seen of each light (as many again follow), after all else `moments_` holds
     std::optional<gpu::ComputeKernel> seenStep_;            ///< light_seen.slang: those counts between two passes
