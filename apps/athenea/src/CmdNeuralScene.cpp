@@ -2078,6 +2078,24 @@ int runShoot(const SceneOptions& all) {
     const auto takeLook = [&](const render::Camera& camera, const std::string& name, double time, uint32_t footprint,
                               uint32_t samples, bool last, uint32_t frameFirst) -> int {
         const auto began = std::chrono::steady_clock::now();
+        // Where a look's time goes, said after its line (ATHENEA_SHOOT_TIMES): each stage ends in a wait for the device.
+        const bool timed = std::getenv("ATHENEA_SHOOT_TIMES") != nullptr;
+        std::vector<std::pair<std::string, double>> laps;
+        auto lapAt = began;
+        const auto lap = [&](const char* what) {
+            if (timed) {
+                const auto now = std::chrono::steady_clock::now();
+                const double seconds = std::chrono::duration<double>(now - lapAt).count();
+                lapAt = now;
+                for (auto& [name, total] : laps) {
+                    if (name == what) {
+                        total += seconds;
+                        return;
+                    }
+                }
+                laps.emplace_back(what, seconds);
+            }
+        };
         auto colourOf = stage.displaySource("color");
         auto depthOf = stage.displaySource("depth");
         auto planesOf = stage.displaySource("material");
@@ -2298,6 +2316,7 @@ int runShoot(const SceneOptions& all) {
                 records[k] = *record;
                 return ok();
             };
+            lap("known drawn");
             // WHAT THE RENDER SEES THROUGH IS GONE, AND WHAT IT MAKES FINER IS REFINED. Two things a look
             // finds of what the scene held, kept apart: a surface that is no longer there or no longer that
             // colour went at a time, and is stamped gone; a surface that is there, held by coarser gaussians
@@ -2313,6 +2332,7 @@ int runShoot(const SceneOptions& all) {
                                                    all.tolerance, through, all.repaint, &again, &knownSize.colour,
                                                    all.refine, &projection, disc);
                 if (!mask) return report(mask.error());
+                lap("its mask");
                 if (pass == 0) {
                     firstThrough = through;
                     firstAgain = again;
@@ -2338,6 +2358,7 @@ int runShoot(const SceneOptions& all) {
                     render::RenderTargets drawn;
                     auto lifted = raster->render(camera, judged, carrying, drawn);
                     if (!lifted) return std::move(lifted).error();
+                    lap("carried");
                     uint32_t base = 0;
                     for (const size_t k : judgedAt) {
                         const io::NeuralScenePiece& piece = scene.pieces[pieceOf[k]];
@@ -2359,6 +2380,7 @@ int runShoot(const SceneOptions& all) {
                         }
                         base += count;
                     }
+                    lap("marked");
                     return ok();
                 };
                 std::vector<size_t> own;
@@ -2389,6 +2411,7 @@ int runShoot(const SceneOptions& all) {
                     if (!drawn) return report(drawn.error());
                     auto drawnSize = raster->render(camera, bySize, settings, aloneSize);
                     if (!drawnSize) return report(drawnSize.error());
+                    lap("older alone");
                     for (uint32_t reason = 1; reason <= 2; ++reason) {
                         uint32_t flagged = 0;
                         uint32_t flaggedAgain = 0;
@@ -2401,6 +2424,7 @@ int runShoot(const SceneOptions& all) {
                             continue;
                         }
                         if (auto spared = discovery->sparePanes(*only, planes, width, height); !spared) return report(spared.error());
+                        lap("its mask");
                         // Gone, by the rule there was. Refined, only where nine tenths of a gaussian lie under
                         // finer ones: a parent a look covered part of stays the surface's where it did not reach.
                         if (auto done = carry(*only, older, reason == 1 ? gone : refined, reason == 2,
@@ -2414,7 +2438,9 @@ int runShoot(const SceneOptions& all) {
                     break;
                 }
                 if (auto again2 = drawKnown(); !again2) return report(again2.error());
+                lap("drawn again");
             }
+            lap("gone and refined");
             // THE LOOKS TAKEN WHILE THE FRAME GATHERED END WITH ITS LAST. They were there for something to
             // draw before the frame was whole, made of a sixty-fourth and a sixteenth of its paths; what is
             // left of their discs goes, and the levels above the last look are made of the whole frame
@@ -2531,6 +2557,7 @@ int runShoot(const SceneOptions& all) {
         }
         // A frame's gathering looks are no parents: what a gaussian is laid over is what earlier frames
         // left, and the levels above it are the pyramid's.
+        lap("levels kept");
         if (hasBefore) {
             held.beforeSize = &beforeSize.colour;
             held.beforeDepth = &before.depth;
@@ -2554,6 +2581,7 @@ int runShoot(const SceneOptions& all) {
         auto look = discovery->fromRender(frameColour, frameDepth, planes, width, height, projection, held, how,
                                           frameIds, idsAt);
         if (!look) return report(look.error());
+        lap("made");
         // THE FRAME'S PYRAMID. Where the whole frame found surface the scene did not hold, it also leaves
         // the levels above: cells of 2, 4, 8... pixels of the same frame, each the mean of its pixels that
         // show the one surface -- a gaussian the right width for an eye that far again, and that far again.
@@ -2616,6 +2644,7 @@ int runShoot(const SceneOptions& all) {
                 pyramidMade += cloud->count;
             }
         }
+        lap("pyramid");
         std::string id;
         if (look->made > 0) {
             char label[96];
@@ -2660,6 +2689,16 @@ int runShoot(const SceneOptions& all) {
         // is four hundred pieces long.
         if (last) {
             if (auto written = io::writeNeuralScene(directory, scene); !written) return report(written.error());
+        }
+        lap("written");
+        if (timed) {
+            std::string said;
+            for (const auto& [what, seconds] : laps) {
+                char part[64];
+                std::snprintf(part, sizeof(part), " %s %.3f", what.c_str(), seconds);
+                said += part;
+            }
+            out("  the look's time:%s\n", said.c_str());
         }
         out("  %s at %g, %u paths a pixel, cells of %u: %u hold a surface, the scene held %u (%.1f%%), %u let the eye "
             "through; %u gaussians made (%u of them behind glass), %u gone and %u refined (seen through at %u "

@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <thread>
 
 #include <pxr/imaging/hio/image.h>
 #include <pxr/usd/sdf/layer.h>
@@ -229,10 +233,25 @@ Result<const TextureStore::Decoder*> TextureStore::decoderFor(const std::string&
     return &decoders_.emplace(space, std::move(decoder)).first->second;
 }
 
-Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::string& space, TextureInfo& info) {
-    if (slots_.size() >= kTextureSlots) {
-        return Error::make(ErrorCode::OutOfMemory, "more than {} texture files", kTextureSlots);
-    }
+/// A file read and decompressed, as the device will be given it: what a
+/// thread of its own can do of a texture (TextureStore::commit).
+struct TextureStore::Fetched {
+    io::RadianceHdr       radiance;
+    bool                  isRadiance = false;
+    std::string           opened;
+    Layout                layout;
+    uint32_t              width = 0;
+    uint32_t              height = 0;
+    std::vector<uint32_t> words;
+};
+
+std::filesystem::path TextureStore::besideByNameLocked(const std::string& name) const {
+    const std::lock_guard<std::mutex> lock(besideGuard_);
+    return besideByName(name);
+}
+
+Result<std::shared_ptr<TextureStore::Fetched>> TextureStore::fetch(
+    const std::string& path, const std::function<void(uint64_t)>& admit) const {
     // Hio is asked for the file as it is: what its pixels mean is decided
     // here, by name, and done on the device.
     const HioImage::SourceColorSpace source = HioImage::Auto;
@@ -264,7 +283,7 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
         // `carpet_Base Color.jpg` and neither renderer nor artist can see why
         // nothing loads. Matching on what such a rename cannot change finds
         // it. Only after every honest path has failed, and it says so.
-        if (const std::filesystem::path found = besideByName(std::filesystem::path(relative).filename().string());
+        if (const std::filesystem::path found = besideByNameLocked(std::filesystem::path(relative).filename().string());
             !found.empty()) {
             tries.push_back(found.string());
         }
@@ -275,9 +294,10 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
     // one thread: over a second for a 4K sky.) What that reader refuses
     // goes on to the general one.
     std::optional<PhaseTime> opening(std::in_place, "texture.open");
-    io::RadianceHdr radiance;
-    bool isRadiance = false;
-    std::string opened;
+    Fetched got;
+    io::RadianceHdr& radiance = got.radiance;
+    bool& isRadiance = got.isRadiance;
+    std::string& opened = got.opened;
     for (const std::string& candidate : tries) {
         std::string ext = std::filesystem::path(candidate).extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(),
@@ -307,15 +327,68 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
                                tries.size());
         }
     }
-    if (opened != path) {
-        log::debug("materials: '{}' read as '{}'", path, opened);
-    }
-    Layout layout;
+    Layout& layout = got.layout;
     if (isRadiance) {
         layout = {3, 4, 4, false};   // as the float RGB the general reader gave, but a word a pixel
     } else if (!layoutOf(image->GetFormat(), layout)) {
         return Error::make(ErrorCode::Unsupported, "image '{}': pixel format {} not read", path,
                            static_cast<int>(image->GetFormat()));
+    }
+    opening.reset();
+    std::optional<PhaseTime> reading(std::in_place, "texture.read");
+    const uint32_t w = got.width = isRadiance ? radiance.width : static_cast<uint32_t>(image->GetWidth());
+    const uint32_t h = got.height = isRadiance ? radiance.height : static_cast<uint32_t>(image->GetHeight());
+    std::vector<uint32_t>& words = got.words;
+    if (isRadiance) {
+        words = std::move(radiance.rgbe);
+    } else {
+        const size_t bytes = size_t{w} * h * layout.channels * layout.componentBytes;
+        if (admit) {
+            admit(bytes);   // commit's threads: not while too much is held unread by the device
+        }
+        words.assign((bytes + 3) / 4, 0);
+        HioImage::StorageSpec spec;
+        spec.width = static_cast<int>(w);
+        spec.height = static_cast<int>(h);
+        spec.depth = 1;
+        spec.format = image->GetFormat();
+        spec.flipped = false;
+        spec.data = words.data();
+        if (!image->Read(spec)) {
+            return Error::make(ErrorCode::IoFailure, "cannot decode image '{}'", path);
+        }
+    }
+    reading.reset();
+    return std::make_shared<Fetched>(std::move(got));
+}
+
+Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::string& space, TextureInfo& info) {
+    if (slots_.size() >= kTextureSlots) {
+        return Error::make(ErrorCode::OutOfMemory, "more than {} texture files", kTextureSlots);
+    }
+    // The file read and decompressed: by commit's threads already, or here.
+    Fetched here;
+    if (const auto found = fetched_.find(path); found != fetched_.end()) {
+        if (!found->second) {
+            Error failed = found->second.error();
+            fetched_.erase(found);
+            return failed;
+        }
+        here = std::move(**found->second);
+        fetched_.erase(found);
+    } else {
+        auto got = fetch(path);
+        if (!got) return std::move(got).error();
+        here = std::move(**got);
+    }
+    const bool isRadiance = here.isRadiance;
+    const std::string& opened = here.opened;
+    const Layout layout = here.layout;
+    const uint32_t w = here.width;
+    const uint32_t h = here.height;
+    std::vector<uint32_t>& words = here.words;
+    if (opened != path) {
+        log::debug("materials: '{}' read as '{}'", path, opened);
     }
     // WHAT THE NAME MEANS, AND WHAT THE FILE SAYS WHEN THE NAME LEAVES IT.
     //
@@ -345,28 +418,6 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
         if (!made) return std::move(made).error();
         decoder = *made;
     }
-    opening.reset();
-    std::optional<PhaseTime> reading(std::in_place, "texture.read");
-    const uint32_t w = isRadiance ? radiance.width : static_cast<uint32_t>(image->GetWidth());
-    const uint32_t h = isRadiance ? radiance.height : static_cast<uint32_t>(image->GetHeight());
-    std::vector<uint32_t> words;
-    if (isRadiance) {
-        words = std::move(radiance.rgbe);
-    } else {
-        const size_t bytes = size_t{w} * h * layout.channels * layout.componentBytes;
-        words.assign((bytes + 3) / 4, 0);
-        HioImage::StorageSpec spec;
-        spec.width = static_cast<int>(w);
-        spec.height = static_cast<int>(h);
-        spec.depth = 1;
-        spec.format = image->GetFormat();
-        spec.flipped = false;
-        spec.data = words.data();
-        if (!image->Read(spec)) {
-            return Error::make(ErrorCode::IoFailure, "cannot decode image '{}'", path);
-        }
-    }
-    reading.reset();
     const PhaseTime uploading("texture.gpu");
     info.width = w;
     info.height = h;
@@ -463,9 +514,128 @@ Result<uint32_t> TextureStore::loadFile(const std::string& path, const std::stri
 Result<size_t> TextureStore::commit() {
     size_t loaded = 0;
     bool changed = false;
-    for (Entry& entry : entries_) {
+    // THE FILES ARE READ AND DECOMPRESSED AHEAD, BY THREADS OF THEIR OWN.
+    // Decompressing is all a texture costs before the device has it, and a
+    // stage with a hundred of them spent its first frame on one thread doing
+    // that. Most take a few hundredths of a second and a few take two: read
+    // in handfuls, each handful waited for its slow one, and little was won.
+    // So the threads take the files one after another as they come free, and
+    // the device is given each in the order it was asked for -- the slots are
+    // the ones a single thread gave. What is read and not yet given is held
+    // whole, so a file waits to be read while more than `kAheadBytes` are,
+    // unless it is the one the device is waiting for.
+    // ATHENEA_TEXTURE_THREADS says how many threads (1: none). Half the cores
+    // and no more than four: the PNG reader spends its time moving memory, and
+    // Sponza's hundred files read no sooner with eight or sixteen.
+    struct Ahead {
+        std::mutex                                   guard;
+        std::condition_variable                      moved;
+        std::vector<std::string>                     paths;
+        std::vector<Result<std::shared_ptr<Fetched>>> got;
+        std::vector<uint8_t>                         done;
+        std::vector<uint64_t>                        bytes;
+        size_t                                       next = 0;     // the next file a thread takes
+        size_t                                       wanted = 0;   // the file the device is given next
+        uint64_t                                     held = 0;     // bytes read or being read, not yet given
+    };
+    // ATHENEA_TEXTURE_AHEAD_MB: how much may be held read and not yet given (1024).
+    const uint64_t kAheadBytes = [] {
+        if (const char* asked = std::getenv("ATHENEA_TEXTURE_AHEAD_MB"); asked != nullptr) {
+            return uint64_t{static_cast<uint32_t>(std::clamp(std::atoi(asked), 1, 65536))} << 20;
+        }
+        return uint64_t{1} << 30;
+    }();
+    Ahead ahead;
+    std::map<std::string, size_t> aheadOf;
+    for (const Entry& entry : entries_) {
+        if (entry.pending && !isExternal(entry.info.path) && !entry.info.udim &&
+            aheadOf.count(entry.info.path) == 0 && fetched_.count(entry.info.path) == 0) {
+            aheadOf.emplace(entry.info.path, ahead.paths.size());
+            ahead.paths.push_back(entry.info.path);
+        }
+    }
+    const size_t atOnce = [] {
+        if (const char* asked = std::getenv("ATHENEA_TEXTURE_THREADS"); asked != nullptr) {
+            return static_cast<size_t>(std::clamp(std::atoi(asked), 1, 64));
+        }
+        return static_cast<size_t>(std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 1, 4));
+    }();
+    std::vector<std::thread> readers;
+    if (atOnce >= 2 && ahead.paths.size() >= 2) {
+        for (size_t k = 0; k < ahead.paths.size(); ++k) {
+            ahead.got.emplace_back(Error::make(ErrorCode::IoFailure, "not read"));
+        }
+        ahead.done.assign(ahead.paths.size(), 0);
+        ahead.bytes.assign(ahead.paths.size(), 0);
+        for (size_t t = 0; t < std::min(atOnce, ahead.paths.size()); ++t) {
+            readers.emplace_back([this, &ahead, kAheadBytes] {
+                for (;;) {
+                    size_t mine = 0;
+                    {
+                        const std::lock_guard<std::mutex> lock(ahead.guard);
+                        if (ahead.next >= ahead.paths.size()) {
+                            return;
+                        }
+                        mine = ahead.next++;
+                    }
+                    auto got = fetch(ahead.paths[mine], [&ahead, mine, kAheadBytes](uint64_t bytes) {
+                        std::unique_lock<std::mutex> lock(ahead.guard);
+                        ahead.moved.wait(lock, [&] {
+                            return ahead.held == 0 || ahead.held + bytes <= kAheadBytes || ahead.wanted >= mine;
+                        });
+                        ahead.held += bytes;
+                        ahead.bytes[mine] = bytes;
+                    });
+                    {
+                        const std::lock_guard<std::mutex> lock(ahead.guard);
+                        ahead.got[mine] = std::move(got);
+                        ahead.done[mine] = 1;
+                    }
+                    ahead.moved.notify_all();
+                }
+            });
+        }
+    }
+    // Whatever ends this function, the threads have ended first.
+    struct Joined {
+        std::vector<std::thread>& threads;
+        Ahead&                    ahead;
+        ~Joined() {
+            {
+                const std::lock_guard<std::mutex> lock(ahead.guard);
+                ahead.next = ahead.paths.size();
+                ahead.wanted = ahead.paths.size();
+            }
+            ahead.moved.notify_all();
+            for (std::thread& thread : threads) {
+                thread.join();
+            }
+        }
+    } joined{readers, ahead};
+    const auto readAhead = [&](const std::string& path) {
+        // The file the device is given next: waited for, and handed to loadFile.
+        const auto found = aheadOf.find(path);
+        if (readers.empty() || found == aheadOf.end()) {
+            return;
+        }
+        const size_t at = found->second;
+        aheadOf.erase(found);
+        std::unique_lock<std::mutex> lock(ahead.guard);
+        ahead.wanted = std::max(ahead.wanted, at);
+        ahead.moved.notify_all();
+        ahead.moved.wait(lock, [&] { return ahead.done[at] != 0; });
+        fetched_.emplace(path, std::move(ahead.got[at]));
+        ahead.held -= std::min(ahead.held, ahead.bytes[at]);
+        lock.unlock();
+        ahead.moved.notify_all();
+    };
+    for (size_t at = 0; at < entries_.size(); ++at) {
+        Entry& entry = entries_[at];
         if (!entry.pending) {
             continue;
+        }
+        if (!isExternal(entry.info.path) && !entry.info.udim) {
+            readAhead(entry.info.path);
         }
         entry.pending = false;
         changed = true;

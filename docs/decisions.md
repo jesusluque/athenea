@@ -34026,3 +34026,45 @@ matching the scene's, `refin`, `neural` and `path` (one skipped: the compute BVH
 - The denoiser runs over the whole frame with the held pixels in it as they are; that it reads the same
   beside them is the views not taken, not a measure of its own.
 - Not on by default: only Sponza on Metal was measured. Vulkan, CUDA and D3D12 are not run.
+
+## A stage's textures are read by threads of their own (27 Dec)
+
+With no path traced where the scene holds the surface, a pass of Sponza over a scene already shot is 86 s
+and 48 of them are its first view: the stage committed. The engine's phases (`ATHENEA_PHASE_TIMES`) say
+where: 34 to 39 s preparing the materials, 32 to 37 of them reading 98 texture files, one after another
+on the frame's thread. Reading is decompressing -- Hio's PNG reader -- and nothing of the device.
+
+**What is done** (`TextureStore::commit`). A file's read is apart from its upload (`fetch`: the paths
+tried, the file opened, its layout, its pixels), and threads of their own read the files a commit asks
+for, each taking the next as it comes free. The device is given them in the order they were asked for,
+so the slots, the table and the mips are the ones one thread gave. What is read and not yet given is held
+whole: a file waits to be read while more than a gigabyte is (`ATHENEA_TEXTURE_AHEAD_MB`), unless it is
+the one the device is waiting for. UDIM tiles are read as before.
+
+**Handfuls did not do it.** Read eight at a time and then given, the materials took 29 to 30 s for 34 to
+39: of Sponza's files 108 are 1024 across and read in 20 to 100 ms, 27 are 4096 across and take two
+seconds, and each handful waited for its slow one.
+
+| Sponza with its lamps, a run's first view, Metal | one thread | four | eight | sixteen |
+|---|---|---|---|---|
+| the materials prepared | 37.2 s | 16.7 s | 17.6, 18.2 s | 16.5 s |
+| the view's path passes (the stage's first frame in them) | 45.7 s | 24.7 s | 26.2, 26.7 s | 24.8 s |
+
+Four threads and no more by default (`ATHENEA_TEXTURE_THREADS`): the reader sampled while it reads is in
+`memmove` under `stbi__parse_png_file` -- the file's compressed stream gathered by growing a block -- four
+samples in five, so it is memory that is moved and more threads move it no sooner. Held at 1, 4 and 16
+gigabytes: 20.6, 19.5, 15.2 s, the process at 2.3 to 2.6 GB at most; not the bound.
+
+The second pass with `--skip-held`, whole: 67 s for 86, the same 12 389 gaussians made and 1 877 970
+standing, the views not taken 27.51, 23.15, 25.66, 23.96 dB as before.
+The 129 tests matching `material`, `texture`, `udim`, `usd`, `host`, `path`, `neural` and the scene's pass,
+three skipped as before (the compute BVH route, an encoder reading device memory, another host's bundles).
+
+**Not done.**
+- A PNG reader that does not move the stream as it grows: the 17 s left are that, and it is Hio's.
+- The 13 to 17 s of MaterialX documents (34 materials, summed over their threads) were not looked into.
+- A look's second, by stage (`ATHENEA_SHOOT_TIMES`): the scene drawn 0.12 s, what is gone and refined
+  0.77 -- its masks 0.08, the older pieces drawn alone 0.14, the masks carried to the gaussians 0.17,
+  the gaussians marked 0.19 a piece at a time, the scene drawn again 0.19 -- the levels kept 0.09, the
+  gaussians made 0.02, the pyramid 0.03, written 0.01. Spread, and nothing was changed.
+- Vulkan, CUDA and D3D12 are not run; nothing here is of the device.

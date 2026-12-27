@@ -29,6 +29,11 @@ The `neural` branch, not merged.
   lacks or what moved is path traced (`StageRenderer::setPathHeld`). A view of
   Sponza shot again takes 1.28 s for 3.42 s (its path passes 0.11 s for 2.36 s),
   the views not taken the same. Off unless asked.
+- A stage's texture files are read and decompressed by threads of their own
+  (four at most: `ATHENEA_TEXTURE_THREADS`, `ATHENEA_TEXTURE_AHEAD_MB`) and given
+  to the device in the order they were asked for. Sponza's materials are
+  prepared in 17 s for 37 s, its first path traced frame in 25 s for 46 s.
+- `ATHENEA_SHOOT_TIMES`: `neural-scene shoot` says where each look's time went.
 
 ## 0.8.1 — 2026-12-26
 
