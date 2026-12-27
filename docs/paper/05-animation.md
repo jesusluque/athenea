@@ -236,7 +236,7 @@ thread per gaussian. Its inputs are the rest cloud, the (joint, weight)
 pairs, the joints' skinning transforms at the current instant, and three
 matrices: the bind transform $G$, `skelToWorld` and `worldToPrim`. USD
 matrices are row-major and act on row vectors, so the host transposes them as
-`geom::Skinner` does for meshes (Figure 14).
+`geom::Skinner` does for meshes (Figure 15).
 
 ::: {.nota}
 **`scene::SplatSkinner`** — the C++ class that prepares and dispatches the kernel (`modules/scene/include/athenea/scene/SplatSkinner.h`, `modules/scene/src/SplatSkinner.cpp`, `SplatSkinner::skin`). One thread per gaussian (`[numthreads(256,1,1)]`): there are no dependencies between gaussians; it is a pure map.
@@ -248,7 +248,7 @@ matrices are row-major and act on row vectors, so the host transposes them as
 *References:* code: `modules/scene/src/SplatSkinner.cpp` (`transposed`, `setRows`), `modules/usd/src/MeshStage.cpp` (`skinningOf`, comment "OUT OF THE CLOUD'S SPACE"), `modules/usd/src/Engine.cpp` (`Engine::carryCloud`); `docs/decisions.md` (sections "A cloud carried by a skeleton, on the device", "And the engine puts the cloud where the skeleton is", paragraph "Where the spaces meet").
 :::
 
-![Figure 14. Skinning on the device: the bind-pose cloud, the per-Gaussian joint weights and their gradients, and the joint transforms of the current time give the posed mean and covariance; per-part visibility tables baked once in the bind pose shadow the posed cloud.](figures/fig-skinning.svg)
+![Figure 15. Skinning on the device: the bind-pose cloud, the per-Gaussian joint weights and their gradients, and the joint transforms of the current time give the posed mean and covariance; per-part visibility tables baked once in the bind pose shadow the posed cloud.](figures/fig-skinning.svg)
 
 ### 5.4.1 The mean
 
@@ -927,7 +927,7 @@ an image RMS of 0.002.
 ## 5.10 The sparrow
 
 The sparrow and a BMW were the first two assets converted that were not
-authored for this renderer, and most of what it uncovered was outside the skinning maths (Figure 15).
+authored for this renderer, and most of what it uncovered was outside the skinning maths (Figure 16).
 
 ::: {.nota}
 **Assets "not made for this renderer"** — until the sparrow and a BMW, the test assets were built by hand or came from Pixar (Kitchen Set, etc.) and followed the engine's conventions. An imported production asset (here, from FBX to Blender to USD) brings foreign conventions: distinct rest and bind poses, premultiplied normal maps, alpha on a second UV set, wrongly assigned metallic. Most of the defects found have nothing to do with the skinning mathematics but with the export and reading chain.
@@ -981,7 +981,7 @@ relMSE with it), after coverage was made to follow opacity:
 *References:* `docs/decisions.md` (sections "Opacity is coverage, not glass", "A converted surface covers what its opacity says").
 :::
 
-![Figure 15. The sparrow: the mesh path traced (left) and the converted Gaussians rasterized (right).](figures/img-sparrow.jpg)
+![Figure 16. The sparrow: the mesh path traced (left) and the converted Gaussians rasterized (right).](figures/img-sparrow.jpg)
 
 For the web, the bird was converted with `--skinned --transfer
 --resolution 512`, with zonal lobes baked at 256 paths and 3 bounces in the
@@ -1040,7 +1040,7 @@ paths) gives, per material:
 Three later conversions of the same pawn, measured at 1024², give glass
 relMSE 0.149, 0.081 and 0.043, with the body unchanged at 0.025. The body is
 within a few percent of the path-traced mesh. The error is concentrated in the
-glass head (Figure 16).
+glass head (Figure 17).
 
 ::: {.nota}
 **Evolution of the glass** — three later conversions lowered the glass relMSE from 0.149 to 0.081 and to 0.043 (at 1024²), with the body steady at 0.025: the progress of §4 on glass (Fresnel, the far face, bake rays that leave a lens) is concentrated where the error was.
@@ -1048,7 +1048,7 @@ glass head (Figure 16).
 *References:* `docs/decisions.md` (sections "A transmission pays its Fresnel once", "A glass gaussian's colour is its transmission's own").
 :::
 
-![Figure 16. The white pawn at 2048²: the path-traced mesh with 2048 paths per pixel (left) and the converted Gaussians (right).](figures/img-pawn.jpg)
+![Figure 17. The white pawn at 2048²: the path-traced mesh with 2048 paths per pixel (left) and the converted Gaussians (right).](figures/img-pawn.jpg)
 
 ## 5.12 Application: playback on the web and on a phone
 

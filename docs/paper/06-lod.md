@@ -147,7 +147,7 @@ of material Gaussians under a shared budget.
 
 `athenea decimate --tree` builds a binary merge tree by mutual nearest-neighbour pair merging. It is NanoGS (Xiong et
 al. 2026) on the device (`lod_pairs.slang`, `lod_pairs_final.slang`, `Lod.cpp`), with guards that suit baked material
-clouds (Figure 17).
+clouds (Figure 18).
 
 ::: {.nota}
 **Binary merge tree** — A tree in which every internal node is the union of exactly two nodes. It is the result of **agglomerative hierarchical clustering**: start with each Gaussian as a cluster and repeatedly join pairs of clusters that are "cheap to join". The tree records the order of the joins, and any cut of that tree is a valid simplification of the cloud.
@@ -161,10 +161,10 @@ clouds (Figure 17).
 *References:* [9] in §10; Walter, B., Bala, K., Kulkarni, M., Pingali, K. (2008) *Fast Agglomerative Clustering for Rendering*, IEEE Symposium on Interactive Ray Tracing; code: `shaders/athenea/lod/lod_pairs.slang`, `shaders/athenea/lod/lod_pairs_final.slang`, `modules/lod/src/Lod.cpp` (`Decimator`, `PairSettings`); `apps/athenea/src/CmdDecimate.cpp` (`--tree`); `docs/decisions.md` ("Simplify: fewer gaussians by pairs, and surfels").
 :::
 
-![Figure 17. A merge tree and its cut. Nodes are sums of moments; the error ε is monotone up the tree and each node’s sphere ρ covers its children’s. Nodes are paged by their parent’s error and carry an index into a conservative occlusion codebook; the per-frame traversal tests pages, back faces and occlusion.](figures/fig-lod.svg)
+![Figure 18. A merge tree and its cut. Nodes are sums of moments; the error ε is monotone up the tree and each node’s sphere ρ covers its children’s. Nodes are paged by their parent’s error and carry an index into a conservative occlusion codebook; the per-frame traversal tests pages, back faces and occlusion.](figures/fig-lod.svg)
 
 ::: {.nota}
-**Reading Figure 17** — Nodes are sums of moments (§6.2.1). The error $\varepsilon$ is "monotone up the tree": it never decreases from a child to its parent (§6.3). Each node's sphere $\rho$ contains its children's, so the distance from the eye to the sphere does not grow going up either. These two properties guarantee that the cut is a local test per node. Pages (§6.8) group nodes by their parent's error, and each node carries an index into a codebook of occlusion masks (§6.7). A frame's traversal discards whole pages (by error projected from their box), back faces (§6.6) and occluded nodes (§6.7).
+**Reading Figure 18** — Nodes are sums of moments (§6.2.1). The error $\varepsilon$ is "monotone up the tree": it never decreases from a child to its parent (§6.3). Each node's sphere $\rho$ contains its children's, so the distance from the eye to the sphere does not grow going up either. These two properties guarantee that the cut is a local test per node. Pages (§6.8) group nodes by their parent's error, and each node carries an index into a codebook of occlusion masks (§6.7). A frame's traversal discards whole pages (by error projected from their box), back faces (§6.6) and occluded nodes (§6.7).
 
 *References:* [35] in §10 (the same combination in Nanite: monotone error, covering spheres and streaming by pages); code: `shaders/athenea/lod/lod_tree_cut.slang`, `shaders/athenea/lod/lod_pages.slang`, `shaders/athenea/lod/occlusion_mask.slang`.
 :::
@@ -820,7 +820,7 @@ fit quality and by part (`--occlusion-by-part`) were both measured and are worse
 - *Worth = closed cells, not leaves*: weighting by leaves favoured a fender's large merges over the grille's many small bars; a node of the cut is one Gaussian drawn, however many leaves it covers.
 - *Shared by need*: 7.2 % (grille 2.8 % with 1 249 entries); 86 % of the ideal culling near and 82 % far.
 - *Car at 640 px, 8 groups*: 16.2 % with 4096, 11.9 % with 8192 (84 % of the ideal). By part (192 units): 66 %/74 %.
-- *Car at 1280 px*: 8187 effective entries, 12.3 %. *Car at 5120 px*: 24 trees, 8182 entries, 0–23.6 % per tree. (The figures 8187/8182 rather than 8192 reflect the rounding down $\lfloor\cdot\rfloor$ of the shares.)
+- *Car at 1280 px*: 8187 effective entries, 12.3 %. *Car at 5120 px*: 24 trees, 8182 entries, 0–23.6 % per tree. (The figures 8188/8182 rather than 8192 reflect the rounding down $\lfloor\cdot\rfloor$ of the shares.)
 
 *References:* code: `modules/usd/src/Occlusion.cpp`.
 :::

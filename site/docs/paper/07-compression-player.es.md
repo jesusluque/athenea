@@ -653,7 +653,7 @@ La sección `CMPC` del tier 4 guarda los 40 bytes de GPU más los bytes de la tr
 
 </div>
 
-La **page v4** es un contenedor: una cabecera, el final de cada tramo, los planos de la traversal en gzip, y luego cada tramo de 64 nodos comprimido con raw deflate. Los tramos se pueden pedir, guardar y desalojar uno a uno, así que la CPU guarda la carga de una page comprimida y la GPU solo guarda registros del cut **dibujado**. Lo motivó el censo del pool: con pages enteras residentes, solo se dibujaba un ~26 % de los nodos de cada page, y las pages más pequeñas no ayudaban (residente/cut 4.54× con $P=3000$, 4.46× con $P=500$) (figura 18).
+La **page v4** es un contenedor: una cabecera, el final de cada tramo, los planos de la traversal en gzip, y luego cada tramo de 64 nodos comprimido con raw deflate. Los tramos se pueden pedir, guardar y desalojar uno a uno, así que la CPU guarda la carga de una page comprimida y la GPU solo guarda registros del cut **dibujado**. Lo motivó el censo del pool: con pages enteras residentes, solo se dibujaba un ~26 % de los nodos de cada page, y las pages más pequeñas no ayudaban (residente/cut 4.54× con $P=3000$, 4.46× con $P=500$) (figura 19).
 
 <div class="nota" markdown data-label="Acotación">
 
@@ -665,11 +665,11 @@ La **page v4** es un contenedor: una cabecera, el final de cada tramo, los plano
 
 </div>
 
-![Figura 18. El formato compacto: una tabla del asset, ficheros `.athc` v3 cuyo tier 4 contiene pages v4 con traversal records y registros de payload de 40 bytes, y la base de clustered PCA del transfer residente en la GPU.](figures/fig-compact.es.svg)
+![Figura 19. El formato compacto: una tabla del asset, ficheros `.athc` v3 cuyo tier 4 contiene pages v4 con traversal records y registros de payload de 40 bytes, y la base de clustered PCA del transfer residente en la GPU.](figures/fig-compact.es.svg)
 
 <div class="nota" markdown data-label="Acotación">
 
-**Figura 18** — Resume la jerarquía de datos del formato compacto: la tabla de asset (`.cmpa`) que se descarga una vez; los ficheros `.athc` v3, cuyo tier 4 contiene las pages v4 (cabecera, traversal records, tramos de payload de 40 B por nodo); y, residente en la GPU, la base CPCA del transfer (504 palabras por cluster) con sus proyecciones (144 por cluster).
+**Figura 19** — Resume la jerarquía de datos del formato compacto: la tabla de asset (`.cmpa`) que se descarga una vez; los ficheros `.athc` v3, cuyo tier 4 contiene las pages v4 (cabecera, traversal records, tramos de payload de 40 B por nodo); y, residente en la GPU, la base CPCA del transfer (504 palabras por cluster) con sus proyecciones (144 por cluster).
 
 </div>
 
@@ -763,7 +763,7 @@ Un nodo cuyos hijos no están se dibuja como leaf, o como su padre o sus hijos m
 
 </div>
 
-El trabajo se reparte entre el hilo principal, la traversal en WASM y dos workers (figura 19):
+El trabajo se reparte entre el hilo principal, la traversal en WASM y dos workers (figura 20):
 
 | dónde | qué | medido |
 |---|---|---|
@@ -785,11 +785,11 @@ El trabajo se reparte entre el hilo principal, la traversal en WASM y dos worker
 
 </div>
 
-![Figura 19. Los hilos del player: peticiones Range y el pool de pages en el hilo principal, la traversal en un worker WASM, el cut empaquetado en slots en un segundo worker y cinco pasadas de GPU por frame; el tiempo de GPU fija el suelo de τ.](figures/fig-player.es.svg)
+![Figura 20. Los hilos del player: peticiones Range y el pool de pages en el hilo principal, la traversal en un worker WASM, el cut empaquetado en slots en un segundo worker y cinco pasadas de GPU por frame; el tiempo de GPU fija el suelo de τ.](figures/fig-player.es.svg)
 
 <div class="nota" markdown data-label="Acotación">
 
-**Figura 19** — El reparto temporal: el hilo principal gestiona red y pool; la traversal y el empaquetado ocurren en paralelo en dos workers; la GPU ejecuta cinco pases por frame (§7.7). El tiempo de GPU es el que acota $\tau$ por abajo: no se puede pedir más detalle del que la GPU dibuja a la tasa objetivo (§7.10).
+**Figura 20** — El reparto temporal: el hilo principal gestiona red y pool; la traversal y el empaquetado ocurren en paralelo en dos workers; la GPU ejecuta cinco pases por frame (§7.7). El tiempo de GPU es el que acota $\tau$ por abajo: no se puede pedir más detalle del que la GPU dibuja a la tasa objetivo (§7.10).
 
 </div>
 

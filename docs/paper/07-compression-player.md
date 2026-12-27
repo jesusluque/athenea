@@ -571,7 +571,7 @@ The tier-4 section `CMPC` holds the 40 GPU bytes plus the traversal's bytes, so 
 - **v4** (`CMP4` container): the traversal records quantised to 12 B and the payload in runs of 64 nodes compressed separately. Tier 4 grows by 10 % (small runs compress worse than a whole page: DEFLATE has less context), but it can be downloaded and evicted with a granularity of 64 nodes.
 :::
 
-The **v4 page** is a container: a header, each run's end offset, the gzipped traversal planes, then each run of 64 nodes compressed by raw deflate. Runs can be fetched, kept and evicted one by one, so the CPU keeps a page's payload compressed and the GPU keeps records only for the **drawn** cut. The node pool's census motivated this: with whole pages resident, only about 26 % of each page's nodes were drawn, and smaller pages did not help (residency/cut 4.54× at $P=3000$, 4.46× at $P=500$) (Figure 18).
+The **v4 page** is a container: a header, each run's end offset, the gzipped traversal planes, then each run of 64 nodes compressed by raw deflate. Runs can be fetched, kept and evicted one by one, so the CPU keeps a page's payload compressed and the GPU keeps records only for the **drawn** cut. The node pool's census motivated this: with whole pages resident, only about 26 % of each page's nodes were drawn, and smaller pages did not help (residency/cut 4.54× at $P=3000$, 4.46× at $P=500$) (Figure 19).
 
 ::: {.nota}
 **The v4 page from the inside** — A header (`"CMP4"`, nodes, nodes per run = 64, traversal size, number of runs), the end of each run (so a single one can be requested with Range), the traversal planes in gzip (the CPU always needs them) and each 64-node run with its GPU planes in *raw deflate* (DEFLATE without gzip's header or CRC: 18 bytes less per run, which counts for small runs). The player inflates them with `fflate` in a worker.
@@ -581,10 +581,10 @@ The **v4 page** is a container: a header, each run's end offset, the gzipped tra
 *References:* RFC 1951 (raw DEFLATE) and RFC 1952 (gzip wrapper).
 :::
 
-![Figure 18. The compact format: an asset table, `.athc` v3 files whose tier 4 holds v4 pages of traversal records and 40-byte payload records, and the clustered-PCA transfer basis kept on the GPU.](figures/fig-compact.svg)
+![Figure 19. The compact format: an asset table, `.athc` v3 files whose tier 4 holds v4 pages of traversal records and 40-byte payload records, and the clustered-PCA transfer basis kept on the GPU.](figures/fig-compact.svg)
 
 ::: {.nota}
-**Figure 18** — It summarises the compact format's data hierarchy: the asset table (`.cmpa`) downloaded once; the `.athc` v3 files, whose tier 4 holds the v4 pages (header, traversal records, payload runs of 40 B per node); and, resident on the GPU, the transfer's CPCA basis (504 words per cluster) with its projections (144 per cluster).
+**Figure 19** — It summarises the compact format's data hierarchy: the asset table (`.cmpa`) downloaded once; the `.athc` v3 files, whose tier 4 holds the v4 pages (header, traversal records, payload runs of 40 B per node); and, resident on the GPU, the transfer's CPCA basis (504 words per cluster) with its projections (144 per cluster).
 :::
 
 ### 7.5.3 Traversal records
@@ -665,7 +665,7 @@ A node whose children are absent is drawn as a leaf, or as its parent or childre
 *References:* RFC 9113 (HTTP/2).
 :::
 
-The work is split across the main thread, the WASM traversal and two workers (Figure 19):
+The work is split across the main thread, the WASM traversal and two workers (Figure 20):
 
 | where | what | measured |
 |---|---|---|
@@ -685,10 +685,10 @@ The work is split across the main thread, the WASM traversal and two workers (Fi
 *References:* HTML Living Standard, "Web workers" and "Transferable objects".
 :::
 
-![Figure 19. The player’s threads: Range fetches and the page pool on the main thread, the traversal in a WASM worker, the cut packed into slots in a second worker, and five GPU passes a frame; the GPU time drives the τ floor.](figures/fig-player.svg)
+![Figure 20. The player’s threads: Range fetches and the page pool on the main thread, the traversal in a WASM worker, the cut packed into slots in a second worker, and five GPU passes a frame; the GPU time drives the τ floor.](figures/fig-player.svg)
 
 ::: {.nota}
-**Figure 19** — The division of work over time: the main thread handles network and pool; the traversal and the packing run in parallel in two workers; the GPU runs five passes per frame (§7.7). GPU time is what bounds $\tau$ from below: one cannot ask for more detail than the GPU draws at the target rate (§7.10).
+**Figure 20** — The division of work over time: the main thread handles network and pool; the traversal and the packing run in parallel in two workers; the GPU runs five passes per frame (§7.7). GPU time is what bounds $\tau$ from below: one cannot ask for more detail than the GPU draws at the target rate (§7.10).
 :::
 
 On a fast orbit of 120° at 1° a frame on the emulated phone, the share of the cut missing from a frame fell from 26 % with the first v4 streamer to 4.3–6.4 %, which is 0.24–0.30 % of the screen area. Frames stayed at 60 fps with a maximum of 17.3–19.6 ms. The cut settled 2.6–3.1 s after load.

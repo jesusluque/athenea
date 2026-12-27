@@ -1,13 +1,69 @@
 # athenea
 
 [![docs](https://github.com/jesusluque/athenea/actions/workflows/pages.yml/badge.svg)](https://jesusluque.github.io/athenea/)
+[![release](https://img.shields.io/github/v/release/jesusluque/athenea)](https://github.com/jesusluque/athenea/releases/latest)
 [![licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
+![platforms](https://img.shields.io/badge/GPU-Metal%20%7C%20Vulkan%20%7C%20CUDA%20%7C%20D3D12-555)
 
 **Relightable Gaussian splats from production USD.** athenea is a Slang
 renderer with a Hydra 2.0 delegate. It converts USD assets (meshes with real
 materials) into Gaussian splats that keep how the asset responds to light: a
 path tracer records it once, and the splats are drawn in milliseconds under
 any sky. Every step over scene data runs on the GPU (Metal, Vulkan, CUDA).
+
+<p align="center">
+  <a href="#highlights">Highlights</a> ·
+  <a href="#measured-against-the-path-trace">Quality</a> ·
+  <a href="#integrations">Integrations</a> ·
+  <a href="#downloads">Downloads</a> ·
+  <a href="https://jesusluque.github.io/athenea/">Documentation</a> ·
+  <a href="https://jesusluque.github.io/athenea/paper/">Paper</a>
+</p>
+
+## Highlights
+
+- **The TX bake.** `athenea mesh2splat --transfer` path traces, once, how each
+  gaussian answers light from every direction: sky visibility, the bounce off
+  the rest of the asset, the reflected field. A frame relights the cloud under
+  any HDRI or lamp in milliseconds, so one file serves a studio and a sunset.
+- **Subsurface scattering.** Marble, jade and wax carry the light that
+  diffuses inside them: a diffusion solve over the part, after VolS-GS, done in
+  the bake and free at draw time.
+- **Measured against a path trace.** Every conversion can validate itself
+  (`--validate`): the source meshes path traced and the cloud rasterised through
+  the same camera, the error per material written beside the cloud.
+- **Levels of detail and streaming.** `.athc` and `.athz` hold merged levels
+  over the cloud and stream them by pages into a fixed GPU budget: the whole
+  Corvette, 149 M gaussians, plays on an iPhone.
+- **Where you work.** A command line, a Hydra delegate for any USD
+  application, Blender 5.3, Nuke and Natron (OpenFX), Unreal Engine 5.8, a
+  browser (WebGPU) and an MCP server for agents.
+- **GPU only.** One Slang source for Metal, Vulkan, CUDA and D3D12. Decoding,
+  sorting, culling, baking and image comparison are compute kernels.
+
+## Measured against the path trace
+
+![Sixteen MaterialX materials: path trace on the left half of each ball, athenea's raster on the right](docs/media/gallery-vs-pathtrace.jpg)
+
+*The sixteen MaterialX example materials (Apache-2.0) on MaterialX's shader
+ball, under the `autoshop_01` HDRI (Poly Haven, CC0). Each ball is split: the
+path trace of its source mesh at 256 paths a pixel on the left, athenea's
+raster of the baked cloud on the right, with the relMSE between them. Diffuse,
+textured and coated materials come within 0.01 to 0.12; sharp mirrors and
+clear glass are where a gaussian's transfer departs most. These balls are the
+gallery of the [athenea Samples for Unreal](https://jesusluque.github.io/athenea/tutorials/unreal-samples/).*
+
+## Subsurface scattering
+
+![The marble pawn backlit: athenea without the subsurface solve and with it](docs/media/sss-backlit.jpg)
+
+*The ASWF Open Chess Set pawn in white marble, backlit, drawn by athenea's
+raster from the cloud baked without the subsurface solve and with it: the
+light that enters the far side leaves through the stem and the base. Against
+Cycles' random walk on the marble, relMSE 0.372 without the solve and 0.085
+with it; side lit under a sun, 0.041 and mean 0.97 of Cycles (0.8.2). The solve
+adds 2.3 s to a 120 s bake, and nothing to a frame
+([§4.5.1](https://jesusluque.github.io/athenea/paper/04-transfer/#451-scattering-inside-the-body-subsurface)).*
 
 ## Live in the browser
 
@@ -52,10 +108,33 @@ the Blender and OpenFX integrations. It takes what a stage means from the
 [OpenUSD specification](https://openusd.org/release/spec.html), and the
 mesh-to-Gaussian conversion from Electronic Arts'
 [mesh2splat](https://github.com/electronicarts/mesh2splat).
-The subsurface term of the TX bake follows VolS-GS
-([arXiv 2610.04007](https://arxiv.org/abs/2610.04007)): diffusion solved on a
+The subsurface term of the TX bake follows VolS-GS by Junyeong Ahn and Jaegul
+Choo, KAIST AI ([arXiv 2610.04007](https://arxiv.org/abs/2610.04007),
+[project](https://justin4ai.github.io/VolS-GS/)), reimplemented from the paper
+as compute kernels: diffusion solved on a
 grid over the part, with the medium of Chiang, Kutz and Burley's random walk.
 [docs/background.md](docs/background.md) details what it owes to each.
+
+## Unreal Engine 5
+
+![The chess endgame of the athenea Samples in Unreal Engine 5.8: every piece and the board a TX cloud, relit by the level's sky light](docs/media/ue-chess.jpg)
+
+*The chess endgame of the athenea Samples in Unreal Engine 5.8: the ASWF
+Open Chess Set baked by athenea into TX clouds and relit by the level's sky
+light, over a shadow catcher.*
+
+The [atheneaUE5 plugin](https://github.com/jesusluque/atheneaUE5) (Unreal
+Engine 5.8 and 5.9) imports athenea's clouds (USD `ParticleField3DGaussianSplat`,
+`.athc`, `.athz`, `.spz`, `.ply`) and relights TX clouds with the level's sky
+light and local lights, over athenea's shadow and light catchers. A sun is
+counted once on a part that scatters inside, as in athenea, and a frame of the
+plugin is checked against athenea's frame of the same stage.
+
+The *athenea Samples* project is five levels of baked clouds (the material
+gallery, a chess endgame with the marble pawn, objects under a studio sky,
+under an outdoor sky and under lamps); how each cloud was baked, with the
+commands and the error of each against a path trace, is in the
+[samples guide](https://jesusluque.github.io/athenea/tutorials/unreal-samples/).
 
 ## A render engine for Blender
 
@@ -77,10 +156,10 @@ down. Render Engine: Athenea.*
   rendered from it and brought in with the rest of the scene.
 - **Compare with Cycles** from the panel, measured on the GPU, and the AOFX
   effects run over the last render.
-- **Download** (0.7.0, Blender 5.3):
-  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-macos-arm64.zip),
-  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-windows-x64.zip),
-  [Linux x64](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-linux-x64.zip),
+- **Download** (0.8.1, Blender 5.3):
+  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-macos-arm64.zip),
+  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-windows-x64.zip),
+  [Linux x64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-linux-x64.zip),
   installed from *Edit > Preferences > Get Extensions > Install from Disk*.
 - [Install](https://jesusluque.github.io/athenea/install/),
   [tutorial](https://jesusluque.github.io/athenea/tutorials/blender/).
@@ -109,10 +188,10 @@ down. [OpenFX node](https://jesusluque.github.io/athenea/ofx/).*
   render when one is wired to the node's input.
 - **Shoot to .aths**: a neural scene made from the node's view.
 - **Athenea Effect**: a second node that runs an AOFX effect as a filter.
-- **Download** (0.7.0, `Athenea.ofx.bundle`):
-  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-macos-arm64.zip),
-  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-windows-x86_64.zip),
-  [Linux x86_64](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-linux-x86_64.tar.gz).
+- **Download** (0.8.1, `Athenea.ofx.bundle`):
+  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-macos-arm64.zip),
+  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-windows-x86_64.zip),
+  [Linux x86_64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-linux-x86_64.tar.gz).
 
 ### Every parameter a Gaussian carries, seen from the camera
 
@@ -186,6 +265,7 @@ primvars and the commands that make each.
 | Any USD application | `hdAthenea`, the Hydra render delegate (`PXR_PLUGINPATH_NAME=<build>/plugin/usd`) | `modules/usd` |
 | Blender 5.3 | an add-on: athenea as a render engine, mesh2splat, import and export of clouds, neural scenes, AOFX effects | `integrations/blender` |
 | Nuke, Natron | an OpenFX node: a stage or any file athenea reads through the shot camera, rasterised or path traced, with RGBA, depth, P and Cryptomatte; a second node runs AOFX effects | `integrations/ofx` |
+| Unreal Engine 5.8, 5.9 | the [atheneaUE5](https://github.com/jesusluque/atheneaUE5) plugin: athenea's clouds imported and relit by the level's lights, with catchers | separate repository |
 | AI agents | `athenea-mcp`, an MCP server over a warm stage: it opens any file athenea reads, runs the commands in its own process, and hands frames to another process | `apps/athenea-mcp` |
 | AOFX hosts | effect bundles (mesh2splat, vdb2splat, measure, …) at ABI 26 | `plugins/` |
 
@@ -194,7 +274,7 @@ primvars and the commands that make each.
 | | macOS (Apple silicon) | Linux (x86_64) | Windows (x64) |
 |---|---|---|---|
 | Engine and CLI | Metal | CUDA, Vulkan | Vulkan, CUDA, D3D12 (native MSVC build) |
-| Tested for 0.7.0 | the whole `ctest` and the slow gates | the whole `ctest` without the slow gates, on CUDA under WSL | the whole `ctest` without the slow gates, on Vulkan |
+| Tested for 0.8.1 | the whole `ctest` and the slow gates (701 tests) | the whole `ctest` without the slow gates, on CUDA under WSL (699 of 699) | the whole `ctest` without the slow gates (699 of 699, 11 skipped) |
 | Blender add-on (5.3) | yes | yes (an F12 opens a new engine: seconds before its frame on CUDA, [#42](https://github.com/jesusluque/athenea/issues/42)) | yes (the same, [#42](https://github.com/jesusluque/athenea/issues/42)) |
 | OpenFX node | yes; its frame equal to `athenea stage`'s, and run in Natron | yes; its frame equal to `athenea stage`'s, not run in Natron | yes; its frame equal to `athenea stage`'s, and run in Natron |
 
@@ -221,19 +301,19 @@ everything builds except `athenea live`.
 
 ## Downloads
 
-[Release 0.7.0](https://github.com/jesusluque/athenea/releases/tag/v0.7.0)
+[Release 0.8.1](https://github.com/jesusluque/athenea/releases/tag/v0.8.1)
 carries archives, not installers: each is unpacked and run from where it is.
 `SHA256SUMS` checks them (`shasum -a 256 -c SHA256SUMS`).
 
 | | macOS (Apple silicon, Metal) | Windows (x64, NVIDIA) | Linux (x86_64, NVIDIA) |
 |---|---|---|---|
-| The programs (`athenea`, `athenea-mcp`), the Hydra plugin, the AOFX bundles, shaders and libraries | [athenea-0.7.0-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-macos-arm64.zip) | [athenea-0.7.0-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-windows-x64.zip) | [athenea-0.7.0-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-linux-x86_64.tar.gz) |
-| The OpenFX bundle | [athenea-ofx-0.7.0-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-macos-arm64.zip) | [athenea-ofx-0.7.0-windows-x86_64.zip](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-windows-x86_64.zip) | [athenea-ofx-0.7.0-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-ofx-0.7.0-linux-x86_64.tar.gz) |
-| The Blender 5.3 add-on | [athenea_hydra-0.7.0-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-macos-arm64.zip) | [athenea_hydra-0.7.0-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-windows-x64.zip) | [athenea_hydra-0.7.0-linux-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea_hydra-0.7.0-linux-x64.zip) |
+| The programs (`athenea`, `athenea-mcp`), the Hydra plugin, the AOFX bundles, shaders and libraries | [athenea-0.8.1-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-macos-arm64.zip) | [athenea-0.8.1-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-windows-x64.zip) | [athenea-0.8.1-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-linux-x86_64.tar.gz) |
+| The OpenFX bundle | [athenea-ofx-0.8.1-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-macos-arm64.zip) | [athenea-ofx-0.8.1-windows-x86_64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-windows-x86_64.zip) | [athenea-ofx-0.8.1-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-linux-x86_64.tar.gz) |
+| The Blender 5.3 add-on | [athenea_hydra-0.8.1-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-macos-arm64.zip) | [athenea_hydra-0.8.1-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-windows-x64.zip) | [athenea_hydra-0.8.1-linux-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-linux-x64.zip) |
 
 The source of the tag, without its submodules, is
-[athenea-0.7.0-src.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.7.0/athenea-0.7.0-src.tar.gz), and the checksums are
-[SHA256SUMS](https://github.com/jesusluque/athenea/releases/download/v0.7.0/SHA256SUMS). The
+[athenea-0.8.1-src.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-src.tar.gz), and the checksums are
+[SHA256SUMS](https://github.com/jesusluque/athenea/releases/download/v0.8.1/SHA256SUMS). The
 [installation page](https://jesusluque.github.io/athenea/install/) says where
 each goes.
 

@@ -28,6 +28,20 @@ The branch `sss-viewless`, on 0.8.1.
   `mesh2splat_subsurface_energy` under a sky with a 5-degree sun, with its
   table and with the table's weight made 0, and wants the first under 0.95 of
   the second.
+- **Documentation**: a tutorial on how the athenea Samples for Unreal were
+  baked (`tutorials/unreal-samples`, English and Spanish), with each cloud's
+  commands, its error against a path trace and its size, and how a stage
+  streams a `.athz` with the prim values the file does not hold. The README
+  gains the material gallery against the path trace, the subsurface pawn and
+  the Unreal plugin, and its downloads point at 0.8.1.
+- **References**: VolS-GS is cited by its title, *Relightable Gaussian Splatting
+  with Volumetric Subsurface Scattering*, with its authors (Junyeong Ahn and
+  Jaegul Choo, KAIST AI) and its project page; 0.8.1 gave a description in place
+  of the title.
+- **Paper**: §4.5.1 gains Figure 13, the marble pawn backlit and side-lit drawn
+  from the cloud baked without the subsurface solve and with it
+  (`figures/img-subsurface.jpg`); the figures after it are renumbered 14 to 20,
+  in English and Spanish.
 
 ## 0.8.1 — 2026-12-26
 

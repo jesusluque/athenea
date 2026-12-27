@@ -70,6 +70,7 @@ plugins:
             "Volumes: from a VDB to volumetric gaussians": "Volúmenes: de un VDB a gaussianas volumétricas"
             How gaussians move: Cómo se mueven las gaussianas
             A scene found by rendering: Una escena encontrada al renderizar
+            "athenea Samples for Unreal: how the clouds were baked": "athenea Samples para Unreal: cómo se hornearon las nubes"
             Reference: Referencia
             Paper: Paper
             Download: Descarga
@@ -100,6 +101,7 @@ nav:
       - "Volumes: from a VDB to volumetric gaussians": tutorials/volumes.md
       - How gaussians move: tutorials/motion.md
       - A scene found by rendering: tutorials/found-scenes.md
+      - "athenea Samples for Unreal: how the clouds were baked": tutorials/unreal-samples.md
   - "OpenFX (Nuke, Natron)": ofx.md
   - Reference: reference.md
   - Paper:

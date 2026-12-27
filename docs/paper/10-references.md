@@ -109,7 +109,7 @@ work without its full bibliographic details, it is listed as cited and marked so
 **[23] Lloyd 1982; Arthur and Vassilvitskii 2007, k-means and k-means++** — Lloyd alternates assigning each point to the nearest centroid and recomputing each centroid as a mean, which never increases the distortion; k-means++ seeds by sampling with probability proportional to $D^2$, with an $O(\log k)$ guarantee in expectation. athenea uses them in `fit-compact-basis` (k-means++ seeds, Lloyd over all nodes, then PCA per cluster; a tool of the sparkwebGPU player, §7.2.2) and in the open-directions dictionary, a k-means in Hamming space whose centroid is the bitwise majority (`shaders/athenea/lod/shadow_vq.slang`, `athc-convert --shadow-vq`, §7.3). The occlusion codebook of §6.7 is a variant with the containment constraint (`shaders/athenea/lod/occlusion_mask.slang`). DOI (Lloyd) 10.1109/TIT.1982.1056489.
 :::
 
-49. VolS-GS: subsurface scattering for Gaussian splatting by volumetric diffusion. arXiv 2610.04007 (2026). The
+49. J. Ahn and J. Choo (KAIST AI). VolS-GS: Relightable Gaussian Splatting with Volumetric Subsurface Scattering. arXiv 2610.04007 (2026), https://justin4ai.github.io/VolS-GS/. The
     subsurface solve of §4.5.1.
 50. Chiang, M. J.-Y., Kutz, P., Burley, B. (2016). Practical and Controllable Subsurface Scattering for Production Path
     Tracing. SIGGRAPH Talks.

@@ -241,7 +241,7 @@ por Gaussian. Sus entradas son la nube de reposo, los pares (joint, peso), las
 transformaciones de skinning de los joints en el instante actual y tres
 matrices: la transformación de bind $G$, `skelToWorld` y `worldToPrim`. Las
 matrices de USD son row-major y actúan sobre vectores fila, así que el host
-las traspone como hace `geom::Skinner` con los meshes (figura 14).
+las traspone como hace `geom::Skinner` con los meshes (figura 15).
 
 ::: {.nota}
 **`scene::SplatSkinner`** — la clase C++ que prepara y lanza el kernel (`modules/scene/include/athenea/scene/SplatSkinner.h`, `modules/scene/src/SplatSkinner.cpp`, `SplatSkinner::skin`). Un hilo por Gaussian (`[numthreads(256,1,1)]`): no hay dependencias entre Gaussians, es un mapa puro.
@@ -253,7 +253,7 @@ las traspone como hace `geom::Skinner` con los meshes (figura 14).
 *Referencias:* código: `modules/scene/src/SplatSkinner.cpp` (`transposed`, `setRows`), `modules/usd/src/MeshStage.cpp` (`skinningOf`, comentario "OUT OF THE CLOUD'S SPACE"), `modules/usd/src/Engine.cpp` (`Engine::carryCloud`); `docs/decisions.md` (secciones "A cloud carried by a skeleton, on the device", "And the engine puts the cloud where the skeleton is", párrafo "Where the spaces meet").
 :::
 
-![Figura 14. Skinning en el device: la nube en bind pose, los pesos de joint por Gaussian y sus gradientes, y los transforms de joint del instante actual dan la media y la covarianza en pose; las tablas de visibilidad por parte, con bake único en bind pose, dan la sombra de la nube en pose.](figures/fig-skinning.es.svg)
+![Figura 15. Skinning en el device: la nube en bind pose, los pesos de joint por Gaussian y sus gradientes, y los transforms de joint del instante actual dan la media y la covarianza en pose; las tablas de visibilidad por parte, con bake único en bind pose, dan la sombra de la nube en pose.](figures/fig-skinning.es.svg)
 
 ### 5.4.1 La media
 
@@ -948,7 +948,7 @@ el tiempo 20, se dibuja como la nube sin diezmar con un RMS de imagen de
 
 El gorrión y un BMW fueron los dos primeros assets convertidos que no se
 crearon para este renderer, y la mayor parte de lo que destapó estaba fuera
-de las matemáticas del skinning (figura 15).
+de las matemáticas del skinning (figura 16).
 
 ::: {.nota}
 **Assets «no hechos para este renderer»** — hasta el gorrión y un BMW, los assets de prueba estaban construidos a mano o venían de Pixar (Kitchen Set, etc.) y respetaban las convenciones del motor. Un asset de producción importado (aquí, de FBX a Blender a USD) trae convenciones ajenas: rest y bind distintas, mapas de normales premultiplicados, alfa en un segundo juego de UV, metálico mal asignado. La mayoría de los defectos encontrados no tienen que ver con la matemática del skinning sino con la cadena de exportación y lectura.
@@ -1006,7 +1006,7 @@ relMSE con él), después de que la coverage pasara a seguir la opacidad:
 *Referencias:* `docs/decisions.md` (secciones "Opacity is coverage, not glass", "A converted surface covers what its opacity says").
 :::
 
-![Figura 15. El gorrión: el mesh con path trace (izquierda) y las Gaussians convertidas, rasterizadas (derecha).](figures/img-sparrow.jpg)
+![Figura 16. El gorrión: el mesh con path trace (izquierda) y las Gaussians convertidas, rasterizadas (derecha).](figures/img-sparrow.jpg)
 
 Para la web, el pájaro se convirtió con `--skinned --transfer
 --resolution 512`, con bake de lobes zonales a 256 paths y 3 bounces en la
@@ -1066,7 +1066,7 @@ secciones 3 y 4. La validación de alta calidad del peón blanco
 Tres conversiones posteriores del mismo peón, medidas a 1024², dan un relMSE
 del cristal de 0.149, 0.081 y 0.043, con el cuerpo sin cambios en 0.025. El
 cuerpo queda a unos pocos por ciento del path trace del mesh. El error se
-concentra en la cabeza de cristal (figura 16).
+concentra en la cabeza de cristal (figura 17).
 
 ::: {.nota}
 **Evolución del cristal** — tres conversiones posteriores bajaron el relMSE del cristal de 0.149 a 0.081 y a 0.043 (a 1024²), con el cuerpo estable en 0.025: el progreso de §4 en vidrio (Fresnel, cara posterior, rayos de bake que salen de una lente) se concentra donde estaba el error.
@@ -1074,7 +1074,7 @@ concentra en la cabeza de cristal (figura 16).
 *Referencias:* `docs/decisions.md` (secciones "A transmission pays its Fresnel once", "A glass gaussian's colour is its transmission's own").
 :::
 
-![Figura 16. El peón blanco a 2048²: el path trace del mesh con 2048 paths por píxel (izquierda) y las Gaussians convertidas (derecha).](figures/img-pawn.jpg)
+![Figura 17. El peón blanco a 2048²: el path trace del mesh con 2048 paths por píxel (izquierda) y las Gaussians convertidas (derecha).](figures/img-pawn.jpg)
 
 ## 5.12 Aplicación: reproducción en la web y en un teléfono
 

@@ -631,6 +631,10 @@ Como un sol que el domo separa (§4.3) llega al cuerpo por su coseno exacto, fue
 
 </div>
 
+![Figura 13. El peón del OpenChessSet en mármol blanco, dibujado por el raster de athenea desde la nube horneada sin el solve de subsurface (izquierda) y con él (derecha), a contraluz (arriba) y con luz lateral bajo un sol (abajo). Frente al random walk de Cycles sobre el mármol: relMSE 0,372 sin el solve y 0,085 con él a contraluz; 0,041 con él y luz lateral bajo un sol (0.8.2).](figures/img-subsurface.jpg)
+
+**Lectura de la figura 13** — A contraluz, la pieza sin el solve sale oscura: lo que hornea es la luz que recibe su superficie, y la luz viene de detrás. Con el solve, la luz que entra por la cara de atrás sale por el fuste, el cuello y la base, más clara donde la pieza es más fina. Con luz lateral, el solve calienta la cara en sombra y suaviza el terminador. Los anillos del fuste son las celdas de la rejilla de 64³ (§4.5.1, no hecho).
+
 ## 4.6 Reflexión
 
 ### 4.6.1 Qué parte de un lobe ve el cielo
@@ -1308,7 +1312,7 @@ Cada Gaussian lleva los parámetros que lee el relight – su material, su forma
 cualquiera de ellos se puede dibujar a través de una cámara en lugar de la luz (`athenea:splatView`). El splat se mezcla
 por su opacidad como la luz, así que un frame de un parámetro es ese parámetro tal como la cámara ve la nube: el mismo
 orden, las mismas footprints y la misma coverage que el frame con luz, y por tanto alineado con él píxel a píxel. Los valores
-que no son colores se ponen en una escala para verlos, y se guardan como números en un EXR. La figura 13 muestra el peón
+que no son colores se ponen en una escala para verlos, y se guardan como números en un EXR. La figura 14 muestra el peón
 de §5.11.
 
 <div class="nota" markdown data-label="Acotación">
@@ -1376,11 +1380,11 @@ el transporte, o la luz con relight, a partir de entradas que no lo llevan. En e
 
 </div>
 
-![Figura 13. Los canales del peón a través de su cámara, 768 × 768: el frame con luz bajo el cielo del bake y quince parámetros dibujados en lugar de la luz. La cabeza de vidrio es la única parte que transmite y el anillo dorado el único metal; el canal de tamaño muestra las Gaussians fusionadas más grandes del LOD de la cabeza; el bounce es oscuro porque el peón está solo.](figures/img-channels.jpg)
+![Figura 14. Los canales del peón a través de su cámara, 768 × 768: el frame con luz bajo el cielo del bake y quince parámetros dibujados en lugar de la luz. La cabeza de vidrio es la única parte que transmite y el anillo dorado el único metal; el canal de tamaño muestra las Gaussians fusionadas más grandes del LOD de la cabeza; el bounce es oscuro porque el peón está solo.](figures/img-channels.jpg)
 
 <div class="nota" markdown data-label="Acotación">
 
-**Lectura de la figura 13** — El canal `transmission` solo se enciende en la cabeza de vidrio, `metallic` solo en el anillo dorado; `size` muestra Gaussians grandes en la cabeza porque el LOD (§6) fusionó allí más; `bounce` es oscuro porque el peón está solo sobre nada y no tiene superficies cercanas que le devuelvan luz.
+**Lectura de la figura 14** — El canal `transmission` solo se enciende en la cabeza de vidrio, `metallic` solo en el anillo dorado; `size` muestra Gaussians grandes en la cabeza porque el LOD (§6) fusionó allí más; `bounce` es oscuro porque el peón está solo sobre nada y no tiene superficies cercanas que le devuelvan luz.
 
 </div>
 

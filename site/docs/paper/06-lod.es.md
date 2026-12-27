@@ -167,7 +167,7 @@ millones de Gaussians con material bajo un budget compartido.
 
 `athenea decimate --tree` construye un merge tree binario por merge de pares de vecinos más cercanos mutuos. Es NanoGS
 (Xiong et al. 2026) en el device (`lod_pairs.slang`, `lod_pairs_final.slang`, `Lod.cpp`), con guardas adecuadas
-a nubes de bake con material (figura 17).
+a nubes de bake con material (figura 18).
 
 <div class="nota" markdown data-label="Acotación">
 
@@ -183,11 +183,11 @@ a nubes de bake con material (figura 17).
 
 </div>
 
-![Figura 17. Un merge tree y su cut. Los nodos son sumas de momentos; el error ε es monótono hacia arriba y la esfera ρ de cada nodo cubre las de sus hijos. Los nodos se agrupan en pages según el error del padre y llevan un índice a un codebook de oclusión conservador; la traversal de cada frame prueba pages, back faces y oclusión.](figures/fig-lod.es.svg)
+![Figura 18. Un merge tree y su cut. Los nodos son sumas de momentos; el error ε es monótono hacia arriba y la esfera ρ de cada nodo cubre las de sus hijos. Los nodos se agrupan en pages según el error del padre y llevan un índice a un codebook de oclusión conservador; la traversal de cada frame prueba pages, back faces y oclusión.](figures/fig-lod.es.svg)
 
 <div class="nota" markdown data-label="Acotación">
 
-**Lectura de la figura 17** — Los nodos son sumas de momentos (§6.2.1). El error $\varepsilon$ es «monótono hacia arriba»: nunca decrece de un hijo a su padre (§6.3). La esfera $\rho$ de cada nodo contiene las de sus hijos, de modo que la distancia del ojo a la esfera tampoco crece al subir. Esas dos propiedades garantizan que el cut sea una prueba local por nodo. Las pages (§6.8) agrupan nodos por el error de su padre, y cada nodo lleva un índice a un codebook de máscaras de oclusión (§6.7). La traversal de un frame descarta pages enteras (por error proyectado desde su caja), caras traseras (§6.6) y nodos ocluidos (§6.7).
+**Lectura de la figura 18** — Los nodos son sumas de momentos (§6.2.1). El error $\varepsilon$ es «monótono hacia arriba»: nunca decrece de un hijo a su padre (§6.3). La esfera $\rho$ de cada nodo contiene las de sus hijos, de modo que la distancia del ojo a la esfera tampoco crece al subir. Esas dos propiedades garantizan que el cut sea una prueba local por nodo. Las pages (§6.8) agrupan nodos por el error de su padre, y cada nodo lleva un índice a un codebook de máscaras de oclusión (§6.7). La traversal de un frame descarta pages enteras (por error proyectado desde su caja), caras traseras (§6.6) y nodos ocluidos (§6.7).
 
 *Referencias:* [35] del §10 (la misma combinación en Nanite: error monótono, esferas que cubren y streaming por pages); código: `shaders/athenea/lod/lod_tree_cut.slang`, `shaders/athenea/lod/lod_pages.slang`, `shaders/athenea/lod/occlusion_mask.slang`.
 

@@ -552,6 +552,10 @@ Since a sun the dome gives up (§4.3) reaches the body by its exact cosine, outs
 **Measured** — The OpenChessSet pawn in a white marble, against Cycles' random walk on the meshes, on the marble's mask: relMSE 0.372 → 0.085 backlit and 0.153 → 0.055 side-lit; the solve adds 2.3 s to a 120 s bake on an M5 Pro, and the frame is unchanged (49 ms median at 1024²). Backlit, the marble stays at about 0.63 of Cycles: diffusion is not the walk within a few free paths of the surface.
 :::
 
+![Figure 13. The OpenChessSet pawn in white marble, drawn by athenea's raster from the cloud baked without the subsurface solve (left) and with it (right), backlit (top) and side-lit under a sun (bottom). Against Cycles' random walk on the marble: relMSE 0.372 without the solve and 0.085 with it backlit; 0.041 with it side-lit under a sun (0.8.2).](figures/img-subsurface.jpg)
+
+**Reading Figure 13** — Backlit, the part without the solve is dark: what it bakes is the light its surface receives, and the light comes from behind. With the solve, the light that enters the far side leaves through the stem, the collar and the base, thinner parts brighter. Side-lit, the solve warms the shadowed side and softens the terminator. The rings on the stem are the 64³ grid's cells (§4.5.1, not done).
+
 ## 4.6 Reflection
 
 ### 4.6.1 Which part of a lobe sees the sky
@@ -1155,7 +1159,7 @@ Each Gaussian carries the parameters the relight reads -- its material, its shap
 -- and any one of them can be drawn through a camera in place of the light (`athenea:splatView`). The splat is blended
 by its opacity as the light is, so a frame of one parameter is that parameter as the camera sees the cloud: the same
 sort, the same footprints, the same coverage as the lit frame, and therefore aligned with it pixel for pixel. Values
-that are not colours are put on a scale to be seen, and kept as numbers in an EXR. Figure 13 shows the pawn of §5.11.
+that are not colours are put on a scale to be seen, and kept as numbers in an EXR. Figure 14 shows the pawn of §5.11.
 
 ::: {.nota}
 **Parameter channels (AOVs)** — An *AOV* (*arbitrary output variable*) is a renderer output other than the final image: normals, albedo, depth... Here each Gaussian parameter is drawn instead of its colour, and composited with the same alpha blending, order and footprints as the light, so the channel is pixel-aligned with the light frame (a property that AOVs computed separately, e.g. by rasterising the mesh, do not guarantee). It is the same principle by which 3DGS and 2DGS render depth and normals "by splatting" [1][5]. Selection: `athenea:splatView` (a render delegate setting), the `splatView` parameter of the MCP server's `render` tool (`modules/mcp/src/Tools.cpp`). Code: `splatParameterColour` in `splat_relight.slang`.
@@ -1213,10 +1217,10 @@ not relit has only its light, opacity and size to show.
 **A dataset** — Rendering a relit cloud under several skies and cameras yields aligned tuples (inputs: material and geometry; intermediate variables: precomputed transport; target: light per sky). It is the kind of data used by *neural rendering* methods that learn to predict AO, GI or relighting in screen space (e.g. Nalbach et al., "Deep Shading", EGSR 2017), with the advantage that here the transport channels are exact (from the path tracer) and come in 3D.
 :::
 
-![Figure 13. The pawn's channels through its camera, 768 × 768: the lit frame under the bake's sky and fifteen parameters drawn in place of the light. The glass head is the only transmitting part and the gold ring the only metal; the size channel shows the larger merged Gaussians of the head's level of detail; the bounce is dark because the pawn stands alone.](figures/img-channels.jpg)
+![Figure 14. The pawn's channels through its camera, 768 × 768: the lit frame under the bake's sky and fifteen parameters drawn in place of the light. The glass head is the only transmitting part and the gold ring the only metal; the size channel shows the larger merged Gaussians of the head's level of detail; the bounce is dark because the pawn stands alone.](figures/img-channels.jpg)
 
 ::: {.nota}
-**Reading Figure 13** — The `transmission` channel lights up only on the glass head, `metallic` only on the gold ring; `size` shows large Gaussians on the head because the LOD (§6) merged more there; `bounce` is dark because the pawn stands alone over nothing and has no nearby surfaces to return light to it.
+**Reading Figure 14** — The `transmission` channel lights up only on the glass head, `metallic` only on the gold ring; `size` shows large Gaussians on the head because the LOD (§6) merged more there; `bounce` is dark because the pawn stands alone over nothing and has no nearby surfaces to return light to it.
 :::
 
 ## 4.12 Limitations

@@ -567,6 +567,10 @@ Como un sol que el domo separa (§4.3) llega al cuerpo por su coseno exacto, fue
 **Medido** — El peón de OpenChessSet en mármol blanco, frente al random walk de Cycles sobre las mallas, en la máscara del mármol: relMSE 0,372 → 0,085 a contraluz y 0,153 → 0,055 con luz lateral; el solve añade 2,3 s a un bake de 120 s en un M5 Pro, y el frame no cambia (49 ms de mediana a 1024²). A contraluz el mármol se queda en torno a 0,63 de Cycles: la difusión no es el random walk a pocos recorridos libres de la superficie.
 :::
 
+![Figura 13. El peón del OpenChessSet en mármol blanco, dibujado por el raster de athenea desde la nube horneada sin el solve de subsurface (izquierda) y con él (derecha), a contraluz (arriba) y con luz lateral bajo un sol (abajo). Frente al random walk de Cycles sobre el mármol: relMSE 0,372 sin el solve y 0,085 con él a contraluz; 0,041 con él y luz lateral bajo un sol (0.8.2).](figures/img-subsurface.jpg)
+
+**Lectura de la figura 13** — A contraluz, la pieza sin el solve sale oscura: lo que hornea es la luz que recibe su superficie, y la luz viene de detrás. Con el solve, la luz que entra por la cara de atrás sale por el fuste, el cuello y la base, más clara donde la pieza es más fina. Con luz lateral, el solve calienta la cara en sombra y suaviza el terminador. Los anillos del fuste son las celdas de la rejilla de 64³ (§4.5.1, no hecho).
+
 ## 4.6 Reflexión
 
 ### 4.6.1 Qué parte de un lobe ve el cielo
@@ -1182,7 +1186,7 @@ Cada Gaussian lleva los parámetros que lee el relight -- su material, su forma 
 cualquiera de ellos se puede dibujar a través de una cámara en lugar de la luz (`athenea:splatView`). El splat se mezcla
 por su opacidad como la luz, así que un frame de un parámetro es ese parámetro tal como la cámara ve la nube: el mismo
 orden, las mismas footprints y la misma coverage que el frame con luz, y por tanto alineado con él píxel a píxel. Los valores
-que no son colores se ponen en una escala para verlos, y se guardan como números en un EXR. La figura 13 muestra el peón
+que no son colores se ponen en una escala para verlos, y se guardan como números en un EXR. La figura 14 muestra el peón
 de §5.11.
 
 ::: {.nota}
@@ -1242,10 +1246,10 @@ el transporte, o la luz con relight, a partir de entradas que no lo llevan. En e
 **Un dataset** — Renderizando una nube con relight bajo varios cielos y cámaras se obtienen tuplas alineadas (entradas: material y geometría; variables intermedias: transporte precalculado; objetivo: luz por cielo). Es el tipo de datos que usan los métodos de *neural rendering* que aprenden a predecir AO, GI o relighting en espacio de pantalla (p. ej. Nalbach et al., "Deep Shading", EGSR 2017), con la ventaja de que aquí los canales de transporte son exactos (del path tracer) y vienen en 3D.
 :::
 
-![Figura 13. Los canales del peón a través de su cámara, 768 × 768: el frame con luz bajo el cielo del bake y quince parámetros dibujados en lugar de la luz. La cabeza de vidrio es la única parte que transmite y el anillo dorado el único metal; el canal de tamaño muestra las Gaussians fusionadas más grandes del LOD de la cabeza; el bounce es oscuro porque el peón está solo.](figures/img-channels.jpg)
+![Figura 14. Los canales del peón a través de su cámara, 768 × 768: el frame con luz bajo el cielo del bake y quince parámetros dibujados en lugar de la luz. La cabeza de vidrio es la única parte que transmite y el anillo dorado el único metal; el canal de tamaño muestra las Gaussians fusionadas más grandes del LOD de la cabeza; el bounce es oscuro porque el peón está solo.](figures/img-channels.jpg)
 
 ::: {.nota}
-**Lectura de la figura 13** — El canal `transmission` solo se enciende en la cabeza de vidrio, `metallic` solo en el anillo dorado; `size` muestra Gaussians grandes en la cabeza porque el LOD (§6) fusionó allí más; `bounce` es oscuro porque el peón está solo sobre nada y no tiene superficies cercanas que le devuelvan luz.
+**Lectura de la figura 14** — El canal `transmission` solo se enciende en la cabeza de vidrio, `metallic` solo en el anillo dorado; `size` muestra Gaussians grandes en la cabeza porque el LOD (§6) fusionó allí más; `bounce` es oscuro porque el peón está solo sobre nada y no tiene superficies cercanas que le devuelvan luz.
 :::
 
 ## 4.12 Limitaciones

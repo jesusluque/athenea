@@ -575,7 +575,7 @@ La sección `CMPC` del tier 4 guarda los 40 bytes de GPU más los bytes de la tr
 - **v4** (contenedor `CMP4`): los registros de traversal cuantizados a 12 B y la carga útil en tramos de 64 nodos comprimidos por separado. Tier 4 crece un 10 % (los tramos pequeños comprimen peor que una page entera: DEFLATE tiene menos contexto), pero se puede descargar y desalojar con granularidad de 64 nodos.
 :::
 
-La **page v4** es un contenedor: una cabecera, el final de cada tramo, los planos de la traversal en gzip, y luego cada tramo de 64 nodos comprimido con raw deflate. Los tramos se pueden pedir, guardar y desalojar uno a uno, así que la CPU guarda la carga de una page comprimida y la GPU solo guarda registros del cut **dibujado**. Lo motivó el censo del pool: con pages enteras residentes, solo se dibujaba un ~26 % de los nodos de cada page, y las pages más pequeñas no ayudaban (residente/cut 4.54× con $P=3000$, 4.46× con $P=500$) (figura 18).
+La **page v4** es un contenedor: una cabecera, el final de cada tramo, los planos de la traversal en gzip, y luego cada tramo de 64 nodos comprimido con raw deflate. Los tramos se pueden pedir, guardar y desalojar uno a uno, así que la CPU guarda la carga de una page comprimida y la GPU solo guarda registros del cut **dibujado**. Lo motivó el censo del pool: con pages enteras residentes, solo se dibujaba un ~26 % de los nodos de cada page, y las pages más pequeñas no ayudaban (residente/cut 4.54× con $P=3000$, 4.46× con $P=500$) (figura 19).
 
 ::: {.nota}
 **La page v4 por dentro** — Una cabecera (`"CMP4"`, nodos, nodos por tramo = 64, tamaño de la traversal, número de tramos), el final de cada tramo (para poder pedir uno suelto por Range), los planos de la traversal en gzip (los necesita siempre la CPU) y cada tramo de 64 nodos con sus planos de GPU en *raw deflate* (DEFLATE sin la cabecera ni el CRC de gzip: 18 bytes menos por tramo, que en tramos pequeños cuentan). El player los infla con `fflate` en un worker.
@@ -585,10 +585,10 @@ La **page v4** es un contenedor: una cabecera, el final de cada tramo, los plano
 *Referencias:* RFC 1951 (raw DEFLATE) y RFC 1952 (envoltorio gzip).
 :::
 
-![Figura 18. El formato compacto: una tabla del asset, ficheros `.athc` v3 cuyo tier 4 contiene pages v4 con traversal records y registros de payload de 40 bytes, y la base de clustered PCA del transfer residente en la GPU.](figures/fig-compact.es.svg)
+![Figura 19. El formato compacto: una tabla del asset, ficheros `.athc` v3 cuyo tier 4 contiene pages v4 con traversal records y registros de payload de 40 bytes, y la base de clustered PCA del transfer residente en la GPU.](figures/fig-compact.es.svg)
 
 ::: {.nota}
-**Figura 18** — Resume la jerarquía de datos del formato compacto: la tabla de asset (`.cmpa`) que se descarga una vez; los ficheros `.athc` v3, cuyo tier 4 contiene las pages v4 (cabecera, traversal records, tramos de payload de 40 B por nodo); y, residente en la GPU, la base CPCA del transfer (504 palabras por cluster) con sus proyecciones (144 por cluster).
+**Figura 19** — Resume la jerarquía de datos del formato compacto: la tabla de asset (`.cmpa`) que se descarga una vez; los ficheros `.athc` v3, cuyo tier 4 contiene las pages v4 (cabecera, traversal records, tramos de payload de 40 B por nodo); y, residente en la GPU, la base CPCA del transfer (504 palabras por cluster) con sus proyecciones (144 por cluster).
 :::
 
 ### 7.5.3 Registros de la traversal
@@ -669,7 +669,7 @@ Un nodo cuyos hijos no están se dibuja como leaf, o como su padre o sus hijos m
 *Referencias:* RFC 9113 (HTTP/2).
 :::
 
-El trabajo se reparte entre el hilo principal, la traversal en WASM y dos workers (figura 19):
+El trabajo se reparte entre el hilo principal, la traversal en WASM y dos workers (figura 20):
 
 | dónde | qué | medido |
 |---|---|---|
@@ -689,10 +689,10 @@ El trabajo se reparte entre el hilo principal, la traversal en WASM y dos worker
 *Referencias:* HTML Living Standard, "Web workers" y "Transferable objects".
 :::
 
-![Figura 19. Los hilos del player: peticiones Range y el pool de pages en el hilo principal, la traversal en un worker WASM, el cut empaquetado en slots en un segundo worker y cinco pasadas de GPU por frame; el tiempo de GPU fija el suelo de τ.](figures/fig-player.es.svg)
+![Figura 20. Los hilos del player: peticiones Range y el pool de pages en el hilo principal, la traversal en un worker WASM, el cut empaquetado en slots en un segundo worker y cinco pasadas de GPU por frame; el tiempo de GPU fija el suelo de τ.](figures/fig-player.es.svg)
 
 ::: {.nota}
-**Figura 19** — El reparto temporal: el hilo principal gestiona red y pool; la traversal y el empaquetado ocurren en paralelo en dos workers; la GPU ejecuta cinco pases por frame (§7.7). El tiempo de GPU es el que acota $\tau$ por abajo: no se puede pedir más detalle del que la GPU dibuja a la tasa objetivo (§7.10).
+**Figura 20** — El reparto temporal: el hilo principal gestiona red y pool; la traversal y el empaquetado ocurren en paralelo en dos workers; la GPU ejecuta cinco pases por frame (§7.7). El tiempo de GPU es el que acota $\tau$ por abajo: no se puede pedir más detalle del que la GPU dibuja a la tasa objetivo (§7.10).
 :::
 
 En una órbita rápida de 120° a 1° por frame en el móvil emulado, la parte del cut que falta en un frame bajó del 26 % con el primer streamer de v4 al 4.3–6.4 %, que es el 0.24–0.30 % del área de pantalla. Los frames se mantuvieron a 60 fps con un máximo de 17.3–19.6 ms. El cut se asentó 2.6–3.1 s después de la carga.

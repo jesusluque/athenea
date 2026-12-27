@@ -122,7 +122,7 @@ este artículo nombran una obra sin sus datos bibliográficos completos, se enum
 
 </div>
 
-49. VolS-GS: subsurface scattering for Gaussian splatting by volumetric diffusion. arXiv 2610.04007 (2026). El
+49. J. Ahn and J. Choo (KAIST AI). VolS-GS: Relightable Gaussian Splatting with Volumetric Subsurface Scattering. arXiv 2610.04007 (2026), https://justin4ai.github.io/VolS-GS/. El
     solve de subsurface de §4.5.1.
 50. Chiang, M. J.-Y., Kutz, P., Burley, B. (2016). Practical and Controllable Subsurface Scattering for Production Path
     Tracing. SIGGRAPH Talks.
