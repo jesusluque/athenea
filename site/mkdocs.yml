@@ -69,6 +69,7 @@ plugins:
             "OpenFX (Nuke, Natron)": "OpenFX (Nuke, Natron)"
             "Volumes: from a VDB to volumetric gaussians": "Volúmenes: de un VDB a gaussianas volumétricas"
             "A closed room: the Cornell box, baked": "Una habitación cerrada: la Cornell box, horneada"
+            "A volume into gaussians: an OpenVDB cloud": "Un volumen en gaussianas: una nube OpenVDB"
             How gaussians move: Cómo se mueven las gaussianas
             A scene found by rendering: Una escena encontrada al renderizar
             "athenea Samples for Unreal: how the clouds were baked": "athenea Samples para Unreal: cómo se hornearon las nubes"
@@ -101,6 +102,7 @@ nav:
       - Gaussian splats in Blender: tutorials/blender.md
       - "Volumes: from a VDB to volumetric gaussians": tutorials/volumes.md
       - "A closed room: the Cornell box, baked": tutorials/cornell-box.md
+      - "A volume into gaussians: an OpenVDB cloud": tutorials/vdb-cloud.md
       - How gaussians move: tutorials/motion.md
       - A scene found by rendering: tutorials/found-scenes.md
       - "athenea Samples for Unreal: how the clouds were baked": tutorials/unreal-samples.md

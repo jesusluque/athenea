@@ -1,0 +1,41 @@
+#usda 1.0
+(
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+# Copyright (c) 2026 jesus luque.
+# The JangaFX (CC0) volume as the path tracer's reference.
+def Xform "World"
+{
+    def Volume "Smoke"
+    {
+        custom rel field:density = </World/Smoke/density>
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @cloud_01_variant_0000.vdb@
+            token fieldName = "density"
+        }
+    }
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 6
+        float inputs:angle = 0.53
+        bool inputs:normalize = 1
+        double3 xformOp:rotateXYZ = (-25, 60, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def DomeLight "Sky"
+    {
+        color3f inputs:color = (0.35, 0.45, 0.6)
+        float inputs:intensity = 1
+    }
+        def Camera "Cam"
+        {
+            float2 clippingRange = (0.51748574, 10349.715)
+            float focalLength = 35
+            float horizontalAperture = 24.576
+            float verticalAperture = 13.824
+            double3 xformOp:translate = (-18.4818115234375, 32.16436767578125, 1500)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+}

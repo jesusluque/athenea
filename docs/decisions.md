@@ -18801,6 +18801,15 @@ The test, `athenea_usd_tests "[vdb2splat][raster]"`: the 12-gaussian mixture und
 single scattering (`octaves` 1) against the path tracer with no bounce: mean 0.2171 against 0.2239 (the ground
 alone 0.2561), relMSE 0.013 over the frame (held to 0.03).
 
+**A cloud and a thin smoke, measured for the volume tutorial (0.8.3, 27 Dec).** JangaFX's `cloud_01` (CC0, 19 129
+leaves) fitted with 300 000 gaussians (4.0 s, density error 0.108, transmittance off ratio tracking by 0.0058 a
+ray), under a normalised sun of 6 lux and a constant dome of (0.35, 0.45, 0.6), against the path trace of its grid
+at 8 bounces and 512 paths, over the 11.7 % of the 1024x576 frame the cloud covers: the raster holds 0.90 to 0.93
+of the reference, relMSE 0.066, in 15.7 ms a frame; the sun alone 0.81, relMSE 0.19. With the stage's default of
+one bounce the reference holds 0.74 of the eight-bounce one, so a reference for a medium is traced with 8. The
+campfire's smoke (optical depth 0.28 at its own density) drawn 12 times denser, lit mostly by the dome, comes out
+1.30 times the reference (relMSE 0.12), and its gaussians' starting lattice shows as a regular dotted pattern.
+
 ### What is not done
 
 `UsdVol` turned into a medium on load (proposal §5: `HdAtheneaVolume` running vdb2splat, cached beside the
