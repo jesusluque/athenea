@@ -33843,11 +33843,80 @@ The stage that moves (`qa_time.py`, 24 frames, `--repaint 0.3`): each frame make
 no refining, 168 869 held at any depth, 3 755 with both (1 198 with the cover at 0.5 as well). Nine in ten
 are surfaces the scene holds with gaussians the test reads as more than 1.5 times as wide as the view would
 make -- 163 731 pixels, 297 gaussians at the walk's second view and 18 100 near its end -- though that view
-made them at its own width a pass before. Not explained here.
+made them at its own width a pass before. The section after this one.
 
 **Tried and taken back**: the same test both ways in scene_frame.slang's `frameValid`, which `shoot` does not
 run; and a frame's edge taken as a pixel off the scene's (both surfaces on both sides, whichever is nearer):
 no figure moved.
 
 **Not done.** The pixels half covered (between 0.5 and 0.8), 3 800 of the materials' 15 711, are left as 12
-Nov's outline of where a head had been asks. Sponza's refining. CUDA is not run; D3D12 neither.
+Nov's outline of where a head had been asks. CUDA is not run; D3D12 neither.
+
+## A surface held too coarse and made again at every pass: how fine a pixel is, and the wide gaussian under finer ones (27 Dec)
+
+What the section before left: Sponza's second pass over the same views makes 182 550 gaussians, nine in
+ten at pixels the held test reads as coarser than the view would make (`--refine`, 1.5).
+
+**What it is not.** Not the discs' stretch on a surface seen aslant (a disc's width is the middle of its
+three scales, since 14 Nov). Not one view undoing another's: a view alone, shot over the scene the first
+pass left, finds the same pixels too coarse as it does within the whole second pass (18 271 for 18 004 at
+the walk's 51st view, 5 989 for 6 266 at its 27th). And a view reads what it has just made as its own width:
+one view on nothing and the same view again flags 0 pixels at 1.3, 5 at 1.15, 581 at 1.05.
+
+**What it is.** On a walk that comes nearer (12 views of the materials stage, each 7 % nearer, 640x360,
+Vulkan on the RTX 3070 laptop), shot three times: the passes with nothing changed make 41 530 and 28 988
+gaussians, and the last view alone, again and again, 14 421, 11 556, 11 005. With the threshold at 2 the
+second pass flags 102 pixels for 12 806: the pixels made again are held between 1.5 and 2 times too wide,
+by gaussians an earlier, farther view made. A look lays finer ones over such a pixel and takes the wide
+one out only where nine tenths of its weight lie on flagged pixels; half covered by an earlier look, it is
+never nine tenths flagged. It stays, opaque, in front of the finer ones wherever its middle is the nearer,
+and the pixel reads as coarse at every look after.
+
+**Two changes.**
+- *How fine, not how wide* (`coarser`, scene_render.slang and scene_frame.slang; `discoverSizes`). A pixel's
+  width was the blended mean of its gaussians' widths, which one wide gaussian under the finer ones keeps
+  high. The size picture's third channel is now one over the width squared, and the pixel's width the root
+  of the weight over it: mostly fine is fine.
+- *A wide gaussian is under finer ones wherever the scene has the frame's surface* (`frameSeenThrough` asked
+  about refining alone; `discoverGone`). The mask carried to what earlier frames found is every pixel where
+  the scene holds the frame's surface -- too coarse, and finer ones are about to be made; or not, and they
+  are there -- and of the gaussians nine tenths under it only those wider than the look takes are stamped
+  refined. With `--refine 0` the mask is empty, as it was.
+
+| materials, 640x360, Vulkan, made by pass 2 and 3 | the walk (24 views) | the walk that comes nearer |
+|---|---|---|
+| before (the rule of the section above) | 5 834, 971 | 41 530, 28 988 |
+| the mean of one over the width | 5 238, 374 | 27 552, 16 272 |
+| of one over its square | 5 073, 242 | 22 221, 11 532 |
+| and the wide gaussian taken out (kept) | 5 823, 1 937 | 11 958, 2 082 |
+| standing after one pass, before and kept | 532 210, 529 853 | 681 674, 631 049 |
+
+The walk's four views not taken, after one pass: 24.46, 23.52, 23.22, 22.27 dB before and 24.36, 23.50,
+23.23, 22.28 kept (SSIM 0.8698, 0.8390, 0.8136, 0.7808 and 0.8698, 0.8387, 0.8139, 0.7818).
+
+| Sponza with its lamps, 20 views, 960x540, Metal | before | one over the square | and taken out (kept) |
+|---|---|---|---|
+| standing after one pass | 2 173 195 | 2 091 988 | 1 884 022 |
+| made by the second pass | 182 550 | 93 569 | 26 351 |
+| the first pass's looks | - | 168.9 s | 146.1 s |
+| four views not taken after one pass (dB) | 27.41, 23.28, 25.73, 23.86 | 27.52, 23.26, 25.58, 24.02 | 27.50, 23.18, 25.68, 23.94 |
+| their SSIM | - | 0.8844, 0.7377, 0.8509, 0.7890 | 0.8885, 0.7387, 0.8535, 0.7953 |
+| after two passes (dB) | 27.44, 23.23, 25.78, 23.86 | 27.55, 23.22, 25.64, 24.02 | 27.50, 23.11, 25.68, 23.95 |
+
+A seventh of what the second pass made, and 13 % fewer gaussians for the same pictures (two views up a
+tenth of a dB, two down). The stage that moves (`qa_time.py`): the five stored frames read 29.10, 28.55,
+28.06, 28.01, 27.69 dB as before, 534 824 gaussians standing at the end for 534 849. The 38 tests matching
+the scene's and `refin` pass.
+
+**Tried and taken back.** The wide gaussian counted as under finer ones only where the pixel is mostly fine
+by the old mean: the walk's third pass 1 971 for 1 937 and the nearer walk's second 16 994 for 11 958. A
+wide gaussian over the frame's edge never taken out: 1 836, 2 670.
+
+**Not done.**
+- The walk's third pass makes 1 937 where the measure alone made 242: with the wide gaussians out, the
+  farthest view of the nearer walk makes 1 204 again each pass -- 487 of them by depth, the other 717
+  neither by depth nor by a cover between 0.5 and 0.8. The scene a look is asked against is its finest
+  gaussians only; the refined ones are the levels above and are not drawn for a far view here. Not looked
+  into further.
+- `--refine 0` after the fix was compiled and not run again on a scene.
+- Sponza's 26 351 by cause. CUDA and D3D12 are not run.

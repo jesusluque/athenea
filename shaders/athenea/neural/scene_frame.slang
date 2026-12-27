@@ -114,8 +114,12 @@ bool coarser(uint at, float z) {
     if (!(params.refine > 0.0)) {
         return false;
     }
+    // HOW FINE, NOT HOW WIDE. The mean of the widths a pixel is made of stays high under one coarse gaussian
+    // left beneath the finer ones a look laid over it -- a tenth of a view was made again each time it was
+    // shot, and found as coarse the time after. The mean of one over the width is what the pixel shows:
+    // mostly fine is fine, whatever lies under.
     const float4 held = knownSize[at];
-    const float has = held.r / max(held.a, 1.0e-3);
+    const float has = held.b > 0.0 ? sqrt(held.a / held.b) : 0.0;
     const float would = params.spread * z / params.focalX;
     return has > params.refine * would;
 }
@@ -175,7 +179,14 @@ void frameSeenThrough(uint3 tid: SV_DispatchThreadID) {
     const bool finer = same && !painted && coarser(at, z);
     const bool again = painted || finer;
     const bool changed = past || empty || painted;
-    seenThrough[at] = (params.only == 1u ? changed : params.only == 2u ? finer : (changed || finer)) ? 1.0 : 0.0;
+    // ASKED ABOUT REFINING ALONE (`only` of two), every pixel where the scene has the frame's surface: where it
+    // is too coarse, finer gaussians are about to be made, and where it is not, finer ones are there already.
+    // Either way what is wider than this look takes (discoverGone asks that of each gaussian) lies under
+    // finer ones there. Flagged only where too coarse, a wide gaussian half covered by an earlier look was
+    // never nine tenths flagged: it stood, in front of the finer ones wherever its middle was the nearer,
+    // and those pixels were made again at every look.
+    const bool under = same && !painted && params.refine > 0.0;
+    seenThrough[at] = (params.only == 1u ? changed : params.only == 2u ? under : (changed || finer)) ? 1.0 : 0.0;
     if (past || empty) {
         InterlockedAdd(counters[2], 1u);
     }

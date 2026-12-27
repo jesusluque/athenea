@@ -166,6 +166,14 @@ void discoverGone(uint3 tid: SV_DispatchThreadID) {
             }
         } else if (nothing || abs(seenAt - z) > params.nearness * z) {
             return;
+        } else if (params.most > 0.0) {
+            // WHOLE IN THE FRAME, when it is asked how much of it lies under finer ones: of a gaussian over
+            // the frame's edge the look sees a part, and the part it does not see is under nothing. Taken
+            // out, it left a gap beside the frame that the next look made again and this one took out again.
+            const float reach = 3.0 * exp(discWidth(i * 4)) * params.lensX / z + 1.0;
+            if (x < reach || y < reach || x >= float(params.maskWidth) - reach || y >= float(params.maskHeight) - reach) {
+                return;
+            }
         }
     }
     // A coarse gaussian lies under many of the look's pixels, some flagged and some not, and what is
@@ -181,7 +189,9 @@ void discoverGone(uint3 tid: SV_DispatchThreadID) {
     // there and two pixels each way: a gaussian on the rim of what moved has half its weight on pixels of
     // the ground beside it, which nothing flags, and by the share alone it stood for ever -- the outline
     // of a head that turned, left as dots over the floor. Some of its weight flagged is enough then.
-    const bool mostly = params.most > 0.0 ? float(through) >= params.most * float(whole)
+    // By a share asked for (`most`: what earlier frames found, refined), only what is wider than this look
+    // takes: the mask is then every pixel where the scene has the frame's surface (frameSeenThrough).
+    const bool mostly = params.most > 0.0 ? (wide || !(params.coarse > 0.0)) && float(through) >= params.most * float(whole)
                                           : params.centred == 1u ? through * 8u > whole
                                           : (wide ? through * 5u > whole : through * 2u > whole);
     if (whole >= params.threshold && mostly) {
@@ -206,7 +216,9 @@ void discoverSizes(uint3 tid: SV_DispatchThreadID) {
     const uint row = i * 4;
     const float size = exp(discWidth(row));
     for (uint k = 0; k < params.upTo; ++k) {
-        sizes[i * params.upTo + k] = k < params.stamp ? 0.0 : size;
+        // The third of its three channels is one over the width's square: blended, how fine the pixel is drawn.
+        const float fine = 1.0 / max(size, 1.0e-9);
+        sizes[i * params.upTo + k] = k < params.stamp ? 0.0 : (k == params.stamp + 2u ? fine * fine : size);
     }
 }
 

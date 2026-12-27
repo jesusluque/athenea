@@ -14,6 +14,12 @@ The `neural` branch, not merged.
   the scene has it beside. A scene shot again over the same views with nothing
   changed made 15 711 gaussians of 539 089 and now 5 834, and 971 the time after;
   the views not taken read the same.
+- `neural-scene shoot`: a surface held too coarse was made again at every pass
+  where a wider gaussian stood in front of the finer ones laid over it. A pixel's
+  width is now how fine it is drawn, and a wide gaussian is taken out where finer
+  ones are or are about to be: Sponza shot again over the same views makes 26 351
+  gaussians for 182 550, and stands at 1 884 022 for 2 173 195 after one pass,
+  the views not taken within a tenth of a dB.
 
 ## 0.8.1 — 2026-12-26
 

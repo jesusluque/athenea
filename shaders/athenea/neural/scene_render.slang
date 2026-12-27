@@ -182,8 +182,12 @@ bool coarser(uint at, float z) {
     if (!(params.refine > 0.0)) {
         return false;
     }
+    // HOW FINE, NOT HOW WIDE. The mean of the widths a pixel is made of stays high under one coarse gaussian
+    // left beneath the finer ones a look laid over it -- a tenth of a view was made again each time it was
+    // shot, and found as coarse the time after. The mean of one over the width is what the pixel shows:
+    // mostly fine is fine, whatever lies under.
     const float4 held = knownSize[at];
-    const float has = held.r / max(held.a, 1.0e-3);
+    const float has = held.b > 0.0 ? sqrt(held.a / held.b) : 0.0;
     return has > params.refine * discAt(z);
 }
 
