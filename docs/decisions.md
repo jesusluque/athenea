@@ -34270,4 +34270,6 @@ tests matching the scene's pass with the option at nothing.
   and for every eye; this is a correction for one.
 - The best place was looked for on one stage, by quarters of a pixel.
 - No test of the option.
-- The still frame's 4 350 gaussians made again (the section before) were not counted again with it.
+- A still frame after the stage that moved makes 2 150 gaussians with `--aside -0.25 -0.3` for 4 150
+  without (1 200 pixels flagged again at every round for 3 000; 754 seen through for 716): the scene
+  off its frame was most of what the repaint's means flagged, not all.
