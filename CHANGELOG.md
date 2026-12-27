@@ -6,9 +6,27 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
-## 0.8.5 — 2026-12-27
+## 0.8.4 — 2026-12-27
 
-The branch `neural` (to 5157bd5a), on 0.8.4.
+The branches `sss-detail`, `vdb-tutorial` and `neural` (to 5157bd5a), on 0.8.3.
+
+- **A textured stone keeps its veins and its carving under the subsurface
+  solve**: what left the grid was divided by each gaussian's own base colour,
+  which cancelled the texture, and the light that comes back out within half
+  a cell of where it went in was spread like the rest. What leaves is now
+  divided by the part's mean base colour, and that near share of Burley's
+  profile stays with the gaussian's own light. The marble bust with all its
+  maps went from relMSE 0.113 to 0.080 against the path trace (the mesh on
+  the raster route: 0.084); a skin head from 0.066 to 0.054 (mesh 0.053).
+  0.8.3's bust figures were measured with its roughness map missing.
+- **Tutorials**: a marble bust (Poly Haven, CC0) and its subsurface solve; a
+  concept car (Khronos glTF sample, CC BY 4.0), 23 materials in 4.4 million
+  gaussians, 110 ms a frame at 1920 x 1080; an OpenVDB cloud (JangaFX, CC0)
+  into gaussians against its path trace. EN and ES.
+- **Recorded, not fixed**: an open sheet of glass with transmission and no
+  volume is thin to `mesh2splat`, as glTF means it, and one interface to the
+  path tracer unless the material says thin-walled; the car tutorial's stage
+  says so (`docs/decisions.md`).
 
 - `neural-scene shoot`: a wall behind a disc that overhangs an edge is held where
   the scene has it beside. A scene shot again over the same views with nothing
@@ -55,28 +73,6 @@ The branch `neural` (to 5157bd5a), on 0.8.4.
   to the device in the order they were asked for. Sponza's materials are
   prepared in 17 s for 37 s, its first path traced frame in 25 s for 46 s.
 - `ATHENEA_SHOOT_TIMES`: `neural-scene shoot` says where each look's time went.
-
-## 0.8.4 — 2026-12-27
-
-The branches `sss-detail` and `vdb-tutorial`, on 0.8.3.
-
-- **A textured stone keeps its veins and its carving under the subsurface
-  solve**: what left the grid was divided by each gaussian's own base colour,
-  which cancelled the texture, and the light that comes back out within half
-  a cell of where it went in was spread like the rest. What leaves is now
-  divided by the part's mean base colour, and that near share of Burley's
-  profile stays with the gaussian's own light. The marble bust with all its
-  maps went from relMSE 0.113 to 0.080 against the path trace (the mesh on
-  the raster route: 0.084); a skin head from 0.066 to 0.054 (mesh 0.053).
-  0.8.3's bust figures were measured with its roughness map missing.
-- **Tutorials**: a marble bust (Poly Haven, CC0) and its subsurface solve; a
-  concept car (Khronos glTF sample, CC BY 4.0), 23 materials in 4.4 million
-  gaussians, 110 ms a frame at 1920 x 1080; an OpenVDB cloud (JangaFX, CC0)
-  into gaussians against its path trace. EN and ES.
-- **Recorded, not fixed**: an open sheet of glass with transmission and no
-  volume is thin to `mesh2splat`, as glTF means it, and one interface to the
-  path tracer unless the material says thin-walled; the car tutorial's stage
-  says so (`docs/decisions.md`).
 
 ## 0.8.3 — 2026-12-27
 
