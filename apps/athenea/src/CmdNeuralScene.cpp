@@ -155,7 +155,7 @@ struct SceneOptions {
     unsigned                 coarsest = 8;
     float                    glassOpacity = 0.05F;
     float                    turned = 0.5F;
-    float                    insideTurned = 0.0F;     // the same for a look's own gaussian that lies inside its surface (0: `turned`)
+    float                    insideTurned = 0.25F;     // the same for a look's own gaussian that lies inside its surface (0: `turned`)
     float                    pyramidTurned = 0.1F;    // the same for a cell of the levels above that lies inside its surface
     std::vector<double>      times;
     double                   timeStep = 0.0;

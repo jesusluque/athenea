@@ -34369,3 +34369,42 @@ dB and at (-0.25, -0.3) 29.91, for 35.01 in the middle.
   surface's own mark on its gaussians (the piece, or the normal), not tried.
 - The 714 pixels seen through at every still frame.
 
+## A surface seen aslant was half covered: `--inside-turned` 0.25 by default (27 Dec)
+
+Looking at why the cube of the stage that moves is dirty: its side, its top and the floor are darker in
+the scene than in the stage from the first frame, by what their cover lacks. A disc is as long as its
+pixel lies on the surface, but no longer than one over `--turned` (0.5: twice); a surface met at less
+than a half has discs too short for their pixels, and the draw thins what is narrower than it was made.
+
+| the stage's first frame | dB | cover: floor, cube's side, cube's top | the floor, scene / stage (red) |
+|---|---|---|---|
+| as it was | 35.01 | 0.936, 0.672, 0.797 | 0.1445 / 0.1548 |
+| `--inside-turned 0.25` | 36.04 | 0.999, 0.907, 0.978 | |
+| `--inside-turned 0.1` | 35.97 | 0.999, 0.999, 0.999 | |
+| `--turned 0.25` | 36.04 | 0.999, 0.907, 0.978 | |
+| `--turned 0.1` | 35.78 | 0.999, 0.999, 0.999 | |
+
+`--inside-turned` is the length for a gaussian whose four neighbours show its own surface, a silhouette
+keeping `--turned`; it was off since 22 Nov, when 0.1 took 0.03 to 0.36 dB from a walk's held views
+(drawn by the order). Now, drawn by the nearest:
+
+| | 0 (off) | 0.25 | 0.1 |
+|---|---|---|---|
+| the stage that moves, frames 1, 6, 12, 18, 24 (dB) | 34.85, 33.21, 31.99, 32.07, 31.29 | 35.82, 33.60, 32.28, 32.37, 31.60 | 35.74, 33.55, 32.23, 32.33, 31.54 |
+| its frame after the first | 1.23 s | 1.20 s | 1.21 s |
+| Sponza's first pass, gaussians standing | 1 869 119 | 1 799 869 | 1 797 014 |
+| four views taken (dB) | 29.76, 26.76, 22.48, 24.51 | 29.84, 26.78, 22.47, 24.49 | 29.86, 26.80, 22.50, 24.45 |
+| four not taken (dB) | 28.16, 23.14, 25.48, 24.03 | 28.23, 23.08, 25.53, 24.00 | 28.23, 23.03, 25.55, 23.99 |
+| cover of two views taken | 0.972, 0.983 | 0.990, 0.991 | 0.991, 0.992 |
+
+0.25 is the default: the stage gains 0.3 to 1.0 dB, Sponza stands within 0.08 dB either way with 4 % fewer
+gaussians.
+
+**Not done.**
+- The cube's side at 0.25 is covered 0.907, not whole; 0.1 covers it and reads 0.05 dB lower everywhere.
+- Sponza's views are covered 0.99 and not 1: where, not looked at.
+- The cube's dirt after it turned and came back is still there (frame 24 reads 31.60 for the first's
+  35.82); a gaussian whose middle is on a repainted pixel at the frame's surface taken out whatever its
+  weight changed nothing (33.24, 31.21 dB for 33.21, 31.29) and is not kept.
+- `sponza_knight`, the scene 22 Nov measured, was not found again.
+
