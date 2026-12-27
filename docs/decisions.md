@@ -33795,3 +33795,59 @@ thousands. A traversal that goes on from where the last closed, instead of from 
 would let short ones pay, and belongs to the ray tracer's own measurements. The non-central lens
 was not looked at. The linear transmittance was not tried in the rasteriser, where blending is ordered and
 ends early already.
+
+## A scene shot again over the same views: what a pass with nothing changed makes, and the wall behind an overhang (27 Dec)
+
+A stage shot twice over the same views, nothing changed between, should make nothing the second time: it is
+the least a later time has to cost. It was noted on 15 Nov that Sponza held 119 000 gaussians more after a
+second pass and not looked into. The materials stage (24 views, 640x360, `shoot`'s defaults, 3 bounces,
+Vulkan on the RTX 3070 laptop, the 0.8.1 build) stands at 539 089 gaussians after one pass; the second makes
+15 711 and the third 11 028 more. It does not settle.
+
+**By cause**, the second pass with one reason for making switched off at a time (the same first pass under
+each): held at any depth (`--tolerance 0.5`) 5 389 made; with no refining (`--refine 0`) 14 802; both 4 482;
+the cover asked at 0.5 where it is 0.8, 11 896. And with the held test taking a scene *nearer* than the
+frame's surface as holding it, 5 703, where taking a farther one changes nothing (15 428): ten thousand of
+the fifteen are pixels where the scene, opaque, stands before the surface the frame sees.
+
+**What those are.** A disc at the edge of a thing overhangs the edge. The rule of 12 Nov holds the wall
+behind where the scene's last depth (opaque past any fringe) is the wall's; where the overhang covers the
+pixel whole, the last depth is the overhang's too, the wall is made behind it, and the pass that asks again
+cannot see what was made: made again every pass.
+
+**The rule** (`holds`, scene_render.slang). Where the scene covers the pixel with something nearer than the
+frame's surface, the surface is held if the scene has it in a cell beside this one and the frame still sees
+the nearer thing in a cell beside it: an edge that falls a cell apart in the two. Something that moved away
+is in no cell of the frame, and the ground it hid is made as before. A radius of one cell; two gives 5 726
+for 5 793.
+
+| materials, 640x360, Vulkan | before | with the rule |
+|---|---|---|
+| standing after one pass | 539 089 | 532 210 |
+| made by pass 2, 3, 4, 5 | 15 711, 11 028, -, - | 5 834, 971, 902, 883 |
+| four views not taken, after one pass (dB, against the stage at 256 paths) | 24.44, 23.47, 23.22, 22.28 | 24.46, 23.52, 23.22, 22.27 |
+| their SSIM | 0.8693, 0.8367, 0.8128, 0.7799 | 0.8698, 0.8390, 0.8136, 0.7808 |
+
+| Sponza with its lamps, 20 views, 960x540, Metal | before | with the rule |
+|---|---|---|
+| standing after one pass | 2 179 143 | 2 173 195 |
+| made by the second pass | 210 498 | 182 550 |
+| four views not taken after one pass (dB) | 27.41, 23.28, 25.74, 23.86 | 27.41, 23.28, 25.73, 23.86 |
+| after two | 27.43, 23.23, 25.78, 23.85 | 27.44, 23.23, 25.78, 23.86 |
+
+The stage that moves (`qa_time.py`, 24 frames, `--repaint 0.3`): each frame makes what it made (24 525 for
+24 536 at the second, and so to the last) and the five stored frames read the same to the last digit
+(29.10, 28.55, 28.06, 28.01, 27.69 dB). The ten scene tests pass.
+
+**Sponza's second pass is something else.** With the rule it still makes 182 550, and by cause: 18 176 with
+no refining, 168 869 held at any depth, 3 755 with both (1 198 with the cover at 0.5 as well). Nine in ten
+are surfaces the scene holds with gaussians the test reads as more than 1.5 times as wide as the view would
+make -- 163 731 pixels, 297 gaussians at the walk's second view and 18 100 near its end -- though that view
+made them at its own width a pass before. Not explained here.
+
+**Tried and taken back**: the same test both ways in scene_frame.slang's `frameValid`, which `shoot` does not
+run; and a frame's edge taken as a pixel off the scene's (both surfaces on both sides, whichever is nearer):
+no figure moved.
+
+**Not done.** The pixels half covered (between 0.5 and 0.8), 3 800 of the materials' 15 711, are left as 12
+Nov's outline of where a head had been asks. Sponza's refining. CUDA is not run; D3D12 neither.

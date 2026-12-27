@@ -209,7 +209,36 @@ bool holds(uint at, float z, bool pane) {
     // scene's depth where it is opaque past any fringe says what is behind.
     if (!pane && params.hasLast != 0) {
         const float behind = knownLast[at];
-        return behind > 0.0 && abs(behind - z) <= params.tolerance * z;
+        if (behind > 0.0 && abs(behind - z) <= params.tolerance * z) {
+            return true;
+        }
+    }
+    // BEHIND AN OVE1HANG THAT IS OPAQUE. Where the overhang covers the pixel whole, the scene's last depth
+    // is the overhang's too, and what is made behind it is never seen by the pass that asks again: a scene
+    // shot twice over the same views grew by three in a hundred each time, two thirds of it here. The wall
+    // is held if the scene has it in a cell beside this one, and the thing in front is one the frame still
+    // sees beside it -- an edge that falls a cell apart in the two. Something that moved away is in no
+    // cell of the frame, and the ground it hid is made.
+    if (!pane && there && has < z) {
+        bool mine = false;
+        bool theirs = false;
+        const int step = int(params.footprint);
+        const int x0 = int(at % params.width);
+        const int y0 = int(at / params.width);
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int x = x0 + dx * step;
+                const int y = y0 + dy * step;
+                if (x < 0 || y < 0 || x >= int(params.width) || y >= int(params.height)) {
+                    continue;
+                }
+                const uint p = uint(y) * params.width + uint(x);
+                const float seen = depth[p];
+                theirs = theirs || (seen > 0.0 && colour[p].a > 0.5 && abs(has - seen) <= params.tolerance * seen);
+                mine = mine || (knownColour[p].a > 0.8 && abs(knownDepth[p] - z) <= params.tolerance * z);
+            }
+        }
+        return mine && theirs;
     }
     return false;
 }

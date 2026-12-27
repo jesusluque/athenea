@@ -6,6 +6,15 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
+## Unreleased
+
+The `neural` branch, not merged.
+
+- `neural-scene shoot`: a wall behind a disc that overhangs an edge is held where
+  the scene has it beside. A scene shot again over the same views with nothing
+  changed made 15 711 gaussians of 539 089 and now 5 834, and 971 the time after;
+  the views not taken read the same.
+
 ## 0.8.1 — 2026-12-26
 
 The branch `sss-diffusion`, on 0.8.0.
