@@ -71,6 +71,7 @@ plugins:
             "A closed room: the Cornell box, baked": "Una habitación cerrada: la Cornell box, horneada"
             "Stone that light enters: a marble bust": "Piedra en la que entra la luz: un busto de mármol"
             "A concept car: paint, rims and glass": "Un coche concepto: pintura, llantas y cristal"
+            "A volume into gaussians: an OpenVDB cloud": "Un volumen en gaussianas: una nube OpenVDB"
             How gaussians move: Cómo se mueven las gaussianas
             A scene found by rendering: Una escena encontrada al renderizar
             "athenea Samples for Unreal: how the clouds were baked": "athenea Samples para Unreal: cómo se hornearon las nubes"
@@ -105,6 +106,7 @@ nav:
       - "A closed room: the Cornell box, baked": tutorials/cornell-box.md
       - "Stone that light enters: a marble bust": tutorials/marble-bust.md
       - "A concept car: paint, rims and glass": tutorials/car-concept.md
+      - "A volume into gaussians: an OpenVDB cloud": tutorials/vdb-cloud.md
       - How gaussians move: tutorials/motion.md
       - A scene found by rendering: tutorials/found-scenes.md
       - "athenea Samples for Unreal: how the clouds were baked": tutorials/unreal-samples.md
