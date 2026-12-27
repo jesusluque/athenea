@@ -33782,6 +33782,20 @@ subsurface lobe as diffuse, so the solve is not expected to reach the solve-off 
 `mesh2splat_subsurface_graph` holds it: the energy test's cube with its colour and radius computed by a
 graph must print the cube's 3 mm radius and its colour, read back from the material.
 
+Timings, release, this Mac (M-series), warm shader caches, medians of five runs alternating 0.8.2 and
+0.8.3 after a warm-up, the energy test's cube (24 960 gaussians, grid 32, 600 sweeps, 16 bake samples):
+
+| cube | transfer, 0.8.2 / 0.8.3 | solve, 0.8.2 / 0.8.3 |
+|---|---|---|
+| constants | 21.3 s / 21.1 s | 198 ms / 209 ms |
+| colour and radius by a graph | 20.4 s / 21.0 s | 204 ms / 204 ms |
+
+The two read-back planes and the two reductions cost within the runs' spread (transfer 20.1 to 24.7 s).
+0.8.2 solves the graph cube with a 1 m mean free path; 0.8.3 with 3, 1.8 and 1.05 mm. The first run after
+the change is slower (the full ctest took the long material tests 2.7 to 3.7 times their earlier time)
+because every material's shading module compiles again; the ctest in all was 10 848 s against 0.8.2's
+11 254 s.
+
 **Not done.**
 - A `subsurface` weight computed by a graph still reads as its constant (0: no solve).
 - The medium is one per part, the mean: a map that varies the radius across a part is averaged.
