@@ -33776,11 +33776,40 @@ subsurface lobe as diffuse, so the solve is not expected to reach the solve-off 
 
 | part | before: relMSE, mean / path trace | after | the medium the solve took |
 |---|---|---|---|
-| marble bust (Poly Haven) | 2.50, 2.22 2.44 2.91 | 0.129, 1.05 1.06 1.05 | 2.8, 1.7, 1.7 cm; colour 0.36 0.32 0.27 |
+| marble bust (Poly Haven), its roughness map missing | 2.50, 2.22 2.44 2.91 | 0.129, 1.05 1.06 1.05 | 2.8, 1.7, 1.7 cm; colour 0.36 0.32 0.27 |
 | skin head | 1.38, 1.36 2.30 2.70 | 0.090, 0.92 1.01 1.05 | 1.0, 0.35, 0.2 cm; colour 0.53 0.33 0.28 |
 
 `mesh2splat_subsurface_graph` holds it: the energy test's cube with its colour and radius computed by a
 graph must print the cube's 3 mm radius and its colour, read back from the material.
+
+The bust's row was measured with its roughness EXR absent: the read failed and the whole material fell
+back to its defaults (white, glossy, no colour or normal map). With the file in place the solve washed the
+bust out -- no hair, no veins (relMSE 0.113, the mesh raster 0.084, the solve off 0.062). Two causes, both
+in `sssOut`:
+
+- **What leaves was divided by each gaussian's own base colour.** The frame multiplies the answer by that
+  colour again, so the texture cancelled: every gaussian came out in the grid's smooth colour. It is
+  divided now by the part's area-weighted mean base colour (a third `sssOut` phase sums it into `sums`
+  16-19), so the light that leaves takes the colour where it leaves, as a random walk takes the albedo
+  where it enters. A part of one colour gives what it gave.
+- **The grid spread what leaves close by over a cell and more.** The share of Burley's normalised profile
+  (2015) that leaves within half a cell of where it entered, 1 - e^(-r/d)/4 - 3 e^(-r/3d)/4 with d the
+  mean free path over 1.9 - A + 3.5 (A - 0.8)^2 (the host's inversion), stays with the gaussian's own
+  light, which carries the cavities and the normal map; the solve gives the rest. The bust's 8.6 mm cells
+  against its 2.8 cm red path keep about 15 % local.
+
+Same settings as the table (960x540, 600 000 gaussians, 256 paths, 64 bake samples), relMSE against the
+path trace, the mesh raster beside it:
+
+| part | the solve as it was | near share kept | and the mean colour | mesh raster | solve off |
+|---|---|---|---|---|---|
+| marble bust, all its maps | 0.113 | 0.092 | 0.080 | 0.084 | 0.062 |
+| skin head | -- | 0.066 | 0.054 | 0.053 | |
+
+Means of the bust with both: 0.191 0.197 0.161 against the path trace's 0.183 0.188 0.156. 1.5 M
+gaussians at 1920x1080 with the near share alone gave 0.099: resolution was not what was missing. The
+solve-off number stays lower because the reference takes the subsurface lobe as diffuse. The
+`mesh2splat_subsurface*` tests pass unchanged (3 of 3).
 
 Timings, release, this Mac (M-series), warm shader caches, medians of five runs alternating 0.8.2 and
 0.8.3 after a warm-up, the energy test's cube (24 960 gaussians, grid 32, 600 sweeps, 16 bake samples):

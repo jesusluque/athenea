@@ -3496,7 +3496,7 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         const uint32_t groups = (std::max(n, cellCount) + 63) / 64;
         // Six floats a group for what sssOut and sssExit sum, seven for sssMediumSum.
         auto partialB = buffer(uint64_t{groups} * 7, "sss.partial");
-        auto sumsB = buffer(16, "sss.sums");
+        auto sumsB = buffer(24, "sss.sums");
         if (!idsB || !directB || !bouncedB || !boxB || !frameB || !stateB || !sourceB || !hitsB || !slantB || !rhsB ||
             !fluenceB || !countersB || !partialB || !sumsB) {
             return Error(ErrorCode::OutOfMemory, "mesh2splat: cannot allocate the subsurface grid");
@@ -3629,6 +3629,9 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
             // The hand-back scaled to keep the energy (sssBalance).
             const uint32_t gaussianGroups = (n + 63) / 64;
             const uint32_t cellGroups = (cellCount + 63) / 64;
+            // The part's mean base colour first (phase 2, into sums 16-19): what leaves is divided by it.
+            sss_.out.dispatch(batch, {gaussianGroups * 64, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 0, 2); });
+            sss_.balance.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 16, 0, gaussianGroups); });
             sss_.out.dispatch(batch, {gaussianGroups * 64, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 0, 0); });
             sss_.balance.dispatch(batch, {1, 1, 1}, [&](rhi::ShaderCursor c) { params(c, 0, 0, 0, gaussianGroups); });
             sss_.exit.dispatch(batch, {cellGroups * 64, 1, 1}, [&](rhi::ShaderCursor c) { params(c); });
