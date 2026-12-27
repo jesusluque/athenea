@@ -235,7 +235,20 @@ public:
     [[nodiscard]] Result<gpu::Buffer> heldForPaths(const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
                                                    const gpu::Buffer& knownFirst, const gpu::Buffer& knownSize,
                                                    uint32_t width, uint32_t height, float tolerance, float refine,
-                                                   const Projection& projection, float spread);
+                                                   const Projection& projection, float spread, uint32_t probe = 0,
+                                                   uint32_t probeAt = 0);
+    /// WHERE THE LIGHT IS NO LONGER THE SCENE'S. `held` is heldForPaths'
+    /// picture made with `probe` over 0 -- one pixel in `probe` each way left
+    /// to the paths, a different one each `probeAt` -- and the frame has been
+    /// traced with it. A tile of four probes each way whose probes' mean
+    /// colour is off the scene's at the same pixels by more than `repaint`
+    /// of the brighter is given back to the paths, with the eight tiles
+    /// around it: `held` loses its depth there, in place. Everywhere else a
+    /// probe becomes a held pixel. Returns the pixels given back.
+    [[nodiscard]] Result<uint32_t> probed(const gpu::Buffer& frameColour, const gpu::Buffer& frameDepth,
+                                          const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
+                                          const gpu::Buffer& held, uint32_t width, uint32_t height,
+                                          float tolerance, float repaint, uint32_t probe, uint32_t probeAt);
     [[nodiscard]] Result<gpu::Buffer> seenThrough(const gpu::Buffer& colour, const gpu::Buffer& depth, uint32_t width,
                                                   uint32_t height, const gpu::Buffer& knownColour,
                                                   const gpu::Buffer& knownDepth, float tolerance, uint32_t& pixels,
@@ -438,7 +451,7 @@ private:
     uint32_t            cachePlanes_ = 0;
     gpu::Buffer         ownFrame_;   ///< framePlane's result, kept between calls
     gpu::ComputeKernel  clear_, mark_, count_, mask_, gone_, sizes_, frameValid_, framePack_, frameThrough_;
-    std::optional<gpu::ComputeKernel> frameHeld_;
+    std::optional<gpu::ComputeKernel> frameHeld_, frameProbes_;
     gpu::ComputeKernel  mattePrims_, matteGather_, matteOf_, matteIndex_, matteWords_;
     gpu::ComputeKernel  renderValid_, renderPack_, renderSpare_, cut_, cutFlags_, gather_, cutSpans_, exportFlat_, levelFlags_, levelGather_;
     std::optional<gpu::PrefixSum> prefix_;

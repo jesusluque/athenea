@@ -34068,3 +34068,53 @@ three skipped as before (the compute BVH route, an encoder reading device memory
   the gaussians marked 0.19 a piece at a time, the scene drawn again 0.19 -- the levels kept 0.09, the
   gaussians made 0.02, the pyramid 0.03, written 0.01. Spread, and nothing was changed.
 - Vulkan, CUDA and D3D12 are not run; nothing here is of the device.
+
+## A light that changed is found by probes, and the rest of the frame is not traced (27 Dec)
+
+`--skip-held` did not go with `--repaint`, which reads every pixel's colour, and a stage that moves needs
+the repaint: an object that moves takes its shadow and its bounce with it, over surfaces that did not
+move. The stage of the time QA (24 frames, 960x540, Metal), each checked frame against the stage at its
+time:
+
+| shot | the shoot | a frame's path passes | frames 6, 12, 18, 24 (dB) |
+|---|---|---|---|
+| `--repaint 0.3` (as it was) | 65 s, 83 s | 1.24 s | 28.55, 28.05, 28.01, 27.69 |
+| no repaint | 46 s | - | 25.23, 25.63, 24.54, 26.79 |
+| no repaint, `--skip-held` | 20 s | - | 25.19, 25.59, 24.51, 26.72 |
+| `--repaint 0.3 --skip-held`, a probe in 4, tiles at the repaint | 49 s | - | 27.20, 26.94, 27.29, 26.93 |
+| the same, tiles at half the repaint (kept) | 50 s | 0.62 s | 28.52, 27.97, 27.83, 27.62 |
+| at a quarter | 59 s | 0.90 s | 28.54, 28.06, 28.01, 27.70 |
+| a probe in 3, half | 58 s | 0.86 s | 28.51, 28.01, 28.00, 27.65 |
+| a probe in 2, at the repaint | 62 s | 1.1 s | 28.40, 27.90, 27.91, 27.65 |
+
+Without a repaint, skipping what is held costs nothing (0.07 dB at most) and the shoot is 2.3 times
+shorter; without a repaint the stage reads 3 dB lower, traced or not.
+
+**What is done** (`--probe`, 4). Of what the scene holds, one pixel in four each way is left to the paths
+-- a different one each frame, so every pixel has its turn in sixteen -- its depth kept, turned
+(`frameHeld`). The frame is traced, not denoised: a probe is one traced pixel among held ones, which a
+denoiser takes for noise. A tile is four probes each way; its probes that found the surface where the
+scene has it give a mean colour, the scene's at the same pixels another, and where they are apart by more
+than half the repaint of the brighter, the tile and the eight around it are given back to the paths
+(`frameProbes`, `Discovery::probed`). The frame starts again with that picture, is traced and denoised,
+and the look repaints what it always did -- a held pixel is the scene's colour and is never repainted.
+
+**Half the repaint.** A tile's mean is of sixteen probes over 16 pixels each way; a shadow's edge crossing
+it moves the mean by less than it moves a pixel. At the repaint itself the sixth frame read 27.20 dB for
+28.55; at half, 28.52, with 26.5 % of a frame given back for 10.8 %; at a quarter 53.8 % and nothing more.
+
+**What it is worth here.** A frame's path passes halve (0.62 s for 1.24 s, 0.29 s of them the probes'),
+and the frame is 1.80 s for 2.53 s: its looks are 1.1 s either way. The frames read 0.03 to 0.18 dB lower.
+In this stage a quarter of every frame's light changes; a stage where less does gives back less.
+
+A test makes the picture with probes and asks `probed` with a frame that is the scene's colour (nothing
+given back, the probes held again) and one that is another (every pixel given back).
+The 92 tests matching the scene's, `refin`, `neural`, `path` and `held` pass, one skipped as before.
+
+**Not done.**
+- The frame is traced twice where it is traced at all: what moved is path traced with the probes and
+  again after. Keeping the first pass's paths there was not tried.
+- A change smaller than a tile's share -- a thin shadow's edge, a small highlight -- is found only when
+  it moves the tile's mean by half the repaint. No stage was made to show what that loses.
+- Sponza with a light that moves is not shot; the stage of the time QA is the only one measured.
+- Vulkan, CUDA and D3D12 are not run.

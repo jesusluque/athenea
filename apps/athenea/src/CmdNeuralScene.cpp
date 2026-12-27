@@ -149,6 +149,7 @@ struct SceneOptions {
     std::string              lightChoice;             // shoot: what a path's one light a vertex is chosen by (athenea:lightChoice); empty: the engine's
     bool                     denoise = true;
     bool                     skipHeld = false;        // shoot: no path where the scene holds the view's surface
+    uint32_t                 probe = 4;               // shoot: with --skip-held and --repaint, one pixel in this many each way is traced to find a light that changed (0: --repaint traces everything)
     float                    rayMargin = 0.0F;
     unsigned                 coarsest = 8;
     float                    glassOpacity = 0.05F;
@@ -2911,9 +2912,19 @@ int runShoot(const SceneOptions& all) {
         // and depth a pixel: where the first hit is at that depth the pixel is the scene's and no path is
         // traced, and anywhere else -- something moved, came or went -- it is traced as ever. Not where the
         // frame's colour is asked about (--repaint, --relight, the light groups): those read every pixel.
+        // WITH A REPAINT, BY PROBES (--probe). A light that changed with nothing moved is found by tracing one
+        // pixel in --probe each way of what is held, a different one each frame; where a tile of probes reads
+        // apart from the scene the tile and those around it are path traced whole, and the look that follows
+        // repaints what it always did. The frame is traced twice, its probes and then what they gave back.
+        // A tile is given back at half the repaint: its probes' mean is of the whole tile, and a shadow's
+        // edge crossing it moves the mean by less than it moves a pixel (at the repaint itself the stage
+        // that moves read 27.2 dB at its sixth frame for 28.5).
         bool heldGiven = false;
-        if (all.skipHeld && !instances.empty() && levels.size() == 1 && !(all.repaint > 0.0F) && !all.relight &&
-            withinNames.empty()) {
+        const uint32_t probe = all.repaint > 0.0F ? all.probe : 0u;
+        gpu::Buffer heldPicture;
+        render::RenderTargets has;
+        if (all.skipHeld && !instances.empty() && levels.size() == 1 && (!(all.repaint > 0.0F) || probe > 0) &&
+            !all.relight && withinNames.empty()) {
             render::RenderSettings asLook;
             asLook.madeSpread = madeAs;
             asLook.width = width;
@@ -2922,7 +2933,6 @@ int runShoot(const SceneOptions& all) {
             asLook.depthThreshold = 0.5F;
             render::RenderSettings beginning = asLook;
             beginning.depthThreshold = 0.4F * all.glassOpacity;
-            render::RenderTargets has;
             render::RenderTargets begins;
             render::RenderTargets sized;
             if (auto drawn = raster->render(camera, instances, asLook, has); !drawn) return report(drawn.error());
@@ -2936,9 +2946,11 @@ int runShoot(const SceneOptions& all) {
             if (auto drawn = raster->render(camera, bySize, asLook, sized); !drawn) return report(drawn.error());
             const render::Projection projection = render::projectionFor(camera, width, height);
             auto held = discovery->heldForPaths(has.colour, has.depth, begins.depth, sized.colour, width, height,
-                                                all.tolerance, all.refine, projection, all.shootSpread);
+                                                all.tolerance, all.refine, projection, all.shootSpread, probe,
+                                                static_cast<uint32_t>(scene.snapshots.size()));
             if (!held) return report(held.error());
             stage.setPathHeld(*held, all.tolerance);
+            heldPicture = *held;
             heldGiven = true;
         }
         if (!heldGiven) {
@@ -2955,6 +2967,34 @@ int runShoot(const SceneOptions& all) {
         double pathSeconds = 0.0;
         double lookSeconds = 0.0;
         const uint32_t firstSnapshot = static_cast<uint32_t>(scene.snapshots.size()) + 1;
+        if (heldGiven && probe > 0) {
+            const auto probesBegan = std::chrono::steady_clock::now();
+            // Not denoised: a probe is one traced pixel among held ones, which a denoiser takes for noise.
+            stage.setDenoise(false);
+            for (uint32_t pass = 0; pass < 65536; ++pass) {
+                if (auto drawn = stage.draw(camera, time, width, height, "rt"); !drawn) return report(drawn.error());
+                if (stage.pathConverged()) {
+                    break;
+                }
+            }
+            auto colourOf = stage.displaySource("color");
+            auto depthOf = stage.displaySource("depth");
+            if (!colourOf) return report(colourOf.error());
+            if (!depthOf) return report(depthOf.error());
+            if (colourOf->buffer == nullptr || depthOf->buffer == nullptr) {
+                err("the render left no colour or depth for the probes\n");
+                return kExitFailure;
+            }
+            auto again = discovery->probed(*colourOf->buffer, *depthOf->buffer, has.colour, has.depth, heldPicture, width,
+                                           height, all.tolerance, 0.5F * all.repaint, probe,
+                                           static_cast<uint32_t>(scene.snapshots.size()));
+            if (!again) return report(again.error());
+            stage.setDenoise(all.denoise);
+            stage.setPathHeld(heldPicture, all.tolerance);
+            pathSeconds += seconds(probesBegan);
+            out("  %s at %g: the probes gave %u pixels back to the paths (%.1f%% of the frame) after %.2f s\n",
+                name.c_str(), time, *again, 100.0 * *again / (double(width) * height), seconds(probesBegan));
+        }
         for (uint32_t pass = 0; pass < 65536 && next < levels.size(); ++pass) {
             const auto passBegan = std::chrono::steady_clock::now();
             if (auto drawn = stage.draw(camera, time, width, height, "rt"); !drawn) return report(drawn.error());
@@ -4838,7 +4878,8 @@ void addNeuralScene(CLI::App& app) {
     shoot->add_option("--bounces", o.bounces, "bounces after the first hit");
     shoot->add_option("--light-choice", o.lightChoice, "what a path's one light a vertex is chosen by (athenea:lightChoice)")
         ->check(CLI::IsMember({"power", "reach", "seen"}));
-    shoot->add_flag("--skip-held,!--no-skip-held", o.skipHeld, "no path is traced where the scene already holds the view's surface: the pixel is the scene's, and only what the scene lacks, or what moved, is path traced (off; not with --repaint, --relight or light groups)");
+    shoot->add_flag("--skip-held,!--no-skip-held", o.skipHeld, "no path is traced where the scene already holds the view's surface: the pixel is the scene's, and only what the scene lacks, or what moved, is path traced (off; not with --relight or light groups; with --repaint, by --probe)");
+    shoot->add_option("--probe", o.probe, "with --skip-held and --repaint: one held pixel in this many each way is path traced, a different one each frame, and where a tile of them reads apart from the scene the tile is traced whole (4; 0: --repaint traces every pixel)")->check(CLI::Range(0, 16));
     shoot->add_flag("--denoise,!--no-denoise", o.denoise, "denoise the whole frame before its last look (on; --no-denoise leaves it as it gathered)");
     shoot->add_option("--ray-margin", o.rayMargin, "athenea:rayMargin");
     shoot->add_option("--coarsest", o.coarsest, "pixels a side of the first look's cells (a power of two; 1: one look, when the frame is whole)");

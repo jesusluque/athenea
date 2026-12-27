@@ -45,6 +45,11 @@ struct FrameParams {
     /// the surface is closed from the look's own eye however it is turned from it. 0: a round disc at
     /// most 1.41 pixels wide, which leaves a surface seen at a grazing angle open between its rows.
     float fall;
+    /// frameHeld, frameProbes: one pixel in `probe` each way is a probe -- path traced though the scene
+    /// holds it, to say whether the light there is still the scene's. Which one, `probeAt`: a frame each,
+    /// so every pixel has its turn. 0: none.
+    uint probe;
+    uint probeAt;
 };
 
 StructuredBuffer<float4>   colour;       // the frame: linear light, premultiplied
@@ -185,7 +190,79 @@ void frameHeld(uint3 tid: SV_DispatchThreadID) {
     records[at * 4 + 0] = own.r;
     records[at * 4 + 1] = own.g;
     records[at * 4 + 2] = own.b;
-    records[at * 4 + 3] = holds ? z : 0.0;
+    // A probe keeps its depth, turned: not held by the paths, and known for one by frameProbes.
+    const bool isProbe = params.probe > 0u && tid.x % params.probe == params.probeAt % params.probe &&
+                         tid.y % params.probe == (params.probeAt / params.probe) % params.probe;
+    records[at * 4 + 3] = holds ? (isProbe ? -z : z) : 0.0;
+}
+
+/// WHERE THE LIGHT IS NO LONGER THE SCENE'S, THE PATHS ARE ASKED AGAIN (Discovery::probed). The frame has
+/// been traced at its probes alone (frameHeld). A tile is four probes each way; its probes that found the
+/// surface where the scene has it give a mean colour, the scene's at the same pixels another, and where
+/// the two are apart by more than `repaint` of the brighter the tile and the eight around it are given
+/// back to the paths: `records`, the picture frameHeld made, loses its depth there. Elsewhere a probe
+/// becomes a held pixel like the rest. `counters[0]` counts the pixels given back.
+bool tileDiffers(int tx, int ty) {
+    const int side = int(params.probe) * 4;
+    if (tx < 0 || ty < 0 || tx * side >= int(params.width) || ty * side >= int(params.height)) {
+        return false;
+    }
+    float3 frame = float3(0.0);
+    float3 scene = float3(0.0);
+    uint n = 0u;
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) {
+            const int x = tx * side + i * int(params.probe) + int(params.probeAt % params.probe);
+            const int y = ty * side + j * int(params.probe) + int((params.probeAt / params.probe) % params.probe);
+            if (x >= int(params.width) || y >= int(params.height)) {
+                continue;
+            }
+            const uint at = uint(y) * params.width + uint(x);
+            const float z = knownDepth[at];
+            const float found = depth[at];
+            const float4 held = knownColour[at];
+            if (!(held.a > 0.8) || !(z > 0.0) || !(found > 0.0) || abs(found - z) > params.tolerance * z) {
+                continue;
+            }
+            frame += colour[at].rgb;
+            scene += held.rgb / max(held.a, 1.0e-3);
+            ++n;
+        }
+    }
+    if (n < 4u) {
+        return false;
+    }
+    const float3 apart = abs(frame - scene) / float(n);
+    const float brighter = max(max(max(frame.r, frame.g), frame.b), max(max(scene.r, scene.g), scene.b)) / float(n);
+    return max(max(apart.r, apart.g), apart.b) > params.repaint * brighter + 1.0e-4;
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void frameProbes(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= params.width || tid.y >= params.height || params.probe == 0u) {
+        return;
+    }
+    const uint at = tid.y * params.width + tid.x;
+    const float z = records[at * 4 + 3];
+    if (z == 0.0) {
+        return;
+    }
+    const int side = int(params.probe) * 4;
+    const int tx = int(tid.x) / side;
+    const int ty = int(tid.y) / side;
+    bool differs = false;
+    for (int dy = -1; dy <= 1 && !differs; ++dy) {
+        for (int dx = -1; dx <= 1 && !differs; ++dx) {
+            differs = tileDiffers(tx + dx, ty + dy);
+        }
+    }
+    if (differs) {
+        records[at * 4 + 3] = 0.0;
+        InterlockedAdd(counters[0], 1u);
+    } else if (z < 0.0) {
+        records[at * 4 + 3] = -z;
+    }
 }
 
 /// WHERE THE FRAME SEES THROUGH THE SCENE. The scene, drawn through the

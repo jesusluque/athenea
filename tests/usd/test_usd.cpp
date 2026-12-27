@@ -3693,6 +3693,72 @@ TEST_CASE("a path traced pixel its owner holds takes the held colour, and one he
     CHECK(*back == 0);
 }
 
+// The probes of a held picture (Discovery::heldForPaths with a probe, then
+// Discovery::probed): one pixel in four each way is left to the paths, its
+// depth turned; a frame that reads as the scene at them gives nothing back
+// and the probes become held pixels, and a frame of another colour gives
+// every pixel back.
+TEST_CASE("a held picture's probes give back to the paths where the frame is another colour, and nowhere else",
+          "[usd][gpu][held][probe]") {
+    ATHENEA_REQUIRE_GPU(gpu);
+    const uint32_t w = 96;
+    const uint32_t h = 64;
+    const float z = 5.0F;
+    const auto flat = [&](float r, float g, float b) {
+        std::vector<float> v(size_t{w} * h * 4);
+        for (size_t i = 0; i < v.size(); i += 4) {
+            v[i] = r;
+            v[i + 1] = g;
+            v[i + 2] = b;
+            v[i + 3] = 1.0F;
+        }
+        gpu::BufferDesc desc;
+        desc.bytes = v.size() * sizeof(float);
+        desc.elementBytes = 16;
+        auto made = gpu::Buffer::create(*gpu->device, desc, v.data());
+        REQUIRE(made);
+        return *made;
+    };
+    const std::vector<float> depths(size_t{w} * h, z);
+    gpu::BufferDesc d;
+    d.bytes = depths.size() * sizeof(float);
+    d.elementBytes = 4;
+    auto depth = gpu::Buffer::create(*gpu->device, d, depths.data());
+    REQUIRE(depth);
+    const gpu::Buffer scene = flat(0.25F, 0.5F, 0.125F);
+    const gpu::Buffer other = flat(0.25F, 0.2F, 0.125F);
+    auto discovery = render::Discovery::create(*gpu->library);
+    if (!discovery) FAIL(discovery.error().toString());
+    render::Camera camera = render::Camera::lookingAt({0.0, 0.0, 0.0}, {0.0, 0.0, -1.0});
+    const render::Projection projection = render::projectionFor(camera, w, h);
+    const auto picture = [&] {
+        auto held = discovery->heldForPaths(scene, *depth, *depth, scene, w, h, 0.06F, 0.0F, projection, 0.7F, 4, 5);
+        if (!held) FAIL(held.error().toString());
+        return *held;
+    };
+    // One pixel in sixteen is a probe, its depth turned: the mean of the picture's fourth float says so.
+    const gpu::Buffer same = picture();
+    auto before = render::imageStats(*gpu->library, same, w, h);
+    REQUIRE(before);
+    CHECK(before->mean[3] == Catch::Approx(z * 14.0 / 16.0).margin(1e-4));
+    auto none = discovery->probed(scene, *depth, scene, *depth, same, w, h, 0.06F, 0.15F, 4, 5);
+    if (!none) FAIL(none.error().toString());
+    auto after = render::imageStats(*gpu->library, same, w, h);
+    REQUIRE(after);
+    std::printf("  the frame as the scene: %u pixels given back, the picture's depth %.4f then %.4f\n", *none,
+                before->mean[3], after->mean[3]);
+    CHECK(*none == 0);
+    CHECK(after->mean[3] == Catch::Approx(z).margin(1e-4));
+    const gpu::Buffer apart = picture();
+    auto all = discovery->probed(other, *depth, scene, *depth, apart, w, h, 0.06F, 0.15F, 4, 5);
+    if (!all) FAIL(all.error().toString());
+    auto gone = render::imageStats(*gpu->library, apart, w, h);
+    REQUIRE(gone);
+    std::printf("  the frame another colour: %u pixels given back of %u\n", *all, w * h);
+    CHECK(*all == w * h);
+    CHECK(gone->mean[3] == Catch::Approx(0.0).margin(1e-6));
+}
+
 // The denoiser from the engine: athenea:denoise runs OIDN over a path traced
 // frame once it has gathered athenea:pathTotal, in place. Two frames of the same
 // stage and paths, one with the setting and one without, must differ once the
