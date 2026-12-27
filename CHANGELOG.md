@@ -20,6 +20,10 @@ The `neural` branch, not merged.
   ones are or are about to be: Sponza shot again over the same views makes 26 351
   gaussians for 182 550, and stands at 1 884 022 for 2 173 195 after one pass,
   the views not taken within a tenth of a dB.
+- `neural-scene shoot`: nothing is made behind what the scene has in front of a
+  look's surface -- a sheet was made again at every pass where a fringe of
+  something nearer stood before it. Sponza's passes over the same views make
+  12 496 and 6 400 gaussians for 26 351 and 20 086, the views not taken the same.
 
 ## 0.8.1 — 2026-12-26
 

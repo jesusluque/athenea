@@ -217,32 +217,19 @@ bool holds(uint at, float z, bool pane) {
             return true;
         }
     }
-    // BEHIND AN OVE1HANG THAT IS OPAQUE. Where the overhang covers the pixel whole, the scene's last depth
-    // is the overhang's too, and what is made behind it is never seen by the pass that asks again: a scene
-    // shot twice over the same views grew by three in a hundred each time, two thirds of it here. The wall
-    // is held if the scene has it in a cell beside this one, and the thing in front is one the frame still
-    // sees beside it -- an edge that falls a cell apart in the two. Something that moved away is in no
-    // cell of the frame, and the ground it hid is made.
-    if (!pane && there && has < z) {
-        bool mine = false;
-        bool theirs = false;
-        const int step = int(params.footprint);
-        const int x0 = int(at % params.width);
-        const int y0 = int(at / params.width);
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const int x = x0 + dx * step;
-                const int y = y0 + dy * step;
-                if (x < 0 || y < 0 || x >= int(params.width) || y >= int(params.height)) {
-                    continue;
-                }
-                const uint p = uint(y) * params.width + uint(x);
-                const float seen = depth[p];
-                theirs = theirs || (seen > 0.0 && colour[p].a > 0.5 && abs(has - seen) <= params.tolerance * seen);
-                mine = mine || (knownColour[p].a > 0.8 && abs(knownDepth[p] - z) <= params.tolerance * z);
-            }
-        }
-        return mine && theirs;
+    // BEHIND WHAT THE SCENE HAS IN FRONT, OPAQUE, NOTHING IS MADE. A disc overhangs its edge -- by a cell, or
+    // by many where it lies long on a floor seen aslant -- and the frame sees the wall behind where the scene
+    // shows the disc. A gaussian made there is behind the disc from this look, which is the only look that
+    // asks for it: the pass that comes again cannot see it was made and makes it again, and a scene shot over
+    // the same views grew by one in a hundred each time, of gaussians no look shows. What stands in front
+    // was asked about before this (what a frame sees past is gone, discoverGone) and stood; the look that
+    // sees the wall clear of it makes the wall. A wall held in a cell beside was tried first: it reached a
+    // cell, and three cells no further (Sponza's second pass 25 567 for 26 351, and 12 439 by this).
+    // A SHEET LIKEWISE, and most of what this holds in Sponza is sheets: where the scene begins is the
+    // faintest fringe of whatever stands before the sheet, and a sheet made again at every pass is another
+    // layer of something thin of opacity, each one darkening what it shows.
+    if (there && has < z) {
+        return true;
     }
     return false;
 }

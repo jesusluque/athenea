@@ -33881,18 +33881,20 @@ and the pixel reads as coarse at every look after.
   about refining alone; `discoverGone`). The mask carried to what earlier frames found is every pixel where
   the scene holds the frame's surface -- too coarse, and finer ones are about to be made; or not, and they
   are there -- and of the gaussians nine tenths under it only those wider than the look takes are stamped
-  refined. With `--refine 0` the mask is empty, as it was.
+  refined. With `--refine 0` the mask is empty, as it was. A gaussian over the frame's edge is left: the
+  look sees a part of it, and the part it does not see is under nothing.
 
 | materials, 640x360, Vulkan, made by pass 2 and 3 | the walk (24 views) | the walk that comes nearer |
 |---|---|---|
 | before (the rule of the section above) | 5 834, 971 | 41 530, 28 988 |
 | the mean of one over the width | 5 238, 374 | 27 552, 16 272 |
 | of one over its square | 5 073, 242 | 22 221, 11 532 |
-| and the wide gaussian taken out (kept) | 5 823, 1 937 | 11 958, 2 082 |
-| standing after one pass, before and kept | 532 210, 529 853 | 681 674, 631 049 |
+| and the wide gaussian taken out | 5 823, 1 937 | 11 958, 2 082 |
+| and one over the frame's edge left (kept) | 5 688, 1 836 | 12 378, 2 670 |
+| standing after one pass, before and kept | 532 210, 530 410 | 681 674, 634 151 |
 
-The walk's four views not taken, after one pass: 24.46, 23.52, 23.22, 22.27 dB before and 24.36, 23.50,
-23.23, 22.28 kept (SSIM 0.8698, 0.8390, 0.8136, 0.7808 and 0.8698, 0.8387, 0.8139, 0.7818).
+The walk's four views not taken, after one pass: 24.46, 23.52, 23.22, 22.27 dB before and 24.38, 23.51,
+23.22, 22.28 kept (SSIM 0.8698, 0.8390, 0.8136, 0.7808 and 0.8702, 0.8388, 0.8138, 0.7818).
 
 | Sponza with its lamps, 20 views, 960x540, Metal | before | one over the square | and taken out (kept) |
 |---|---|---|---|
@@ -33909,8 +33911,9 @@ tenth of a dB, two down). The stage that moves (`qa_time.py`): the five stored f
 the scene's and `refin` pass.
 
 **Tried and taken back.** The wide gaussian counted as under finer ones only where the pixel is mostly fine
-by the old mean: the walk's third pass 1 971 for 1 937 and the nearer walk's second 16 994 for 11 958. A
-wide gaussian over the frame's edge never taken out: 1 836, 2 670.
+by the old mean: the walk's third pass 1 971 for 1 937 and the nearer walk's second 16 994 for 11 958.
+(This section said at first that the gaussian over the frame's edge had been taken back. It had not: the
+shaders committed with it, and measured on Sponza, leave it. The table's kept row is now that one.)
 
 **Not done.**
 - The walk's third pass makes 1 937 where the measure alone made 242: with the wide gaussians out, the
@@ -33918,5 +33921,52 @@ wide gaussian over the frame's edge never taken out: 1 836, 2 670.
   neither by depth nor by a cover between 0.5 and 0.8. The scene a look is asked against is its finest
   gaussians only; the refined ones are the levels above and are not drawn for a far view here. Not looked
   into further.
-- `--refine 0` after the fix was compiled and not run again on a scene.
+- `--refine 0` was run on the laptop alone (a view over two passes of the nearer walk: nothing refined, 1 196
+  made as without the option), not on Metal.
 - Sponza's 26 351 by cause. CUDA and D3D12 are not run.
+
+## Nothing made behind what the scene has in front (27 Dec)
+
+With the two changes above Sponza's passes over the same views make 26 351, 20 086 and 19 662 gaussians,
+and the scene grows by 15 000 a pass. By cause, the second pass: 18 898 with no refining (3 860 pixels held
+too coarse, of the 163 731 there were), 10 761 held at any depth, 6 532 with both, 23 663 with the cover at
+0.5. Depth, then; and of the two ways, a scene *nearer* than the frame's surface taken as holding it makes
+12 439 where a farther one makes 22 873. The rule of the section before the last -- the wall held in a
+cell beside -- three cells wide: 25 567.
+
+**What they are.** Not walls behind long discs, which is what was looked for: that rule taken for opaque
+surfaces alone changed nothing (25 544, 19 443). They are sheets. A view of Sponza lets the eye through at
+40 000 pixels; a sheet is held where the scene begins, and the scene begins at the faintest fringe of
+whatever stands before the sheet. The depths differ, the sheet is made, and the pass that comes again
+finds the same fringe: another layer of something thin of opacity at every pass.
+
+**The rule** (`holds`, scene_render.slang). Where the scene covers the pixel and is nearer than the frame's
+surface, the pixel is held, sheet or not. What is made there is behind what the scene shows from this look,
+the only look that asks for it; what stands in front was asked about first (what a frame sees past is
+gone) and stood; the look that sees the surface clear of it makes it. It takes the place of the rule of
+cells beside, which it contains.
+
+| Sponza with its lamps, 20 views, 960x540, Metal | before | with the rule |
+|---|---|---|
+| standing after one pass | 1 884 022 | 1 872 655 |
+| made by pass 2, 3 | 26 351, 20 086 | 12 496, 6 400 |
+| standing after three | 1 918 217 | 1 879 714 |
+| four views not taken after one pass (dB) | 27.50, 23.18, 25.68, 23.94 | 27.50, 23.18, 25.66, 23.94 |
+| their SSIM | 0.8885, 0.7387, 0.8535, 0.7953 | 0.8885, 0.7385, 0.8535, 0.7952 |
+| after two (dB) | 27.50, 23.11, 25.68, 23.95 | 27.51, 23.12, 25.66, 23.96 |
+| after three (dB) | - | 27.51, 23.13, 25.66, 23.96 |
+
+Against the scene of the morning (2 179 143 standing, 210 498 made by a second pass): 14 % fewer gaussians
+and a seventeenth of what a pass with nothing changed makes. The materials stage on Vulkan reads as it did
+to the digit (5 639, 1 771 the walk; 12 422, 2 674 the nearer one; 24.38, 23.51, 23.23, 22.28 dB): its
+views let the eye through at 21 900 pixels and none has the scene before it. The stage that moves: 29.10,
+28.55, 28.05, 28.01, 27.69 dB (28.06 at the twelfth frame before), 534 528 gaussians at the end for
+534 824. The 43 tests matching the scene's, `refin` and `neural` pass.
+
+**Not done.**
+- A sheet behind a fringe of something nearer, where the scene has no sheet yet, is not made by that look.
+  No view not taken reads lower for it here; no stage was made to show it.
+- Sponza's third pass still makes 6 400, 2 274 pixels of them held too coarse. Not by cause.
+- That the layers of sheet laid at every pass darkened what they showed is reasoned, not measured: the
+  views not taken read the same after one pass and after two with and without.
+- CUDA and D3D12 are not run.
