@@ -8,7 +8,7 @@ merged work; a patch version fixes what a minor one shipped.
 
 ## 0.8.4 — 2026-12-27
 
-The branches `sss-detail`, `vdb-tutorial` and `neural` (to 5157bd5a), on 0.8.3.
+The branches `sss-detail`, `vdb-tutorial`, `neural` (to 5157bd5a) and `caustics`, on 0.8.3.
 
 - **A textured stone keeps its veins and its carving under the subsurface
   solve**: what left the grid was divided by each gaussian's own base colour,
@@ -24,6 +24,16 @@ The branches `sss-detail`, `vdb-tutorial` and `neural` (to 5157bd5a), on 0.8.3.
   the material with the colour and the radius, the solve takes the part's
   mean, and the cloud's subsurface table says it
   (`mesh2splat_subsurface_weight_graph`).
+- **Light through solid glass is counted once**: with glass shadows on, a
+  lamp seen straight through a solid by the shadow ray was counted again by
+  the material's rays bent through it, and that second count was the
+  fireflies around a glass piece under a small lamp. The shadow ray is now
+  the one estimator for those paths (`ATHENEA_SOLID_GLASS_ONCE=0` restores
+  the old count), and a smooth vertex counts the lights its delta lobes
+  meet whole (`ATHENEA_SMOOTH_HITS=0`). Sponza with the glass knight: relMSE
+  1.08 to 0.24 at 16 paths, 0.31 to 0.06 at 64; the view without the knight
+  0.18 to 0.04; 4-5 % more time. With glass shadows on, the knight's focused
+  caustic is now the straight tinted shadow that model draws.
 - **Tutorials**: a marble bust (Poly Haven, CC0) and its subsurface solve; a
   concept car (Khronos glTF sample, CC BY 4.0), 23 materials in 4.4 million
   gaussians, 110 ms a frame at 1920 x 1080; an OpenVDB cloud (JangaFX, CC0)
