@@ -34408,3 +34408,24 @@ gaussians.
   weight changed nothing (33.24, 31.21 dB for 33.21, 31.29) and is not kept.
 - `sponza_knight`, the scene 22 Nov measured, was not found again.
 
+## The repaint's share, now that the scene stands on its frames: 0.2 for the time QA (27 Dec)
+
+0.3 was "past what a found scene is off its own frame by" when the scene stood a part of a pixel aside
+and its floors were dark. The stage that moves, `--skip-held`, 960x540, Metal:
+
+| `--repaint` | frames 1, 6, 12, 18, 24 (dB) | a frame after the first | given back by the probes | gaussians made in the last frame |
+|---|---|---|---|---|
+| 0.3 | 35.82, 33.60, 32.28, 32.37, 31.60 | 1.20 s | 14.8 % | 20 927 |
+| 0.2 | 35.82, 34.46, 33.57, 33.57, 33.17 | 1.36 s | 24.2 % | 28 858 |
+| 0.1 | 35.82, 34.66, 34.09, 34.13, 33.75 | 2.34 s | 54.1 % | 56 013 |
+| 0.05 | 35.82, 34.80, 34.46, 34.70, 34.37 | 2.99 s | 93.7 % | 208 113 |
+
+0.2 is the QA's now (`qa_time.py --repaint`): 1.6 dB in the last frame for an eighth more time. Under it
+the paths are given back half the frame and more. `shoot --repaint` itself stays 0, a scene that does
+not move having nothing to repaint.
+
+**Not done.**
+- With every pixel all but made again (0.05) the last frame still reads 1.4 dB under the first: what a
+  frame's own making leaves when the scene under it is not empty, not looked at.
+- A still frame's gaussians made again at 0.2 were not counted; Sponza was not shot with a repaint.
+

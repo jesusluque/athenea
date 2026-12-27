@@ -29,6 +29,8 @@ The `neural` branch, not merged.
   lacks or what moved is path traced (`StageRenderer::setPathHeld`). A view of
   Sponza shot again takes 1.28 s for 3.42 s (its path passes 0.11 s for 2.36 s),
   the views not taken the same. Off unless asked.
+- The time QA shoots with `--repaint 0.2` (0.3): its last frame reads 33.17 dB
+  for 31.60 at 1.36 s a frame for 1.20.
 - `neural-scene shoot --inside-turned` is 0.25 by default (off): a surface
   seen aslant was half covered and dark (a floor 0.94, a cube's side 0.67).
   The stage that moves reads 35.82 to 31.60 dB for 34.85 to 31.29.
