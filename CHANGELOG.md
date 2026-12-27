@@ -29,6 +29,9 @@ The `neural` branch, not merged.
   lacks or what moved is path traced (`StageRenderer::setPathHeld`). A view of
   Sponza shot again takes 1.28 s for 3.42 s (its path passes 0.11 s for 2.36 s),
   the views not taken the same. Off unless asked.
+- `neural-scene shoot --aside X Y`: gaussians made off the middle of their
+  pixel, for a shot from one camera (the stage that moves: 31.35 to 29.63 dB
+  for 29.10 to 28.25 with `-0.25 -0.3`). Off by default: a walk loses by it.
 - `neural-scene shoot --repaint`: a change narrower than five pixels is seen
   (a pixel against the nine round it), and a gaussian left in the air where a
   thing stood is taken out. The stage that moves reads 28.74 to 28.28 dB for

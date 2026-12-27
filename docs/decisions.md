@@ -34223,3 +34223,51 @@ matching the scene's, `refin`, `neural`, `gone`, `discover` and `held` pass.
 - The probes' tiles are still by means: a narrow change inside what the scene holds is seen only by a
   frame that traces it.
 - No test of either rule alone; the stage that moves is what shows them.
+
+## A scene shot from one camera stands a part of a pixel aside of its frames (27 Dec)
+
+Looking for why the repaint's means flag the joints of a floor at every still frame: the scene, drawn
+from the camera that made it, is not on its frame. One frame of the stage of the time QA (960x540,
+Metal), the gaussians made off the middle of their pixel by (x, y) pixels, drawn and compared with the
+stage path traced:
+
+| made at | dB |
+|---|---|
+| (0, 0), as it is | 29.16 |
+| (-0.25, -0.25) | 31.45 |
+| (-0.25, -0.39) | 31.38 (31.47 with 16 paths for 32) |
+| (0, -0.5) | 30.43 |
+| (-0.5, -0.5) | 30.10 |
+| (0.25, -0.25) | 29.82 |
+| (0.25, 0.25) | 25.91 |
+
+**What it is not.** Not the path tracer's shift of the camera between passes: the best place is the same
+with two passes as with four, and with no shift at all (`setAntialias(false)`) the frame reads 28.27.
+Not the rasteriser drawing aside: a splat's centre moved by the same at the draw gives the stage 31.54
+and leaves Sponza's views not taken where they were or lower (27.31, 23.15, 25.49, 23.92 for 27.50,
+23.18, 25.66, 23.94).
+
+**What it is taken for**, not shown: discs a pixel apart and nearly opaque are composited in an order,
+and the one drawn first covers part of its neighbour; from the eye that made them, where they stand in a
+grid on its pixels, that is the whole picture a part of a pixel to one side. From another eye the order
+is another and there is no one side.
+
+**What is done.** `shoot --aside X Y` (0 0): a gaussian made that far off its pixel's middle
+(`RenderLookSettings::asideX/Y`, scene_render.slang). Not the default:
+
+| | as it is | `--aside -0.25 -0.3` |
+|---|---|---|
+| the stage that moves, frames 1, 6, 12, 18, 24 (dB) | 29.10, 28.70, 28.40, 28.30, 28.25 | 31.35, 30.65, 30.03, 29.85, 29.63 |
+| a frame; given back by the probes | 1.22 s; 26.6 % | 1.18 s; 21.4 % |
+| Sponza's first pass, four views of its walk (dB) | 28.80, 26.26, 22.39, 24.41 | 28.62, 26.11, 22.32, 24.51 |
+| Sponza, four views not taken (dB) | 27.50, 23.18, 25.67, 23.94 | 27.34, 23.20, 25.53, 23.91 |
+
+A walk's view is covered by gaussians made from several cameras, and the shift is right for one. The 53
+tests matching the scene's pass with the option at nothing.
+
+**Not done.**
+- The cause is not shown, only what it is not. If it is the order of the blend, the cure is at the draw
+  and for every eye; this is a correction for one.
+- The best place was looked for on one stage, by quarters of a pixel.
+- No test of the option.
+- The still frame's 4 350 gaussians made again (the section before) were not counted again with it.

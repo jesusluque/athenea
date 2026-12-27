@@ -487,6 +487,8 @@ Result<RenderLook> Discovery::fromRender(const gpu::Buffer& colour, const gpu::B
         p["centreY"].setData(static_cast<float>(projection.centreY));
         p["tolerance"].setData(settings.tolerance);
         p["spread"].setData(settings.spread);
+        p["asideX"].setData(settings.asideX);
+        p["asideY"].setData(settings.asideY);
         static const char* const kRows[12] = {"r0x", "r0y", "r0z", "r0w", "r1x", "r1y",
                                               "r1z", "r1w", "r2x", "r2y", "r2z", "r2w"};
         static const char* const kBack[12] = {"w0x", "w0y", "w0z", "w0w", "w1x", "w1y",

@@ -140,6 +140,7 @@ struct SceneOptions {
     std::vector<std::string> lightsOff;               // shoot: the stage's lights switched off
     bool                     antialias = false;       // shoot: a new scene drawn with the 2D filter's compensation
     float                    shootSpread = 0.5F;      // shoot's own default: half a cell
+    std::vector<float>       aside;                   // shoot: a gaussian made this far off its pixel's middle
     float                    exposure = 0.0F;
     // shoot
     std::string              stage;
@@ -2597,6 +2598,10 @@ int runShoot(const SceneOptions& all) {
         render::RenderLookSettings how;
         how.tolerance = all.tolerance;
         how.spread = all.shootSpread;
+        if (all.aside.size() == 2) {
+            how.asideX = all.aside[0];
+            how.asideY = all.aside[1];
+        }
         how.repaint = all.repaint;
         how.refine = all.refine;
         how.footprint = footprint;
@@ -4914,6 +4919,11 @@ void addNeuralScene(CLI::App& app) {
     shoot->add_option("--ray-margin", o.rayMargin, "athenea:rayMargin");
     shoot->add_option("--coarsest", o.coarsest, "pixels a side of the first look's cells (a power of two; 1: one look, when the frame is whole)");
     shoot->add_option("--spread", o.shootSpread, "a gaussian's standard deviation, in cells at its depth");
+    shoot->add_option("--aside", o.aside,
+                      "a gaussian made this far off the middle of its pixel, X Y in pixels: for a shot from one "
+                      "camera, whose picture otherwise stands a part of a pixel aside of its frames (-0.25 -0.3)")
+        ->expected(2)
+        ->check(CLI::Range(-1.0, 1.0));
     shoot->add_option("--tolerance", o.tolerance, "a surface is already held where the scene's depth is within this share of the render's");
     shoot->add_option("--refine", o.refine, "a surface held with gaussians more than this many times as wide as this look's is made again, finer");
     shoot->add_option("--repaint", o.repaint, "a surface held whose colour is off the render's by more than this share is made again (0: held by its depth alone)");
