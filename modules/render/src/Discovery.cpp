@@ -1087,17 +1087,26 @@ Result<uint32_t> Discovery::markGone(const gpu::Buffer& lifted, uint32_t base, g
                                      uint32_t stamp, float threshold, const scene::GpuSplats* cloud,
                                      const Projection* projection, float coarse, float most, const gpu::Buffer* mask,
                                      uint32_t maskWidth, uint32_t maskHeight, const gpu::Buffer* frameDepth,
-                                     float nearness, bool refining, const gpu::Buffer* frameColour, float repaint) {
+                                     float nearness, bool refining, const gpu::Buffer* frameColour, float repaint,
+                                     gpu::CommandBatch* into, const gpu::Buffer* counts, uint32_t slot) {
     gpu::Device& device = library_->device();
-    gpu::CommandBatch batch(device);
-    clear_.dispatch(batch, {4, 1, 1}, [&](rhi::ShaderCursor cursor) {
-        bind(cursor);
-        cursor["cleared"].setBinding(counters_.rhi());
-        cursor["counters"].setBinding(spareWords_.rhi());
-        cursor["params"]["count"].setData(uint32_t{4});
-    });
+    const bool together = into != nullptr && counts != nullptr;
+    gpu::CommandBatch own(device);
+    gpu::CommandBatch& batch = together ? *into : own;
+    if (!together) {
+        clear_.dispatch(batch, {4, 1, 1}, [&](rhi::ShaderCursor cursor) {
+            bind(cursor);
+            cursor["cleared"].setBinding(counters_.rhi());
+            cursor["counters"].setBinding(spareWords_.rhi());
+            cursor["params"]["count"].setData(uint32_t{4});
+        });
+    }
     gone_.dispatch(batch, {count, 1, 1}, [&](rhi::ShaderCursor cursor) {
         bind(cursor);
+        if (together) {
+            cursor["counters"].setBinding(counts->rhi());
+            cursor["params"]["slot"].setData(slot);
+        }
         cursor["lifted"].setBinding(lifted.rhi());
         cursor["seen"].setBinding(gone.rhi());
         cursor["params"]["count"].setData(count);
@@ -1146,10 +1155,22 @@ Result<uint32_t> Discovery::markGone(const gpu::Buffer& lifted, uint32_t base, g
         cursor["params"]["threshold"].setData(static_cast<uint32_t>(std::max(threshold, 0.0F) * 1024.0F + 0.5F));
         cursor["params"]["most"].setData(most);
     });
+    if (together) {
+        return 0u;   // the caller's batch carries it, and its counts say how many
+    }
     ATHENEA_TRY(batch.submit(true));
     std::array<uint32_t, 4> read{};
     ATHENEA_TRY(counters_.read(device, 0, sizeof(read), read.data()));
     return read[0];
+}
+
+Result<gpu::Buffer> Discovery::zeroWords(uint32_t count) {
+    const std::vector<uint32_t> zeros(std::max<uint32_t>(count, 4), 0);
+    gpu::BufferDesc desc;
+    desc.bytes = zeros.size() * sizeof(uint32_t);
+    desc.elementBytes = sizeof(uint32_t);
+    desc.label = "discover.counts";
+    return gpu::Buffer::create(library_->device(), desc, zeros.data());
 }
 
 Result<scene::GpuSplats> Discovery::without(const scene::GpuSplats& cloud, const gpu::Buffer& gone, uint32_t upTo) {

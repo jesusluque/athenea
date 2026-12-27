@@ -34118,3 +34118,26 @@ The 92 tests matching the scene's, `refin`, `neural`, `path` and `held` pass, on
   it moves the tile's mean by half the repaint. No stage was made to show what that loses.
 - Sponza with a light that moves is not shot; the stage of the time QA is the only one measured.
 - Vulkan, CUDA and D3D12 are not run.
+
+## The pieces a look judges are marked in one wait (27 Dec)
+
+A look's time grows with the frames of a shot. The stage that moves, the look's stages at its 6th, 12th,
+18th and 24th frame (`ATHENEA_SHOOT_TIMES`; 5, 11, 17 and 23 pieces on the device): the gaussians marked
+gone or refined 0.13, 0.19, 0.25, 0.31 s; the scene drawn again after a round 0.26, 0.30, 0.35, 0.40 s;
+the older pieces drawn alone 0.13, 0.17, 0.20, 0.25 s; a mask carried to the gaussians 0.10, 0.14, 0.20,
+0.25 s. Every frame leaves a piece, and a piece was marked by a batch of its own, waited for and its
+count read.
+
+**What is done.** `Discovery::markGone` takes a batch and a place in a buffer of counts
+(`discoverGone` counts at `params.slot`): the pieces a mask is carried to go into one batch, waited for
+once, and the counts are read together. Marked: 0.125, 0.14, 0.15, 0.155 s. The scene is the same to
+the gaussian (534 516 standing, 29 347 made and 29 905 gone in the last frame; 28.52, 27.97, 27.83,
+27.62 dB) and the 49 tests matching the scene's, `refin`, `neural`, `gone` and `discover` pass.
+
+**Not done.**
+- The draws still grow, and are most of a look: a round of the look draws the scene four times, the older
+  pieces twice and once more a mask carried, and a look here takes about five rounds where Sponza still
+  takes under two. Not looked into further; a frame's mean look is 1.2 s either way on a machine doing
+  other things.
+- A piece's record made (`recordOf`) and its cloud made again without what went (`without`) are still a
+  piece at a time.

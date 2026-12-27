@@ -2360,7 +2360,13 @@ int runShoot(const SceneOptions& all) {
                     auto lifted = raster->render(camera, judged, carrying, drawn);
                     if (!lifted) return std::move(lifted).error();
                     lap("carried");
+                    // The pieces judged are one wait of the device, not one each: by a view's hundredth frame
+                    // they are a hundred, and a look spent its time waiting for them in turn.
+                    auto counts = discovery->zeroWords(static_cast<uint32_t>(judgedAt.size()));
+                    if (!counts) return std::move(counts).error();
+                    gpu::CommandBatch marking(device);
                     uint32_t base = 0;
+                    uint32_t slot = 0;
                     for (const size_t k : judgedAt) {
                         const io::NeuralScenePiece& piece = scene.pieces[pieceOf[k]];
                         const uint32_t count = clouds[k]->count;
@@ -2370,16 +2376,25 @@ int runShoot(const SceneOptions& all) {
                         auto marked = discovery->markGone(lift->sums, base, records[k], count, stamp, 0.05F,
                                                           clouds[k].get(), &projection, all.refine * disc, most,
                                                           &carried, width, height, &frameDepth, all.tolerance,
-                                                          refining, &frameColour, all.repaint);
+                                                          refining, &frameColour, all.repaint, &marking, &*counts,
+                                                          slot);
                         if (!marked) return std::move(marked).error();
-                        if (*marked > 0) {
+                        base += count;
+                        ++slot;
+                    }
+                    ATHENEA_TRY(marking.submit(true));
+                    auto stamped = counts->readAll<uint32_t>(device);
+                    if (!stamped) return std::move(stamped).error();
+                    slot = 0;
+                    for (const size_t k : judgedAt) {
+                        const uint32_t marked = (*stamped)[slot++];
+                        if (marked > 0) {
                             auto kept = discovery->without(*clouds[k], records[k]);
                             if (!kept) return std::move(kept).error();
                             *clouds[k] = std::move(*kept);
-                            (refining ? newlyRefined : newlyGone)[k] += *marked;
-                            now += *marked;
+                            (refining ? newlyRefined : newlyGone)[k] += marked;
+                            now += marked;
                         }
-                        base += count;
                     }
                     lap("marked");
                     return ok();

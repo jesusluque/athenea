@@ -29,6 +29,9 @@ struct DiscoverParams {
     // fell on flagged pixels, whatever its width: the rule for one that is refined and not gone -- a
     // parent a finer look covered part of stays the surface's where the look did not reach.
     float most;
+    /// discoverGone: which of `counters` counts what is stamped -- 0 for a piece judged alone, and its
+    /// place among them for pieces judged in one batch (Discovery::markGone with a batch).
+    uint slot;
     float4 viewZ;
     // discoverCut: pixels a unit of x over z, the threshold in pixels, and the last look that counts
     // (`upTo`; 0: all).
@@ -196,7 +199,7 @@ void discoverGone(uint3 tid: SV_DispatchThreadID) {
                                           : (wide ? through * 5u > whole : through * 2u > whole);
     if (whole >= params.threshold && mostly) {
         seen[i] = params.stamp;
-        InterlockedAdd(counters[0], 1u);
+        InterlockedAdd(counters[params.slot], 1u);
     }
 }
 

@@ -347,7 +347,13 @@ public:
                                             uint32_t maskWidth = 0, uint32_t maskHeight = 0,
                                             const gpu::Buffer* frameDepth = nullptr, float nearness = 0.02F,
                                             bool refining = false, const gpu::Buffer* frameColour = nullptr,
-                                            float repaint = 0.0F);
+                                            float repaint = 0.0F, gpu::CommandBatch* into = nullptr,
+                                            const gpu::Buffer* counts = nullptr, uint32_t slot = 0);
+    /// Words at zero for markGone's `counts`: with `into` and `counts` given a
+    /// piece is not waited for -- its kernel goes into the caller's batch and
+    /// counts what it stamps at `slot` of `counts`, so the pieces a look
+    /// judges are one wait and not one each. markGone then returns 0.
+    [[nodiscard]] Result<gpu::Buffer> zeroWords(uint32_t count);
 
     /// THE PIECE CUT FOR A VIEW (scene_discover.slang's discoverCut): the same
     /// cloud with no opacity on the gaussians that are not the ones to draw --
