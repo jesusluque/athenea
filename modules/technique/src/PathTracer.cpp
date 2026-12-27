@@ -2,6 +2,7 @@
 #include "athenea/technique/PathTracer.h"
 
 #include "athenea/core/Log.h"
+#include "athenea/core/Platform.h"
 #include "athenea/technique/SplatShadows.h"
 
 #include <algorithm>
@@ -166,6 +167,13 @@ struct PathParams {
     uint  glossyBounces;
     uint  transmissionBounces;
     uint  volumeBounces;
+    // 1: a vertex with delta lobes adds every light but a dome each of its
+    // delta directions meets, whole, and its drawn ray leaves them out
+    // (PathSettings::smoothLightHits, smoothHitsOn).
+    uint  smoothHits;
+    // 1: the light through a solid glass a shadow ray passes is next event
+    // estimation's alone (PathSettings::solidGlassOnce, glassOnceOn).
+    uint  glassOnce;
 };
 
 Texture2D<uint4>               visibility;   // (instance + 1, triangle); row 0 on top
@@ -1596,6 +1604,12 @@ Found foundHit(PathHit hit, float3 from, float3 direction) {
 /// no cut-out shares a module with, never does.
 static uint gShadowDraws = 0;
 
+/// Set by glassPasses when a shadow ray goes on through a face of a solid
+/// glass (not a thin wall): next event estimation then knows the light it
+/// reached came straight through a glass the material's rays bend in
+/// (glassOnceOn).
+static bool gShadowSolid = false;
+
 bool shadowPassesThrough(PathHit hit, float3 from, float3 direction) {
     const Found f = foundHit(hit, from, direction);
     if (!f.valid) {
@@ -1644,6 +1658,9 @@ float3 glassPasses(PathHit hit, float3 from, float3 direction) {
     const float cosine = abs(dot(normalize(applyRows(toWorld, f.s.geometricNormal, 0.0)), direction));
     const float R = index > 1.001 ? fresnelDielectric(max(cosine, 1.0e-3), index) : 0.0;
     const float reflected = (m.flags & kMaterialThinGlass) != 0u ? 2.0 * R / (1.0 + R) : R;
+    if ((m.flags & kMaterialThinGlass) == 0u) {
+        gShadowSolid = true;
+    }
     return saturate(transmissionTint(m) * (1.0 - reflected));
 }
 
@@ -2320,6 +2337,39 @@ bool misWeighs(__constref LightRecord l) {
            l.shadowCategory == kLightUnlinked;
 }
 
+/// Whether a vertex with delta lobes counts every light but a dome its
+/// delta directions meet whole, before its draw, and the drawn ray leaves
+/// them out (`PathSettings::smoothLightHits`). Where the material's rays are
+/// weighed against next event estimation only: not through media.
+bool smoothHitsOn() {
+    return !kVolumes && path.smoothHits != 0u && path.mis != 0 && lightCount <= kMisLightLimit;
+}
+
+/// LIGHT THROUGH A SOLID GLASS, COUNTED ONCE (`PathSettings::solidGlassOnce`).
+/// Glass shadows let next event estimation reach a light straight through a
+/// solid, tinted; the material's rays reach the same light bent, by another
+/// way, and were weighed against a density next event estimation has for
+/// the direction they left by -- which, the way being bent, is not the
+/// light's: their weight came out one, and the light through a glass knight
+/// was counted twice, once straight and once as the caustic its faces
+/// focus, that second time by the rare ray that found an 8 cm lamp through
+/// two refractions. Each path is now counted by one estimator (MuTracer's
+/// partition, docs/technical/caustics.md): a light whose shadow ray passed
+/// a solid's face is next event estimation's at a weight of one, and a light
+/// the material's rays meet after leaving a vertex by a lobe that is not a
+/// delta and then only through, in and off solid glass -- crossing it at
+/// least once -- adds nothing. What the eye sees through a glass from the
+/// camera is not touched; a thin wall, which bends nothing, keeps the weight
+/// it had (glassCarriesWeight). Off with glass shadows, and in media.
+bool glassOnceOn() {
+    return !kVolumes && path.glassOnce != 0u && path.glassShadows != 0u;
+}
+
+/// Whether a vertex is solid glass whose faces a shadow ray passes.
+bool solidGlassAt(__constref Shaded sh) {
+    return sh.valid && (sh.rowFlags & kMaterialGlassShadow) != 0u && (sh.rowFlags & kMaterialThinGlass) == 0u;
+}
+
 /// `wi`, headed through a surface whose outside `n` faces, bent into a
 /// medium of index `ior` (Snell's law; going in, it never reflects whole).
 float3 refractInto(float3 wi, float3 n, float ior) {
@@ -2607,6 +2657,7 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
     // channel at a time: lerp(full shadow, none, through).
     float3 tint = float3(1.0);
     if ((light.flags & kLightShadow) != 0) {
+        gShadowSolid = false;
         float3 through = pathShadow(sh.inputs.positionWorld, leavingNormal(sh, sided), ls.wi, ls.distance,
                                     light.shadowCategory, mask);
         if (kSplatShadows && any(through > float3(0.0))) {
@@ -2640,7 +2691,7 @@ float3 gatherLight(__constref Shaded sh, uint2 pixel, uint sample, uint bounce, 
     // (pdfGoingOn): out of bounces of the kind a lobe would take, its share
     // reaches no light and weighs nothing.
     float weight = 1.0;
-    if (!ls.delta && misWeighs(light)) {
+    if (!ls.delta && misWeighs(light) && !(gShadowSolid && glassOnceOn())) {
         const float other = pdfGoingOn(sh, ls.wi, bounce - crossed, crossed, taken);
         if (other > 0.0) {
             weight = density * density / (density * density + other * other);
@@ -3000,6 +3051,12 @@ R"(
         uint   previousLo = 0;        // and its categories, for a light's link
         uint   previousHi = 0;
         uint   glassLayers = 0;
+        // Since the last vertex left by a lobe that is not a delta: only
+        // delta vertices of solid glass (solidChain), at least one of them
+        // crossed (solidCrossed). Both: the lights met are next event
+        // estimation's (glassOnceOn). Never from the camera's first vertex.
+        bool   solidChain = false;
+        bool   solidCrossed = false;
         const uint steps = 2 * (path.bounces + kFreeCrossings) + 3;
         uint stepsTaken = 0;   // what the path cost, for a bake that shares its paths out
         // KEPT (kKept). `resumed`: this thread takes a kept path up at the
@@ -3022,6 +3079,8 @@ R"(
             glassLayers = (w2 >> 24u) & 0xFu;
             previousBroad = (w2 & 0x10000000u) != 0u;
             previousWeighs = (w2 & 0x20000000u) != 0u;
+            solidChain = (w2 & 0x40000000u) != 0u;
+            solidCrossed = (w2 & 0x80000000u) != 0u;
             throughput = keptGet3(keptAt + 4u);
             carried = keptGet3(keptAt + 7u);
             opacity = asfloat(moments[keptAt + 10u]);
@@ -3349,7 +3408,7 @@ R"(                    }
                                     continue;
                                 }
                                 const LightHit lh = lightHitImaged(light, o, d);
-                                if (lh.valid) {
+                                if (lh.valid && !(solidChain && solidCrossed && glassOnceOn() && misWeighs(light))) {
                                     // A bounce's ray that went on through is
                                     // still the draw of the vertex before
                                     // it, whose next event estimation reached
@@ -3538,6 +3597,120 @@ R"(
             // directions leave one gaussian in the sun and its neighbour
             // beside it. Uniform over the hemisphere with density 1/2pi, and
             // what the estimator wants is cos/pi, so the weight is 2 cos.
+            //
+            // A SMOOTH VERTEX'S LIGHTS, COUNTED WHOLE (smoothHitsOn). Each
+            // direction a delta lobe of `cur` can leave by -- a mirror, a
+            // glass's reflection and its refraction, a thin wall's straight
+            // way through -- is followed here as far as its first surface, and
+            // every light but a dome it meets before that surface is added
+            // at the weight the lobe gives that direction times the chance of
+            // drawing it: what the drawn ray below adds of those lights on
+            // average, which it then leaves out. Drawn, a lamp seen in a glass
+            // was a reflection taken four times in a hundred at twenty-five
+            // times its weight; whole, it is the reflection's own value every
+            // path. The way a direction goes on is the drawn ray's, test for
+            // test (the bounce limits, the triangle's side, where it leaves
+            // from), so the two count the same paths; roulette is left out,
+            // whose survivors are weighed to the same mean. A dome stays the
+            // drawn ray's: any escape meets it, so counting it here would
+            // trace every delta direction twice, and it is not what a glass
+            // shows as a spark.
+            if (!transferMode && smoothHitsOn()) {
+                const bool sidedHere = triangleSided(cur);
+                for (uint k = 0; k < cur.stack.count; ++k) {
+                    const Lobe lobe = cur.stack.lobes[k];
+                    if (lobe.kind != kLobeDielectric && lobe.kind != kLobeConductor && lobe.kind != kLobeSchlick) {
+                        continue;
+                    }
+                    for (uint branch = 0; branch < 2u; ++branch) {
+                        if (branch == 1u && lobe.kind == kLobeConductor) {
+                            continue;
+                        }
+                        // Reflect at u.z = 0 and pass at its top: the lobe's
+                        // own choice, made each way in turn.
+                        const LobeSample ls = lobeSample(lobe, cur.toEye,
+                                                         float3(0.5, 0.5, branch == 0u ? 0.0 : 0.99999994));
+                        if (!ls.valid || !ls.delta || !(ls.pdf > 0.0)) {
+                            continue;
+                        }
+                        const bool reflects = dot(lobe.normal, ls.wi) * dot(lobe.normal, cur.toEye) > 0.0;
+                        if (reflects != (branch == 0u)) {
+                            continue;   // the other branch's, which it was forced into
+                        }
+                        const float3 wd = ls.wi;
+                        const float3 along = throughput * lobe.weight * ls.weight * ls.pdf;
+                        if (!any(along > float3(0.0))) {
+                            continue;
+                        }
+                        const bool throughHere = throughGlass(cur, wd);
+                        if (!pathGoesOn(bounce - crossed, crossed, cur, wd)) {
+                            continue;
+                        }
+                        const uint kindHere = bounceKindOf(lobe, dot(cur.inputs.normalWorld, wd) < 0.0);
+                        if (kPathLimits && taken[kindHere] >= bounceLimit(kindHere)) {
+                            continue;
+                        }
+                        if (!throughHere && underTriangle(cur, sidedHere, wd)) {
+                            continue;
+                        }
+                        const float3 ph = cur.inputs.positionWorld;
+                        const bool crossingHere = throughHere || entersGlass(cur, wd);
+                        const float marginHere = crossingHere
+                                                     ? rayMargin(max(length(ph), length(ph - cur.inputs.viewPosition)))
+                                                     : path.leave * max(1.0, length(ph));
+                        float3 oh;
+                        if (crossingHere) {
+                            oh = leaveSurface(ph, cur.geometricNormal, wd, marginHere);
+                        } else {
+                            const float3 clear = leavingNormal(cur, sidedHere);
+                            oh = ph + ((dot(clear, wd) < 0.0 ? -clear : clear) + wd) * marginHere;
+                        }
+                        // Lights first, the ray only if one lies that way.
+                        bool lit = false;
+                        for (uint j = 0; j < lightCount && !lit; ++j) {
+                            const LightRecord light = lightFor(j, tid, sample);
+                            const LightHit lh = lightHitImaged(light, ph, wd);
+                            lit = misWeighs(light) && light.kind != kLightDome && lh.valid;
+                        }
+                        if (!lit) {
+                            continue;
+                        }
+                        const PathHit hitHere = traceNearestFrom(oh, wd, marginHere, mask, !crossingHere);
+                        const bool escapedHere = hitHere.seen.x == 0;
+                        const float reachedHere = hitHere.t + dot(oh - ph, wd);
+                        const bool carriedHere = previousWeighs && glassLayers < kGlassLayers && glassCarriesWeight(cur, wd);
+                        const bool ownedHere = glassOnceOn() && solidChain && solidGlassAt(cur) &&
+                                               (solidCrossed || crossingHere);
+                        for (uint j = 0; j < lightCount; ++j) {
+                            const LightRecord light = lightFor(j, tid, sample);
+                            if (!misWeighs(light) ||
+                                !lightLinked(light.lightCategory, carriedHere ? previousLo : cur.categoriesLo,
+                                             carriedHere ? previousHi : cur.categoriesHi)) {
+                                continue;
+                            }
+                            if (light.kind == kLightDome || ownedHere) {
+                                continue;
+                            }
+                            const LightHit lh = lightHitImaged(light, ph, wd);
+                            const bool infiniteHere = lh.t >= 1.0e29;
+                            if (!lh.valid || (!escapedHere && (infiniteHere || lh.t >= reachedHere))) {
+                                continue;
+                            }
+                            float weight = 1.0;
+                            if (carriedHere) {
+                                const float other = lightChoiceProbability(j, previousFrom, previousNormal) *
+                                                    lightPdfImaged(light, previousFrom, previousNormal, wd);
+                                weight = misMaterial(previousPdf, previousGoingOn, other);
+                            }
+                            const float3 reachedLight = along * lh.radiance * weight;
+                            carried += reachedLight;
+                            if (kLightGroups) {
+                                addGroup(groups, light.group, reachedLight * opacity);
+                            }
+                        }
+                    }
+                }
+            }
             LobeSample ms;
             if (transferMode && bounce == 0 && sample == 0) {
                 // Sixty-four rays, one a cell centre, each asking only whether
@@ -3756,6 +3929,16 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
             // direction meets before the surface it found (or, escaping, a
             // dome's or a distant light's), weighed against the density next
             // event estimation would have drawn it with.
+            bool chainNext = solidChain;
+            bool crossedNext = solidCrossed;
+            if (!ms.delta) {
+                chainNext = true;
+                crossedNext = false;
+            } else if (chainNext) {
+                chainNext = solidGlassAt(cur);
+                crossedNext = crossedNext || (chainNext && crossing);
+            }
+            const bool owned = ms.delta && chainNext && crossedNext && glassOnceOn();
             if (path.mis != 0 && !kVolumes && !transferMode && lightCount <= kMisLightLimit) {
                 const bool escaped = hit.seen.x == 0;
                 const float reached = hit.t + dot(o - p, d);
@@ -3772,6 +3955,11 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
                     // dropped every dome here: 1e30 is not less than 1e30.)
                     const bool infinite = lh.t >= 1.0e29;
                     if (!lh.valid || (infinite && !escaped) || (!infinite && !escaped && lh.t >= reached)) {
+                        continue;
+                    }
+                    // Counted whole before the draw (smoothHitsOn), or next
+                    // event estimation's through the solid (glassOnceOn).
+                    if ((ms.delta && light.kind != kLightDome && smoothHitsOn()) || owned) {
                         continue;
                     }
                     float weight = 1.0;
@@ -3798,6 +3986,8 @@ const char* kBodyRest = R"(                const float3 np = cur.inputs.normalWo
             foundAlong = d;
             foundByRay = true;
             tHit = hit.seen.x == 0 ? 1.0e30 : hit.t;
+            solidChain = chainNext;
+            solidCrossed = crossedNext;
             if (glassCarried) {
                 ++glassLayers;   // the draw, its density and where it was made stand
             } else {
@@ -3835,7 +4025,8 @@ R"(            // deep before the ray is out again, and at the default of one
             moments[e + 1u] = sample | (keptStep << 16u);
             moments[e + 2u] = (bounce & 0xFFu) | ((crossed & 0xFFu) << 8u) | ((passed & 0xFFu) << 16u) |
                               ((glassLayers & 0xFu) << 24u) | (previousBroad ? 0x10000000u : 0u) |
-                              (previousWeighs ? 0x20000000u : 0u);
+                              (previousWeighs ? 0x20000000u : 0u) | (solidChain ? 0x40000000u : 0u) |
+                              (solidCrossed ? 0x80000000u : 0u);
             moments[e + 3u] = keptHead;
             keptPut3(e + 4u, throughput);
             keptPut3(e + 7u, carried);
@@ -4773,6 +4964,12 @@ Result<void> PathTracer::trace(gpu::CommandBatch& batch, const VisibilityTargets
         cursor["path"]["mis"].setData(uint32_t{settings.mis ? 1u : 0u});
         cursor["path"]["shadowCutouts"].setData(uint32_t{frame.cutouts ? 1u : 0u});
         cursor["path"]["glassShadows"].setData(uint32_t{settings.glassShadows && frame.glass ? 1u : 0u});
+        // ATHENEA_SMOOTH_HITS=0 draws them as before: a comparison's other half.
+        const bool smoothHits = settings.smoothLightHits && bake == nullptr && platform::env("ATHENEA_SMOOTH_HITS") != "0";
+        cursor["path"]["smoothHits"].setData(uint32_t{smoothHits ? 1u : 0u});
+        // ATHENEA_SOLID_GLASS_ONCE=0: the light through a solid glass counted by both strategies, as before.
+        const bool glassOnce = settings.solidGlassOnce && platform::env("ATHENEA_SOLID_GLASS_ONCE") != "0";
+        cursor["path"]["glassOnce"].setData(uint32_t{glassOnce ? 1u : 0u});
         cursor["path"]["leave"].setData(settings.rayMargin);
         cursor["path"]["bakeSplit"].setData(uint32_t{bake != nullptr && bake->split ? 1u : 0u});
         cursor["path"]["bakeMaterial"].setData(uint32_t{bake != nullptr && bake->transfer && bake->material ? 1u : 0u});
