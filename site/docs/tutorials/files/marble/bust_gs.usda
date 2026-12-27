@@ -1,0 +1,43 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = """Copyright (c) 2026 jesus luque.
+    The marble bust (Poly Haven marble_bust_01, CC0) as gaussians, scattering baked in, under autoshop_01 (Poly Haven, CC0)."""
+)
+
+def Xform "World"
+{
+    def "Bust" (
+        prepend references = @bust.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def Camera "Cam"
+    {
+        float focalLength = 50.0
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float2 clippingRange = (0.01, 30.0)
+        matrix4d xformOp:transform = ( (0.837435, 0, -0.546537, 0), (-0.0716431, 0.991371, -0.109776, 0), (0.541821, 0.131086, 0.830209, 0), (0.62, 0.42, 0.95, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Camera "CamBack"
+    {
+        float focalLength = 50.0
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float2 clippingRange = (0.01, 30.0)
+        matrix4d xformOp:transform = ( (-0.861934, 0, 0.50702, 0), (0.0409964, 0.996726, 0.0696939, 0), (-0.50536, 0.0808576, -0.859112, 0), (-0.5, 0.35, -0.85, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1.0
+        asset inputs:texture:file = @autoshop_01_4k.hdr@
+    }
+}
