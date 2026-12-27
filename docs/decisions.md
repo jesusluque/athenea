@@ -34210,7 +34210,16 @@ matching the scene's, `refin`, `neural`, `gone`, `discover` and `held` pass.
 
 **Not done.**
 - A still frame still makes 4 350 gaussians and 721 of its pixels stay seen through: the cube's faces are
-  still not clean and a faint band is left on the floor. Which gaussians those are is not found.
+  still not clean and a faint band is left on the floor. What is known of it: it is the repaint's (six
+  still views with `--repaint 0` make 73 gaussians a frame and flag none again; `--refine` changes
+  nothing); the pixels flagged again are the same number after every round (2 900 to 3 000 of them), and
+  lie along the joints between the rows of the floor's squares, over the cube's faces and round the two
+  balls; the pixels seen through are the rims of the cube and of the ball that rolled. Tried and without
+  effect on those numbers, so not kept: taking a gaussian behind the frame's surface where the colour
+  changed (faces a turning cube left inside itself); the pixel's test as a share of the brightest
+  channel; only the scene's pixel outside the frame's nine. The gaussians taken at a flagged pixel are
+  made again by the same frame and flagged again: which of the two tests flags them, and why what is
+  made does not hold, is the next thing to find.
 - The probes' tiles are still by means: a narrow change inside what the scene holds is seen only by a
   frame that traces it.
 - No test of either rule alone; the stage that moves is what shows them.
