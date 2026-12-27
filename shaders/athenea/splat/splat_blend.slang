@@ -267,6 +267,18 @@ void blendPixel(uint3 tid, uint3 groupThread, uint3 group, bool composite, bool 
     float lampTransmittance = 1.0;
     float depthSum = 0.0;
     float depthAt = -1.0;
+    // ONE SURFACE'S GAUSSIANS, BY HOW NEAR AND NOT BY THEIR ORDER (params.surfaceNearest over 0;
+    // RenderSettings::surfaceNearest says why). A run is the gaussians that follow one another within 5 %
+    // of the first one's depth: what it covers is what the blend took from the transmittance over it, and
+    // its colour the members' weighed by opacity and by how near their centres are to the pixel, the
+    // nearest so far at one (the sums are scaled down when a nearer one comes, so no weight underflows
+    // however far the centres are).
+    const bool nearest = params.surfaceNearest > 0.0;
+    float runFrom = 1.0;       // the transmittance the run began with
+    float runWeight = 0.0;
+    float3 runColour = float3(0.0);
+    float runZ = 0.0;
+    float runLeast = 0.0;      // the least squared distance of a centre so far
     // What ends the walk from behind: the raster under-layer, or the first
     // opaque disc. Either is a linear colour composited under the splats'
     // contribution, which is linear too -- the same arithmetic whichever route drew
@@ -517,7 +529,31 @@ void blendPixel(uint3 tid, uint3 groupThread, uint3 group, bool composite, bool 
                 }
                 shade = max(shade + sky, float3(0.0));
             }
-            rgb += weight * shade;
+            if (nearest) {
+                if (!(runWeight > 0.0 && abs(screen.z - runZ) <= 0.05 * runZ)) {
+                    if (runWeight > 0.0) {
+                        rgb += (runFrom - transmittance) * runColour / runWeight;
+                    }
+                    runFrom = transmittance;
+                    runWeight = 0.0;
+                    runColour = float3(0.0);
+                    runZ = screen.z;
+                }
+                const float far = dot(d, d);
+                if (!(runWeight > 0.0)) {
+                    runLeast = far;
+                } else if (far < runLeast) {
+                    const float less = exp(-params.surfaceNearest * (runLeast - far));
+                    runWeight *= less;
+                    runColour *= less;
+                    runLeast = far;
+                }
+                const float mine = alpha * exp(-params.surfaceNearest * (far - runLeast));
+                runWeight += mine;
+                runColour += mine * shade;
+            } else {
+                rgb += weight * shade;
+            }
             depthSum += weight * screen.z;
             transmittance *= 1.0 - alpha * share;
             if (depthAt < 0.0 && 1.0 - transmittance >= params.depthThreshold) {
@@ -532,6 +568,9 @@ void blendPixel(uint3 tid, uint3 groupThread, uint3 group, bool composite, bool 
     }
     if (!inside) {
         return;
+    }
+    if (nearest && runWeight > 0.0) {
+        rgb += (runFrom - transmittance) * runColour / runWeight;
     }
     if (!opaqueHit && underHit) {
         opaqueHit = true;

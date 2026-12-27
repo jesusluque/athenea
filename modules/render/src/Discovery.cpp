@@ -53,6 +53,12 @@ Result<Discovery> Discovery::create(gpu::ShaderLibrary& library) {
         auto through = gpu::ComputeKernel::create(library, "athenea/neural/scene_frame", "frameSeenThrough");
         if (!through) return std::move(through).error();
         d.frameThrough_ = std::move(*through);
+        auto heldOf = gpu::ComputeKernel::create(library, "athenea/neural/scene_frame", "frameHeld");
+        if (!heldOf) return std::move(heldOf).error();
+        d.frameHeld_ = std::move(*heldOf);
+        auto probes = gpu::ComputeKernel::create(library, "athenea/neural/scene_frame", "frameProbes");
+        if (!probes) return std::move(probes).error();
+        d.frameProbes_ = std::move(*probes);
         auto renderValid = gpu::ComputeKernel::create(library, "athenea/neural/scene_render", "renderValid");
         if (!renderValid) return std::move(renderValid).error();
         d.renderValid_ = std::move(*renderValid);
@@ -724,6 +730,85 @@ Result<gpu::Buffer> Discovery::seenThrough(const gpu::Buffer& colour, const gpu:
     return *mask;
 }
 
+Result<gpu::Buffer> Discovery::heldForPaths(const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
+                                            const gpu::Buffer& knownFirst, const gpu::Buffer& knownSize, uint32_t width,
+                                            uint32_t height, float tolerance, float refine,
+                                            const Projection& projection, float spread, uint32_t probe,
+                                            uint32_t probeAt) {
+    gpu::Device& device = library_->device();
+    gpu::BufferDesc desc;
+    desc.bytes = std::max<uint64_t>(uint64_t{width} * height, 1) * 16;
+    desc.elementBytes = 16;
+    desc.label = "frame.held";
+    auto held = gpu::Buffer::create(device, desc);
+    if (!held) return std::move(held).error();
+    gpu::CommandBatch batch(device);
+    frameHeld_->dispatch(batch, {width, height, 1}, [&](rhi::ShaderCursor cursor) {
+        cursor["colour"].setBinding(knownColour.rhi());
+        cursor["depth"].setBinding(knownFirst.rhi());
+        cursor["knownColour"].setBinding(knownColour.rhi());
+        cursor["knownDepth"].setBinding(knownDepth.rhi());
+        cursor["knownSize"].setBinding(knownSize.rhi());
+        cursor["valid"].setBinding(spareWords_.rhi());
+        cursor["validRead"].setBinding(spareWords_.rhi());
+        cursor["dest"].setBinding(spareWords_.rhi());
+        cursor["records"].setBinding(held->rhi());
+        cursor["counters"].setBinding(counters_.rhi());
+        cursor["seenThrough"].setBinding(spareFloats_.rhi());
+        rhi::ShaderCursor p = cursor["params"];
+        p["width"].setData(width);
+        p["height"].setData(height);
+        p["tolerance"].setData(tolerance);
+        p["hasKnown"].setData(uint32_t{1});
+        p["refine"].setData(refine);
+        p["spread"].setData(spread);
+        p["focalX"].setData(static_cast<float>(projection.focalX));
+        p["probe"].setData(probe);
+        p["probeAt"].setData(probeAt);
+    });
+    ATHENEA_TRY(batch.submit(true));
+    return *held;
+}
+
+Result<uint32_t> Discovery::probed(const gpu::Buffer& frameColour, const gpu::Buffer& frameDepth,
+                                   const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
+                                   const gpu::Buffer& held, uint32_t width, uint32_t height, float tolerance,
+                                   float repaint, uint32_t probe, uint32_t probeAt) {
+    gpu::Device& device = library_->device();
+    gpu::CommandBatch batch(device);
+    clear_.dispatch(batch, {4, 1, 1}, [&](rhi::ShaderCursor cursor) {
+        bind(cursor);
+        cursor["cleared"].setBinding(counters_.rhi());
+        cursor["counters"].setBinding(spareWords_.rhi());
+        cursor["params"]["count"].setData(uint32_t{4});
+    });
+    frameProbes_->dispatch(batch, {width, height, 1}, [&](rhi::ShaderCursor cursor) {
+        cursor["colour"].setBinding(frameColour.rhi());
+        cursor["depth"].setBinding(frameDepth.rhi());
+        cursor["knownColour"].setBinding(knownColour.rhi());
+        cursor["knownDepth"].setBinding(knownDepth.rhi());
+        cursor["knownSize"].setBinding(knownColour.rhi());
+        cursor["valid"].setBinding(spareWords_.rhi());
+        cursor["validRead"].setBinding(spareWords_.rhi());
+        cursor["dest"].setBinding(spareWords_.rhi());
+        cursor["records"].setBinding(held.rhi());
+        cursor["counters"].setBinding(counters_.rhi());
+        cursor["seenThrough"].setBinding(spareFloats_.rhi());
+        rhi::ShaderCursor p = cursor["params"];
+        p["width"].setData(width);
+        p["height"].setData(height);
+        p["tolerance"].setData(tolerance);
+        p["hasKnown"].setData(uint32_t{1});
+        p["repaint"].setData(repaint);
+        p["probe"].setData(probe);
+        p["probeAt"].setData(probeAt);
+    });
+    ATHENEA_TRY(batch.submit(true));
+    uint32_t again = 0;
+    ATHENEA_TRY(counters_.read(device, 0, sizeof(again), &again));
+    return again;
+}
+
 Result<gpu::Buffer> Discovery::relight(scene::GpuSplats& cloud, const gpu::Buffer& frameColour,
                                        const gpu::Buffer& frameDepth, uint32_t width, uint32_t height,
                                        const Projection& projection, float nearness, uint32_t& taken,
@@ -1002,17 +1087,26 @@ Result<uint32_t> Discovery::markGone(const gpu::Buffer& lifted, uint32_t base, g
                                      uint32_t stamp, float threshold, const scene::GpuSplats* cloud,
                                      const Projection* projection, float coarse, float most, const gpu::Buffer* mask,
                                      uint32_t maskWidth, uint32_t maskHeight, const gpu::Buffer* frameDepth,
-                                     float nearness, bool refining, const gpu::Buffer* frameColour, float repaint) {
+                                     float nearness, bool refining, const gpu::Buffer* frameColour, float repaint,
+                                     gpu::CommandBatch* into, const gpu::Buffer* counts, uint32_t slot) {
     gpu::Device& device = library_->device();
-    gpu::CommandBatch batch(device);
-    clear_.dispatch(batch, {4, 1, 1}, [&](rhi::ShaderCursor cursor) {
-        bind(cursor);
-        cursor["cleared"].setBinding(counters_.rhi());
-        cursor["counters"].setBinding(spareWords_.rhi());
-        cursor["params"]["count"].setData(uint32_t{4});
-    });
+    const bool together = into != nullptr && counts != nullptr;
+    gpu::CommandBatch own(device);
+    gpu::CommandBatch& batch = together ? *into : own;
+    if (!together) {
+        clear_.dispatch(batch, {4, 1, 1}, [&](rhi::ShaderCursor cursor) {
+            bind(cursor);
+            cursor["cleared"].setBinding(counters_.rhi());
+            cursor["counters"].setBinding(spareWords_.rhi());
+            cursor["params"]["count"].setData(uint32_t{4});
+        });
+    }
     gone_.dispatch(batch, {count, 1, 1}, [&](rhi::ShaderCursor cursor) {
         bind(cursor);
+        if (together) {
+            cursor["counters"].setBinding(counts->rhi());
+            cursor["params"]["slot"].setData(slot);
+        }
         cursor["lifted"].setBinding(lifted.rhi());
         cursor["seen"].setBinding(gone.rhi());
         cursor["params"]["count"].setData(count);
@@ -1061,10 +1155,22 @@ Result<uint32_t> Discovery::markGone(const gpu::Buffer& lifted, uint32_t base, g
         cursor["params"]["threshold"].setData(static_cast<uint32_t>(std::max(threshold, 0.0F) * 1024.0F + 0.5F));
         cursor["params"]["most"].setData(most);
     });
+    if (together) {
+        return 0u;   // the caller's batch carries it, and its counts say how many
+    }
     ATHENEA_TRY(batch.submit(true));
     std::array<uint32_t, 4> read{};
     ATHENEA_TRY(counters_.read(device, 0, sizeof(read), read.data()));
     return read[0];
+}
+
+Result<gpu::Buffer> Discovery::zeroWords(uint32_t count) {
+    const std::vector<uint32_t> zeros(std::max<uint32_t>(count, 4), 0);
+    gpu::BufferDesc desc;
+    desc.bytes = zeros.size() * sizeof(uint32_t);
+    desc.elementBytes = sizeof(uint32_t);
+    desc.label = "discover.counts";
+    return gpu::Buffer::create(library_->device(), desc, zeros.data());
 }
 
 Result<scene::GpuSplats> Discovery::without(const scene::GpuSplats& cloud, const gpu::Buffer& gone, uint32_t upTo) {

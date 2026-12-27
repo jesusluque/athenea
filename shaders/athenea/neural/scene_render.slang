@@ -182,8 +182,12 @@ bool coarser(uint at, float z) {
     if (!(params.refine > 0.0)) {
         return false;
     }
+    // HOW FINE, NOT HOW WIDE. The mean of the widths a pixel is made of stays high under one coarse gaussian
+    // left beneath the finer ones a look laid over it -- a tenth of a view was made again each time it was
+    // shot, and found as coarse the time after. The mean of one over the width is what the pixel shows:
+    // mostly fine is fine, whatever lies under.
     const float4 held = knownSize[at];
-    const float has = held.r / max(held.a, 1.0e-3);
+    const float has = held.b > 0.0 ? sqrt(held.a / held.b) : 0.0;
     return has > params.refine * discAt(z);
 }
 
@@ -209,7 +213,23 @@ bool holds(uint at, float z, bool pane) {
     // scene's depth where it is opaque past any fringe says what is behind.
     if (!pane && params.hasLast != 0) {
         const float behind = knownLast[at];
-        return behind > 0.0 && abs(behind - z) <= params.tolerance * z;
+        if (behind > 0.0 && abs(behind - z) <= params.tolerance * z) {
+            return true;
+        }
+    }
+    // BEHIND WHAT THE SCENE HAS IN FRONT, OPAQUE, NOTHING IS MADE. A disc overhangs its edge -- by a cell, or
+    // by many where it lies long on a floor seen aslant -- and the frame sees the wall behind where the scene
+    // shows the disc. A gaussian made there is behind the disc from this look, which is the only look that
+    // asks for it: the pass that comes again cannot see it was made and makes it again, and a scene shot over
+    // the same views grew by one in a hundred each time, of gaussians no look shows. What stands in front
+    // was asked about before this (what a frame sees past is gone, discoverGone) and stood; the look that
+    // sees the wall clear of it makes the wall. A wall held in a cell beside was tried first: it reached a
+    // cell, and three cells no further (Sponza's second pass 25 567 for 26 351, and 12 439 by this).
+    // A SHEET LIKEWISE, and most of what this holds in Sponza is sheets: where the scene begins is the
+    // faintest fringe of whatever stands before the sheet, and a sheet made again at every pass is another
+    // layer of something thin of opacity, each one darkening what it shows.
+    if (there && has < z) {
+        return true;
     }
     return false;
 }

@@ -55,6 +55,7 @@ inline void setFrame(rhi::ShaderCursor cursor, const FrameCommon& f) {
     p["displayBlend"].setData(uint32_t{f.settings->displayBlend ? 1u : 0u});
     p["depthMode"].setData(uint32_t{f.settings->depth == RenderSettings::Depth::Mean ? 0u : 1u});
     p["depthThreshold"].setData(f.settings->depthThreshold);
+    p["surfaceNearest"].setData(f.settings->surfaceNearest);
     p["bgR"].setData(f.settings->background[0]);
     p["bgG"].setData(f.settings->background[1]);
     p["bgB"].setData(f.settings->background[2]);

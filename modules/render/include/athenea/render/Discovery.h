@@ -225,6 +225,30 @@ public:
     /// `only` 1 keeps the mask to what says the world changed (seen past,
     /// nothing where something was, repainted) and 2 to what says only that
     /// the frame is finer than what holds the surface.
+    /// WHAT THE SCENE HOLDS OF A VIEW, BEFORE A PATH IS TRACED: a float4 a
+    /// pixel, the scene's colour and in its w the depth it holds a surface
+    /// at -- 0 where a path has to say (the scene does not cover the pixel or
+    /// the one beside it, begins before its surface, or holds it more than
+    /// `refine` times as coarse as a look would make it). What technique::
+    /// PathSettings::held takes. `knownFirst` is the scene's depth where it
+    /// begins, `knownSize` the scene drawn by its sizes (sizes()).
+    [[nodiscard]] Result<gpu::Buffer> heldForPaths(const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
+                                                   const gpu::Buffer& knownFirst, const gpu::Buffer& knownSize,
+                                                   uint32_t width, uint32_t height, float tolerance, float refine,
+                                                   const Projection& projection, float spread, uint32_t probe = 0,
+                                                   uint32_t probeAt = 0);
+    /// WHERE THE LIGHT IS NO LONGER THE SCENE'S. `held` is heldForPaths'
+    /// picture made with `probe` over 0 -- one pixel in `probe` each way left
+    /// to the paths, a different one each `probeAt` -- and the frame has been
+    /// traced with it. A tile of four probes each way whose probes' mean
+    /// colour is off the scene's at the same pixels by more than `repaint`
+    /// of the brighter is given back to the paths, with the eight tiles
+    /// around it: `held` loses its depth there, in place. Everywhere else a
+    /// probe becomes a held pixel. Returns the pixels given back.
+    [[nodiscard]] Result<uint32_t> probed(const gpu::Buffer& frameColour, const gpu::Buffer& frameDepth,
+                                          const gpu::Buffer& knownColour, const gpu::Buffer& knownDepth,
+                                          const gpu::Buffer& held, uint32_t width, uint32_t height,
+                                          float tolerance, float repaint, uint32_t probe, uint32_t probeAt);
     [[nodiscard]] Result<gpu::Buffer> seenThrough(const gpu::Buffer& colour, const gpu::Buffer& depth, uint32_t width,
                                                   uint32_t height, const gpu::Buffer& knownColour,
                                                   const gpu::Buffer& knownDepth, float tolerance, uint32_t& pixels,
@@ -323,7 +347,13 @@ public:
                                             uint32_t maskWidth = 0, uint32_t maskHeight = 0,
                                             const gpu::Buffer* frameDepth = nullptr, float nearness = 0.02F,
                                             bool refining = false, const gpu::Buffer* frameColour = nullptr,
-                                            float repaint = 0.0F);
+                                            float repaint = 0.0F, gpu::CommandBatch* into = nullptr,
+                                            const gpu::Buffer* counts = nullptr, uint32_t slot = 0);
+    /// Words at zero for markGone's `counts`: with `into` and `counts` given a
+    /// piece is not waited for -- its kernel goes into the caller's batch and
+    /// counts what it stamps at `slot` of `counts`, so the pieces a look
+    /// judges are one wait and not one each. markGone then returns 0.
+    [[nodiscard]] Result<gpu::Buffer> zeroWords(uint32_t count);
 
     /// THE PIECE CUT FOR A VIEW (scene_discover.slang's discoverCut): the same
     /// cloud with no opacity on the gaussians that are not the ones to draw --
@@ -427,6 +457,7 @@ private:
     uint32_t            cachePlanes_ = 0;
     gpu::Buffer         ownFrame_;   ///< framePlane's result, kept between calls
     gpu::ComputeKernel  clear_, mark_, count_, mask_, gone_, sizes_, frameValid_, framePack_, frameThrough_;
+    std::optional<gpu::ComputeKernel> frameHeld_, frameProbes_;
     gpu::ComputeKernel  mattePrims_, matteGather_, matteOf_, matteIndex_, matteWords_;
     gpu::ComputeKernel  renderValid_, renderPack_, renderSpare_, cut_, cutFlags_, gather_, cutSpans_, exportFlat_, levelFlags_, levelGather_;
     std::optional<gpu::PrefixSum> prefix_;

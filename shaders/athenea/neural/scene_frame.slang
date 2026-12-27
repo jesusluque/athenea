@@ -45,6 +45,11 @@ struct FrameParams {
     /// the surface is closed from the look's own eye however it is turned from it. 0: a round disc at
     /// most 1.41 pixels wide, which leaves a surface seen at a grazing angle open between its rows.
     float fall;
+    /// frameHeld, frameProbes: one pixel in `probe` each way is a probe -- path traced though the scene
+    /// holds it, to say whether the light there is still the scene's. Which one, `probeAt`: a frame each,
+    /// so every pixel has its turn. 0: none.
+    uint probe;
+    uint probeAt;
 };
 
 StructuredBuffer<float4>   colour;       // the frame: linear light, premultiplied
@@ -106,7 +111,45 @@ bool repainted(uint at) {
     was /= max(cover, 1.0e-3);   // the scene's colour where it covers
     now /= taken;
     const float3 off = abs(now - was) / (max(now, was) + 0.02);
-    return max(off.x, max(off.y, off.z)) > params.repaint;
+    if (max(off.x, max(off.y, off.z)) > params.repaint) {
+        return true;
+    }
+    // AND BY THE PIXEL, AGAINST WHAT IS ROUND IT. The means do not see what is narrower than they are: the
+    // foot of a ball that rolled on left a red line a pixel wide along the floor, and a cube that turned
+    // kept the squares of every face it had shown, laid over each other -- five pixels of either have the
+    // floor's mean, or a chequer's. A pixel of the frame is asked against the range of the scene's nine
+    // round it, and the scene's against the frame's nine: an edge a pixel to one side is inside both
+    // ranges, which is what a pixel against a pixel got wrong, and a line that is in one and not in the
+    // other is outside one.
+    float3 lowWas = float3(1.0e30);
+    float3 highWas = float3(-1.0e30);
+    float3 lowNow = float3(1.0e30);
+    float3 highNow = float3(-1.0e30);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int x = clamp(x0 + dx, 0, int(params.width) - 1);
+            const int y = clamp(y0 + dy, 0, int(params.height) - 1);
+            const uint p = uint(y) * params.width + uint(x);
+            const float4 held = knownColour[p];
+            if (held.a > 0.5) {
+                const float3 there = held.rgb / held.a;
+                lowWas = min(lowWas, there);
+                highWas = max(highWas, there);
+            }
+            lowNow = min(lowNow, colour[p].rgb);
+            highNow = max(highNow, colour[p].rgb);
+        }
+    }
+    const float4 mine = knownColour[at];
+    if (!(mine.a > 0.5)) {
+        return false;
+    }
+    const float3 scene = mine.rgb / mine.a;
+    const float3 frame = colour[at].rgb;
+    const float3 frameOut = max(max(lowWas - frame, frame - highWas), float3(0.0)) / (max(frame, highWas) + 0.02);
+    const float3 sceneOut = max(max(lowNow - scene, scene - highNow), float3(0.0)) / (max(scene, highNow) + 0.02);
+    const float3 out3 = max(frameOut, sceneOut);
+    return max(out3.x, max(out3.y, out3.z)) > params.repaint;
 }
 
 /// Whether what the scene has at a pixel is coarser than this frame would make it.
@@ -114,8 +157,12 @@ bool coarser(uint at, float z) {
     if (!(params.refine > 0.0)) {
         return false;
     }
+    // HOW FINE, NOT HOW WIDE. The mean of the widths a pixel is made of stays high under one coarse gaussian
+    // left beneath the finer ones a look laid over it -- a tenth of a view was made again each time it was
+    // shot, and found as coarse the time after. The mean of one over the width is what the pixel shows:
+    // mostly fine is fine, whatever lies under.
     const float4 held = knownSize[at];
-    const float has = held.r / max(held.a, 1.0e-3);
+    const float has = held.b > 0.0 ? sqrt(held.a / held.b) : 0.0;
     const float would = params.spread * z / params.focalX;
     return has > params.refine * would;
 }
@@ -150,6 +197,112 @@ void frameValid(uint3 tid: SV_DispatchThreadID) {
     valid[at] = makes ? 1u : 0u;
 }
 
+/// WHAT THE SCENE HOLDS OF A VIEW, BEFORE A PATH IS TRACED (Discovery::
+/// heldForPaths): a pixel's colour and the depth it is held at, for the path
+/// tracer to give back where its first hit is there (technique::PathSettings::
+/// held). `depth` is bound to where the scene begins, not to a frame: a pixel
+/// with anything before its surface, however faint -- a pane, the fringe of
+/// something nearer -- is left to the paths. So is one held too coarse, and
+/// one beside a pixel the scene does not cover. Four floats a pixel in
+/// `records`: rgb, and the depth in the fourth (0: traced).
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void frameHeld(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= params.width || tid.y >= params.height) {
+        return;
+    }
+    const uint at = tid.y * params.width + tid.x;
+    const float4 held = knownColour[at];
+    const float z = knownDepth[at];
+    const float first = depth[at];
+    bool holds = held.a > 0.8 && z > 0.0 && isfinite(z) && first > 0.0 && abs(first - z) <= params.tolerance * z &&
+                 !coarser(at, z);
+    for (int dy = -1; dy <= 1 && holds; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int x = clamp(int(tid.x) + dx, 0, int(params.width) - 1);
+            const int y = clamp(int(tid.y) + dy, 0, int(params.height) - 1);
+            holds = holds && knownColour[uint(y) * params.width + uint(x)].a > 0.8;
+        }
+    }
+    const float3 own = holds ? held.rgb / max(held.a, 1.0e-3) : float3(0.0);
+    records[at * 4 + 0] = own.r;
+    records[at * 4 + 1] = own.g;
+    records[at * 4 + 2] = own.b;
+    // A probe keeps its depth, turned: not held by the paths, and known for one by frameProbes.
+    const bool isProbe = params.probe > 0u && tid.x % params.probe == params.probeAt % params.probe &&
+                         tid.y % params.probe == (params.probeAt / params.probe) % params.probe;
+    records[at * 4 + 3] = holds ? (isProbe ? -z : z) : 0.0;
+}
+
+/// WHERE THE LIGHT IS NO LONGER THE SCENE'S, THE PATHS ARE ASKED AGAIN (Discovery::probed). The frame has
+/// been traced at its probes alone (frameHeld). A tile is four probes each way; its probes that found the
+/// surface where the scene has it give a mean colour, the scene's at the same pixels another, and where
+/// the two are apart by more than `repaint` of the brighter the tile and the eight around it are given
+/// back to the paths: `records`, the picture frameHeld made, loses its depth there. Elsewhere a probe
+/// becomes a held pixel like the rest. `counters[0]` counts the pixels given back.
+bool tileDiffers(int tx, int ty) {
+    const int side = int(params.probe) * 4;
+    if (tx < 0 || ty < 0 || tx * side >= int(params.width) || ty * side >= int(params.height)) {
+        return false;
+    }
+    float3 frame = float3(0.0);
+    float3 scene = float3(0.0);
+    uint n = 0u;
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) {
+            const int x = tx * side + i * int(params.probe) + int(params.probeAt % params.probe);
+            const int y = ty * side + j * int(params.probe) + int((params.probeAt / params.probe) % params.probe);
+            if (x >= int(params.width) || y >= int(params.height)) {
+                continue;
+            }
+            const uint at = uint(y) * params.width + uint(x);
+            const float z = knownDepth[at];
+            const float found = depth[at];
+            const float4 held = knownColour[at];
+            if (!(held.a > 0.8) || !(z > 0.0) || !(found > 0.0) || abs(found - z) > params.tolerance * z) {
+                continue;
+            }
+            frame += colour[at].rgb;
+            scene += held.rgb / max(held.a, 1.0e-3);
+            ++n;
+        }
+    }
+    if (n < 4u) {
+        return false;
+    }
+    const float3 apart = abs(frame - scene) / float(n);
+    const float brighter = max(max(max(frame.r, frame.g), frame.b), max(max(scene.r, scene.g), scene.b)) / float(n);
+    return max(max(apart.r, apart.g), apart.b) > params.repaint * brighter + 1.0e-4;
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void frameProbes(uint3 tid: SV_DispatchThreadID) {
+    if (tid.x >= params.width || tid.y >= params.height || params.probe == 0u) {
+        return;
+    }
+    const uint at = tid.y * params.width + tid.x;
+    const float z = records[at * 4 + 3];
+    if (z == 0.0) {
+        return;
+    }
+    const int side = int(params.probe) * 4;
+    const int tx = int(tid.x) / side;
+    const int ty = int(tid.y) / side;
+    bool differs = false;
+    for (int dy = -1; dy <= 1 && !differs; ++dy) {
+        for (int dx = -1; dx <= 1 && !differs; ++dx) {
+            differs = tileDiffers(tx + dx, ty + dy);
+        }
+    }
+    if (differs) {
+        records[at * 4 + 3] = 0.0;
+        InterlockedAdd(counters[0], 1u);
+    } else if (z < 0.0) {
+        records[at * 4 + 3] = -z;
+    }
+}
+
 /// WHERE THE FRAME SEES THROUGH THE SCENE. The scene, drawn through the
 /// frame's camera, has a surface nearer than the frame's own: the frame looked
 /// past where something used to be. What stood there has moved or gone, and
@@ -175,7 +328,14 @@ void frameSeenThrough(uint3 tid: SV_DispatchThreadID) {
     const bool finer = same && !painted && coarser(at, z);
     const bool again = painted || finer;
     const bool changed = past || empty || painted;
-    seenThrough[at] = (params.only == 1u ? changed : params.only == 2u ? finer : (changed || finer)) ? 1.0 : 0.0;
+    // ASKED ABOUT REFINING ALONE (`only` of two), every pixel where the scene has the frame's surface: where it
+    // is too coarse, finer gaussians are about to be made, and where it is not, finer ones are there already.
+    // Either way what is wider than this look takes (discoverGone asks that of each gaussian) lies under
+    // finer ones there. Flagged only where too coarse, a wide gaussian half covered by an earlier look was
+    // never nine tenths flagged: it stood, in front of the finer ones wherever its middle was the nearer,
+    // and those pixels were made again at every look.
+    const bool under = same && !painted && params.refine > 0.0;
+    seenThrough[at] = (params.only == 1u ? changed : params.only == 2u ? under : (changed || finer)) ? 1.0 : 0.0;
     if (past || empty) {
         InterlockedAdd(counters[2], 1u);
     }

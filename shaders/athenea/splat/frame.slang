@@ -76,6 +76,7 @@ public struct FrameParams {
     public uint  tileBits;
     public uint  depthMode;      // 0 alpha-weighted mean, 1 first crossing
     public float depthThreshold;
+    public float surfaceNearest; // over 0: gaussians of one surface at a pixel share its colour by how near their centres are (splat_blend)
     public float bgR; public float bgG; public float bgB; public float bgA;
     public uint  linearCloud;    // 1: this cloud's colours are linear light; 0: sRGB, decoded per splat
     public uint  hasUnder;       // 1: an opaque layer (raster points) is under the splats

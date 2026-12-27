@@ -33866,3 +33866,687 @@ because every material's shading module compiles again; the ctest in all was 10 
   surface.
 - The ctest is the energy check (`mesh2splat_subsurface_energy`, a marble cube under a uniform sky); a slab whose reflectance the dipole gives is not done.
 - A skinned cloud, which would need the solve a frame.
+
+
+## Three things read elsewhere, measured here: the order of a shoot's views, what a ray through gaussians costs, a linear transmittance (12 Dec)
+
+Asked for from the day's reading: visiting a shoot's views in an order that keeps neighbours together (CLM,
+arXiv 2511.04951), counting what a ray through gaussians costs before pruning by it (arXiv 2611.40342), and
+a transmittance that is not exponential so a ray ends sooner (arXiv 2603.02887). Nothing is changed by this
+section; the kernels were altered in the build's copy of the shaders and put back.
+
+**The order of the views.** Sponza with its lamps, twenty views at 960x540, `shoot`'s defaults, 3 bounces,
+the light by what was seen; the first view the same in all; four views not taken against the stage at 512
+paths and 8 bounces. The walk is its file's order, which follows the path; the walk twice, to the tenth:
+
+| order | views 2-20 | gaussians | on disk | k10 | k45 | a | b |
+|---|---|---|---|---|---|---|---|
+| the walk | 58.4, 58.5 s | 2 179 036 | 431 MB | 27.55 dB, 0.8885 | 23.43 dB, 0.7547 | 25.91 dB, 0.8610 | 24.01 dB, 0.8079 |
+| shuffled | 62.7 s | 2 251 389 | 461 MB | 27.66 dB, 0.8867 | 22.77 dB, 0.7447 | 25.96 dB, 0.8560 | 24.09 dB, 0.8069 |
+| its two ends in turn | 66.0 s | 2 362 802 | 482 MB | 27.47 dB, 0.8818 | 22.76 dB, 0.7466 | 25.98 dB, 0.8450 | 24.05 dB, 0.8042 |
+
+Views far from the last cost 7 to 13 % more time, 3 to 8 % more gaussians and 7 to 12 % more disk, and one
+view not taken loses 0.66 dB: a view next to the last finds more of the scene standing and at its own
+distance. Nothing is read from the disk in a shoot (every view says 0 pieces read), so there are no bytes a
+view to save; what order buys is fewer gaussians made twice.
+
+**What a camera ray costs in the gaussian ray tracer** (hardware route, 1280x720, the count written in place
+of the pixel). A captured cloud of 666 816 gaussians, 38 % of the frame covered, 54 ms a frame: 29.7
+candidates a ray over the whole frame (some 77 where there is cloud), 500 at most, and one traversal a ray
+everywhere. A converted cloud (19 % covered, 8.0 ms): 4.4 a ray, 261 at most. The frame's time is the
+candidates': 27 million in 54 ms. A ray never ends early, because a traversal offers its candidates in no
+order and they are blended only once it is over; with 256 records a traversal, one holds nearly every ray.
+
+**A linear transmittance** (T is one less the alphas added up; a gaussian weighs the lesser of its alpha and
+T): the captured cloud 52.5 to 53.6 ms against 53.6 to 55.5, the converted one 7.6 to 7.75 against 7.95 to
+8.0 -- three or four per cent, within what two runs of one kernel differ by -- and the same candidates a ray
+to the last digit, for the reason above. The picture changes: the captured cloud's mean is 5.8 % higher and
+its coverage 0.397 for 0.384 (relMSE 0.0079 against the exponential's), the converted one's 4.5 % higher.
+
+**Shorter traversals**, which is what the integrator's records already are (the nearest `kRecord` entries,
+blended, and another traversal only if light is left). The captured cloud, hardware route, 1280x720, two
+runs each: 256 records 68.3 and 68.8 ms; 128, 69.4; 64, 87.7 and 87.6; 32, 132.3 and 132.5 -- the same
+picture to a relMSE of 1e-10 or less. The same slope the constant's own comment records for another scene:
+a traversal started again walks from the ray's start, and that costs more than ending early saves.
+
+**Not done.** `shoot` does not order the views it is given; a walk written along its path is already in
+order, and a set that is not would gain what the table says. Pruning by candidates and a cap on them a ray
+(what another renderer does against a driver's timeout) were not tried: the count's tail is 500, not
+thousands. A traversal that goes on from where the last closed, instead of from the ray's start, is what
+would let short ones pay, and belongs to the ray tracer's own measurements. The non-central lens
+was not looked at. The linear transmittance was not tried in the rasteriser, where blending is ordered and
+ends early already.
+
+## A scene shot again over the same views: what a pass with nothing changed makes, and the wall behind an overhang (27 Dec)
+
+A stage shot twice over the same views, nothing changed between, should make nothing the second time: it is
+the least a later time has to cost. It was noted on 15 Nov that Sponza held 119 000 gaussians more after a
+second pass and not looked into. The materials stage (24 views, 640x360, `shoot`'s defaults, 3 bounces,
+Vulkan on the RTX 3070 laptop, the 0.8.1 build) stands at 539 089 gaussians after one pass; the second makes
+15 711 and the third 11 028 more. It does not settle.
+
+**By cause**, the second pass with one reason for making switched off at a time (the same first pass under
+each): held at any depth (`--tolerance 0.5`) 5 389 made; with no refining (`--refine 0`) 14 802; both 4 482;
+the cover asked at 0.5 where it is 0.8, 11 896. And with the held test taking a scene *nearer* than the
+frame's surface as holding it, 5 703, where taking a farther one changes nothing (15 428): ten thousand of
+the fifteen are pixels where the scene, opaque, stands before the surface the frame sees.
+
+**What those are.** A disc at the edge of a thing overhangs the edge. The rule of 12 Nov holds the wall
+behind where the scene's last depth (opaque past any fringe) is the wall's; where the overhang covers the
+pixel whole, the last depth is the overhang's too, the wall is made behind it, and the pass that asks again
+cannot see what was made: made again every pass.
+
+**The rule** (`holds`, scene_render.slang). Where the scene covers the pixel with something nearer than the
+frame's surface, the surface is held if the scene has it in a cell beside this one and the frame still sees
+the nearer thing in a cell beside it: an edge that falls a cell apart in the two. Something that moved away
+is in no cell of the frame, and the ground it hid is made as before. A radius of one cell; two gives 5 726
+for 5 793.
+
+| materials, 640x360, Vulkan | before | with the rule |
+|---|---|---|
+| standing after one pass | 539 089 | 532 210 |
+| made by pass 2, 3, 4, 5 | 15 711, 11 028, -, - | 5 834, 971, 902, 883 |
+| four views not taken, after one pass (dB, against the stage at 256 paths) | 24.44, 23.47, 23.22, 22.28 | 24.46, 23.52, 23.22, 22.27 |
+| their SSIM | 0.8693, 0.8367, 0.8128, 0.7799 | 0.8698, 0.8390, 0.8136, 0.7808 |
+
+| Sponza with its lamps, 20 views, 960x540, Metal | before | with the rule |
+|---|---|---|
+| standing after one pass | 2 179 143 | 2 173 195 |
+| made by the second pass | 210 498 | 182 550 |
+| four views not taken after one pass (dB) | 27.41, 23.28, 25.74, 23.86 | 27.41, 23.28, 25.73, 23.86 |
+| after two | 27.43, 23.23, 25.78, 23.85 | 27.44, 23.23, 25.78, 23.86 |
+
+The stage that moves (`qa_time.py`, 24 frames, `--repaint 0.3`): each frame makes what it made (24 525 for
+24 536 at the second, and so to the last) and the five stored frames read the same to the last digit
+(29.10, 28.55, 28.06, 28.01, 27.69 dB). The ten scene tests pass.
+
+**Sponza's second pass is something else.** With the rule it still makes 182 550, and by cause: 18 176 with
+no refining, 168 869 held at any depth, 3 755 with both (1 198 with the cover at 0.5 as well). Nine in ten
+are surfaces the scene holds with gaussians the test reads as more than 1.5 times as wide as the view would
+make -- 163 731 pixels, 297 gaussians at the walk's second view and 18 100 near its end -- though that view
+made them at its own width a pass before. The section after this one.
+
+**Tried and taken back**: the same test both ways in scene_frame.slang's `frameValid`, which `shoot` does not
+run; and a frame's edge taken as a pixel off the scene's (both surfaces on both sides, whichever is nearer):
+no figure moved.
+
+**Not done.** The pixels half covered (between 0.5 and 0.8), 3 800 of the materials' 15 711, are left as 12
+Nov's outline of where a head had been asks. CUDA is not run; D3D12 neither.
+
+## A surface held too coarse and made again at every pass: how fine a pixel is, and the wide gaussian under finer ones (27 Dec)
+
+What the section before left: Sponza's second pass over the same views makes 182 550 gaussians, nine in
+ten at pixels the held test reads as coarser than the view would make (`--refine`, 1.5).
+
+**What it is not.** Not the discs' stretch on a surface seen aslant (a disc's width is the middle of its
+three scales, since 14 Nov). Not one view undoing another's: a view alone, shot over the scene the first
+pass left, finds the same pixels too coarse as it does within the whole second pass (18 271 for 18 004 at
+the walk's 51st view, 5 989 for 6 266 at its 27th). And a view reads what it has just made as its own width:
+one view on nothing and the same view again flags 0 pixels at 1.3, 5 at 1.15, 581 at 1.05.
+
+**What it is.** On a walk that comes nearer (12 views of the materials stage, each 7 % nearer, 640x360,
+Vulkan on the RTX 3070 laptop), shot three times: the passes with nothing changed make 41 530 and 28 988
+gaussians, and the last view alone, again and again, 14 421, 11 556, 11 005. With the threshold at 2 the
+second pass flags 102 pixels for 12 806: the pixels made again are held between 1.5 and 2 times too wide,
+by gaussians an earlier, farther view made. A look lays finer ones over such a pixel and takes the wide
+one out only where nine tenths of its weight lie on flagged pixels; half covered by an earlier look, it is
+never nine tenths flagged. It stays, opaque, in front of the finer ones wherever its middle is the nearer,
+and the pixel reads as coarse at every look after.
+
+**Two changes.**
+- *How fine, not how wide* (`coarser`, scene_render.slang and scene_frame.slang; `discoverSizes`). A pixel's
+  width was the blended mean of its gaussians' widths, which one wide gaussian under the finer ones keeps
+  high. The size picture's third channel is now one over the width squared, and the pixel's width the root
+  of the weight over it: mostly fine is fine.
+- *A wide gaussian is under finer ones wherever the scene has the frame's surface* (`frameSeenThrough` asked
+  about refining alone; `discoverGone`). The mask carried to what earlier frames found is every pixel where
+  the scene holds the frame's surface -- too coarse, and finer ones are about to be made; or not, and they
+  are there -- and of the gaussians nine tenths under it only those wider than the look takes are stamped
+  refined. With `--refine 0` the mask is empty, as it was. A gaussian over the frame's edge is left: the
+  look sees a part of it, and the part it does not see is under nothing.
+
+| materials, 640x360, Vulkan, made by pass 2 and 3 | the walk (24 views) | the walk that comes nearer |
+|---|---|---|
+| before (the rule of the section above) | 5 834, 971 | 41 530, 28 988 |
+| the mean of one over the width | 5 238, 374 | 27 552, 16 272 |
+| of one over its square | 5 073, 242 | 22 221, 11 532 |
+| and the wide gaussian taken out | 5 823, 1 937 | 11 958, 2 082 |
+| and one over the frame's edge left (kept) | 5 688, 1 836 | 12 378, 2 670 |
+| standing after one pass, before and kept | 532 210, 530 410 | 681 674, 634 151 |
+
+The walk's four views not taken, after one pass: 24.46, 23.52, 23.22, 22.27 dB before and 24.38, 23.51,
+23.22, 22.28 kept (SSIM 0.8698, 0.8390, 0.8136, 0.7808 and 0.8702, 0.8388, 0.8138, 0.7818).
+
+| Sponza with its lamps, 20 views, 960x540, Metal | before | one over the square | and taken out (kept) |
+|---|---|---|---|
+| standing after one pass | 2 173 195 | 2 091 988 | 1 884 022 |
+| made by the second pass | 182 550 | 93 569 | 26 351 |
+| the first pass's looks | - | 168.9 s | 146.1 s |
+| four views not taken after one pass (dB) | 27.41, 23.28, 25.73, 23.86 | 27.52, 23.26, 25.58, 24.02 | 27.50, 23.18, 25.68, 23.94 |
+| their SSIM | - | 0.8844, 0.7377, 0.8509, 0.7890 | 0.8885, 0.7387, 0.8535, 0.7953 |
+| after two passes (dB) | 27.44, 23.23, 25.78, 23.86 | 27.55, 23.22, 25.64, 24.02 | 27.50, 23.11, 25.68, 23.95 |
+
+A seventh of what the second pass made, and 13 % fewer gaussians for the same pictures (two views up a
+tenth of a dB, two down). The stage that moves (`qa_time.py`): the five stored frames read 29.10, 28.55,
+28.06, 28.01, 27.69 dB as before, 534 824 gaussians standing at the end for 534 849. The 38 tests matching
+the scene's and `refin` pass.
+
+**Tried and taken back.** The wide gaussian counted as under finer ones only where the pixel is mostly fine
+by the old mean: the walk's third pass 1 971 for 1 937 and the nearer walk's second 16 994 for 11 958.
+(This section said at first that the gaussian over the frame's edge had been taken back. It had not: the
+shaders committed with it, and measured on Sponza, leave it. The table's kept row is now that one.)
+
+**Not done.**
+- The walk's third pass makes 1 937 where the measure alone made 242: with the wide gaussians out, the
+  farthest view of the nearer walk makes 1 204 again each pass -- 487 of them by depth, the other 717
+  neither by depth nor by a cover between 0.5 and 0.8. The scene a look is asked against is its finest
+  gaussians only; the refined ones are the levels above and are not drawn for a far view here. Not looked
+  into further.
+- `--refine 0` was run on the laptop alone (a view over two passes of the nearer walk: nothing refined, 1 196
+  made as without the option), not on Metal.
+- Sponza's 26 351 by cause. CUDA and D3D12 are not run.
+
+## Nothing made behind what the scene has in front (27 Dec)
+
+With the two changes above Sponza's passes over the same views make 26 351, 20 086 and 19 662 gaussians,
+and the scene grows by 15 000 a pass. By cause, the second pass: 18 898 with no refining (3 860 pixels held
+too coarse, of the 163 731 there were), 10 761 held at any depth, 6 532 with both, 23 663 with the cover at
+0.5. Depth, then; and of the two ways, a scene *nearer* than the frame's surface taken as holding it makes
+12 439 where a farther one makes 22 873. The rule of the section before the last -- the wall held in a
+cell beside -- three cells wide: 25 567.
+
+**What they are.** Not walls behind long discs, which is what was looked for: that rule taken for opaque
+surfaces alone changed nothing (25 544, 19 443). They are sheets. A view of Sponza lets the eye through at
+40 000 pixels; a sheet is held where the scene begins, and the scene begins at the faintest fringe of
+whatever stands before the sheet. The depths differ, the sheet is made, and the pass that comes again
+finds the same fringe: another layer of something thin of opacity at every pass.
+
+**The rule** (`holds`, scene_render.slang). Where the scene covers the pixel and is nearer than the frame's
+surface, the pixel is held, sheet or not. What is made there is behind what the scene shows from this look,
+the only look that asks for it; what stands in front was asked about first (what a frame sees past is
+gone) and stood; the look that sees the surface clear of it makes it. It takes the place of the rule of
+cells beside, which it contains.
+
+| Sponza with its lamps, 20 views, 960x540, Metal | before | with the rule |
+|---|---|---|
+| standing after one pass | 1 884 022 | 1 872 655 |
+| made by pass 2, 3 | 26 351, 20 086 | 12 496, 6 400 |
+| standing after three | 1 918 217 | 1 879 714 |
+| four views not taken after one pass (dB) | 27.50, 23.18, 25.68, 23.94 | 27.50, 23.18, 25.66, 23.94 |
+| their SSIM | 0.8885, 0.7387, 0.8535, 0.7953 | 0.8885, 0.7385, 0.8535, 0.7952 |
+| after two (dB) | 27.50, 23.11, 25.68, 23.95 | 27.51, 23.12, 25.66, 23.96 |
+| after three (dB) | - | 27.51, 23.13, 25.66, 23.96 |
+
+Against the scene of the morning (2 179 143 standing, 210 498 made by a second pass): 14 % fewer gaussians
+and a seventeenth of what a pass with nothing changed makes. The materials stage on Vulkan reads as it did
+to the digit (5 639, 1 771 the walk; 12 422, 2 674 the nearer one; 24.38, 23.51, 23.23, 22.28 dB): its
+views let the eye through at 21 900 pixels and none has the scene before it. The stage that moves: 29.10,
+28.55, 28.05, 28.01, 27.69 dB (28.06 at the twelfth frame before), 534 528 gaussians at the end for
+534 824. The 43 tests matching the scene's, `refin` and `neural` pass.
+
+**Not done.**
+- A sheet behind a fringe of something nearer, where the scene has no sheet yet, is not made by that look.
+  No view not taken reads lower for it here; no stage was made to show it.
+- Sponza's third pass still makes 6 400, 2 274 pixels of them held too coarse. Not by cause.
+- That the layers of sheet laid at every pass darkened what they showed is reasoned, not measured: the
+  views not taken read the same after one pass and after two with and without.
+- CUDA and D3D12 are not run.
+
+## A pass with nothing changed traces no path where the scene holds the surface (27 Dec)
+
+A scene shot again over the same views makes next to nothing now, and costs what the first pass cost: a
+view of Sponza 2.4 s of path passes and 1 s of looks with 97 % of it covered before a path is traced. The
+paths say again what the scene already says.
+
+**What is done** (`shoot --skip-held`, off unless asked). Before a view's paths the scene is drawn from it
+as a look asks it -- where it is, where it begins, how fine (`frameHeld`, scene_frame.slang) -- and the
+path tracer is handed a float4 a pixel, the scene's colour and the depth it holds a surface at
+(`technique::PathSettings::held`, through `StageRenderer::setPathHeld`). A pixel whose first hit is within
+the tolerance of that depth is written with the scene's colour, covered, at the hit's depth, and traces no
+path. The first hit is still found: the stage is committed and its visibility drawn every pass, which is
+what says that something moved, came or went -- a first hit anywhere else is traced as ever, and the look
+that follows takes out and makes what it always did.
+
+Left to the paths: a pixel with anything of the scene before its surface, however faint (a pane, the
+fringe of something nearer); one the scene holds more than `--refine` times too coarse; one beside a pixel
+the scene does not cover. And only in a view that takes its last look alone (`--covered-enough`), without
+`--repaint`, `--relight` or light groups: those read the frame's colour at every pixel.
+
+**Decided once a frame.** Each pass moves a pixel's ray within it. A pixel on an edge held in one pass and
+traced in the next was the mean of a few paths over all the passes -- darkened. The first pass decides and
+the pixel's flag (2, beside adaptive sampling's 1) keeps it; the test written for this found it, the
+frame's cover reading 0.4219 for 0.4317.
+
+**The kernel binds nothing more.** It is at the number of buffers a Metal kernel binds, so the picture
+rides in `sum` after the scene cache's cells, copied in when it changes; a new picture is a new frame.
+
+| Sponza with its lamps, 20 views, 960x540, Metal, second pass | without | `--skip-held` |
+|---|---|---|
+| a view after the first: path passes | 2.36 s | 0.11 s |
+| its looks | 1.04 s | 1.04 s |
+| the whole view | 3.42 s | 1.28 s |
+| the first view (the stage committed) | 49.8 s | 47.7 s |
+| the pass, wall | 129 s | 86 s |
+| gaussians made, gone | 12 496, 50 | 12 389, 44 |
+| standing | 1 878 220 | 1 877 970 |
+| four views not taken (dB) | 27.51, 23.12, 25.66, 23.96 | 27.51, 23.15, 25.66, 23.96 |
+| their SSIM | 0.8889, 0.7396, 0.8542, 0.7960 | 0.8889, 0.7397, 0.8541, 0.7959 |
+
+A view is 2.7 times shorter; the pass a third, since 48 s of it are the stage's first frame. A test draws a
+square through the stage renderer with a colour no path gives held at a plain frame's depth: the colour
+comes back over the square, the same picture handed to a camera nearer -- every depth another -- changes
+no float of the frame, and taken away the plain frame is back. The path tracer's 40 tests pass, and the 89
+matching the scene's, `refin`, `neural` and `path` (one skipped: the compute BVH route, as before).
+
+**Not done.**
+- A light that changed with nothing moved is not seen: the pixel is the scene's. `--repaint` and `--relight`
+  are how a shoot sees it, and they trace everything.
+- The 48 s of a run's first view -- the stage committed, its kernels made -- are not looked into. A
+  process that stays (the MCP server) pays them once.
+- The looks, now four fifths of a view, draw the whole scene several times a view; not looked into.
+- The denoiser runs over the whole frame with the held pixels in it as they are; that it reads the same
+  beside them is the views not taken, not a measure of its own.
+- Not on by default: only Sponza on Metal was measured. Vulkan, CUDA and D3D12 are not run.
+
+## A stage's textures are read by threads of their own (27 Dec)
+
+With no path traced where the scene holds the surface, a pass of Sponza over a scene already shot is 86 s
+and 48 of them are its first view: the stage committed. The engine's phases (`ATHENEA_PHASE_TIMES`) say
+where: 34 to 39 s preparing the materials, 32 to 37 of them reading 98 texture files, one after another
+on the frame's thread. Reading is decompressing -- Hio's PNG reader -- and nothing of the device.
+
+**What is done** (`TextureStore::commit`). A file's read is apart from its upload (`fetch`: the paths
+tried, the file opened, its layout, its pixels), and threads of their own read the files a commit asks
+for, each taking the next as it comes free. The device is given them in the order they were asked for,
+so the slots, the table and the mips are the ones one thread gave. What is read and not yet given is held
+whole: a file waits to be read while more than a gigabyte is (`ATHENEA_TEXTURE_AHEAD_MB`), unless it is
+the one the device is waiting for. UDIM tiles are read as before.
+
+**Handfuls did not do it.** Read eight at a time and then given, the materials took 29 to 30 s for 34 to
+39: of Sponza's files 108 are 1024 across and read in 20 to 100 ms, 27 are 4096 across and take two
+seconds, and each handful waited for its slow one.
+
+| Sponza with its lamps, a run's first view, Metal | one thread | four | eight | sixteen |
+|---|---|---|---|---|
+| the materials prepared | 37.2 s | 16.7 s | 17.6, 18.2 s | 16.5 s |
+| the view's path passes (the stage's first frame in them) | 45.7 s | 24.7 s | 26.2, 26.7 s | 24.8 s |
+
+Four threads and no more by default (`ATHENEA_TEXTURE_THREADS`): the reader sampled while it reads is in
+`memmove` under `stbi__parse_png_file` -- the file's compressed stream gathered by growing a block -- four
+samples in five, so it is memory that is moved and more threads move it no sooner. Held at 1, 4 and 16
+gigabytes: 20.6, 19.5, 15.2 s, the process at 2.3 to 2.6 GB at most; not the bound.
+
+The second pass with `--skip-held`, whole: 67 s for 86, the same 12 389 gaussians made and 1 877 970
+standing, the views not taken 27.51, 23.15, 25.66, 23.96 dB as before.
+The 129 tests matching `material`, `texture`, `udim`, `usd`, `host`, `path`, `neural` and the scene's pass,
+three skipped as before (the compute BVH route, an encoder reading device memory, another host's bundles).
+
+**Not done.**
+- A PNG reader that does not move the stream as it grows: the 17 s left are that, and it is Hio's.
+- The 13 to 17 s of MaterialX documents (34 materials, summed over their threads) were not looked into.
+- A look's second, by stage (`ATHENEA_SHOOT_TIMES`): the scene drawn 0.12 s, what is gone and refined
+  0.77 -- its masks 0.08, the older pieces drawn alone 0.14, the masks carried to the gaussians 0.17,
+  the gaussians marked 0.19 a piece at a time, the scene drawn again 0.19 -- the levels kept 0.09, the
+  gaussians made 0.02, the pyramid 0.03, written 0.01. Spread, and nothing was changed.
+- Vulkan, CUDA and D3D12 are not run; nothing here is of the device.
+
+## A light that changed is found by probes, and the rest of the frame is not traced (27 Dec)
+
+`--skip-held` did not go with `--repaint`, which reads every pixel's colour, and a stage that moves needs
+the repaint: an object that moves takes its shadow and its bounce with it, over surfaces that did not
+move. The stage of the time QA (24 frames, 960x540, Metal), each checked frame against the stage at its
+time:
+
+| shot | the shoot | a frame's path passes | frames 6, 12, 18, 24 (dB) |
+|---|---|---|---|
+| `--repaint 0.3` (as it was) | 65 s, 83 s | 1.24 s | 28.55, 28.05, 28.01, 27.69 |
+| no repaint | 46 s | - | 25.23, 25.63, 24.54, 26.79 |
+| no repaint, `--skip-held` | 20 s | - | 25.19, 25.59, 24.51, 26.72 |
+| `--repaint 0.3 --skip-held`, a probe in 4, tiles at the repaint | 49 s | - | 27.20, 26.94, 27.29, 26.93 |
+| the same, tiles at half the repaint (kept) | 50 s | 0.62 s | 28.52, 27.97, 27.83, 27.62 |
+| at a quarter | 59 s | 0.90 s | 28.54, 28.06, 28.01, 27.70 |
+| a probe in 3, half | 58 s | 0.86 s | 28.51, 28.01, 28.00, 27.65 |
+| a probe in 2, at the repaint | 62 s | 1.1 s | 28.40, 27.90, 27.91, 27.65 |
+
+Without a repaint, skipping what is held costs nothing (0.07 dB at most) and the shoot is 2.3 times
+shorter; without a repaint the stage reads 3 dB lower, traced or not.
+
+**What is done** (`--probe`, 4). Of what the scene holds, one pixel in four each way is left to the paths
+-- a different one each frame, so every pixel has its turn in sixteen -- its depth kept, turned
+(`frameHeld`). The frame is traced, not denoised: a probe is one traced pixel among held ones, which a
+denoiser takes for noise. A tile is four probes each way; its probes that found the surface where the
+scene has it give a mean colour, the scene's at the same pixels another, and where they are apart by more
+than half the repaint of the brighter, the tile and the eight around it are given back to the paths
+(`frameProbes`, `Discovery::probed`). The frame starts again with that picture, is traced and denoised,
+and the look repaints what it always did -- a held pixel is the scene's colour and is never repainted.
+
+**Half the repaint.** A tile's mean is of sixteen probes over 16 pixels each way; a shadow's edge crossing
+it moves the mean by less than it moves a pixel. At the repaint itself the sixth frame read 27.20 dB for
+28.55; at half, 28.52, with 26.5 % of a frame given back for 10.8 %; at a quarter 53.8 % and nothing more.
+
+**What it is worth here.** A frame's path passes halve (0.62 s for 1.24 s, 0.29 s of them the probes'),
+and the frame is 1.80 s for 2.53 s: its looks are 1.1 s either way. The frames read 0.03 to 0.18 dB lower.
+In this stage a quarter of every frame's light changes; a stage where less does gives back less.
+
+A test makes the picture with probes and asks `probed` with a frame that is the scene's colour (nothing
+given back, the probes held again) and one that is another (every pixel given back).
+The 92 tests matching the scene's, `refin`, `neural`, `path` and `held` pass, one skipped as before.
+
+**Not done.**
+- The frame is traced twice where it is traced at all: what moved is path traced with the probes and
+  again after. Keeping the first pass's paths there was not tried.
+- A change smaller than a tile's share -- a thin shadow's edge, a small highlight -- is found only when
+  it moves the tile's mean by half the repaint. No stage was made to show what that loses.
+- Sponza with a light that moves is not shot; the stage of the time QA is the only one measured.
+- Vulkan, CUDA and D3D12 are not run.
+
+## The pieces a look judges are marked in one wait (27 Dec)
+
+A look's time grows with the frames of a shot. The stage that moves, the look's stages at its 6th, 12th,
+18th and 24th frame (`ATHENEA_SHOOT_TIMES`; 5, 11, 17 and 23 pieces on the device): the gaussians marked
+gone or refined 0.13, 0.19, 0.25, 0.31 s; the scene drawn again after a round 0.26, 0.30, 0.35, 0.40 s;
+the older pieces drawn alone 0.13, 0.17, 0.20, 0.25 s; a mask carried to the gaussians 0.10, 0.14, 0.20,
+0.25 s. Every frame leaves a piece, and a piece was marked by a batch of its own, waited for and its
+count read.
+
+**What is done.** `Discovery::markGone` takes a batch and a place in a buffer of counts
+(`discoverGone` counts at `params.slot`): the pieces a mask is carried to go into one batch, waited for
+once, and the counts are read together. Marked: 0.125, 0.14, 0.15, 0.155 s. The scene is the same to
+the gaussian (534 516 standing, 29 347 made and 29 905 gone in the last frame; 28.52, 27.97, 27.83,
+27.62 dB) and the 49 tests matching the scene's, `refin`, `neural`, `gone` and `discover` pass.
+
+**Not done.**
+- The draws still grow with the pieces. What a look's rounds cost is the next section.
+- A piece's record made (`recordOf`) and its cloud made again without what went (`without`) are still a
+  piece at a time.
+
+## A look's rounds end when a round takes little (27 Dec)
+
+A look takes out what is gone and refined in rounds, each one the scene drawn again, until a round takes
+nothing or the eighth. Where the scene holds still that is one to four rounds (Sponza's second pass:
+345, 25, 3, 0 at its longest; 105, 1, 0 as a rule). Over the stage that moves every look after the fourth
+frame went to the eighth: 17 230, 1 020, 425, 253, 180, 159, 140, 112 at the sixth frame and 23 891,
+3 197, 1 161, 747, 494, 369, 288, 206 at the 24th -- a round never takes nothing where a light moved.
+
+The stage that moves (24 frames, 960x540, Metal, `--repaint 0.3 --skip-held`), by the most rounds allowed:
+
+| rounds | a frame's looks | the frame | frames 6, 12, 18, 24 (dB) | standing |
+|---|---|---|---|---|
+| 8 (as it was) | 1.09 s | 1.80 s | 28.52, 27.97, 27.83, 27.62 | 534 516 |
+| 3 | 0.57 s | 1.28 s | 28.49, 27.94, 27.77, 27.56 | 538 602 |
+| 2 | 0.43 s | 1.13 s | 28.46, 27.90, 27.70, 27.52 | 541 950 |
+| 1 | 0.32 s | 1.03 s | 28.25, 27.74, 27.60, 27.33 | 553 012 |
+| under a twentieth of the first ends them (kept) | 0.57 s | 1.26 s | 28.49, 27.94, 27.78, 27.58 | 537 068 |
+
+**What is done.** A round after the first that takes under a twentieth of what the first took is the
+last (the scene is drawn again after it, as after any). The stage that moves takes 3 or 4 rounds a look;
+Sponza's second pass takes 1 to 4 as before less the round that took nothing, and stands at 1 877 973
+gaussians for 1 877 970. The 49 tests matching the scene's, `refin`, `neural`, `gone` and `discover`
+pass. `ATHENEA_SHOOT_TIMES` now says a look's rounds and what each took.
+
+**Not done.**
+- Sponza's held views and its pass's time were not measured again with the rule; three gaussians in
+  1.9 million differ.
+- Why a round goes on taking a hundredth where a light moved -- whether they are repaints that the next
+  frame would take anyway -- is not looked into.
+- The rule is a constant, not an option.
+
+## What a thing that moved leaves behind: the repaint by the pixel, the rim by the step behind (27 Dec)
+
+The 24th frame of the stage that moves, drawn beside the stage: a red line along the floor where the ball
+rolled, a band of blurred floor in its wake, and the squares of every face the turning cube had shown
+laid over each other. Six more frames shot at the last time, nothing moving, kept all three, and every
+one of them made 8 600 gaussians and took 8 500 out.
+
+**Two causes.**
+- *The repaint is by means of five pixels each way*, so that an edge a pixel to one side is not a change;
+  and what is narrower than the mean is not seen either: a line a pixel wide has the floor's mean, a
+  chequer out of place has a chequer's.
+- *A gaussian in the air is kept by the rule for a rim.* The pixels along the ball's foot make gaussians
+  between the ball's depth and the floor's. The ball gone, the frame sees past them, and they are taken
+  out unless a pixel two away has a surface no farther than they are -- which is how a gaussian on the
+  rim of a thing is told. The floor two pixels down the picture is a little nearer than under the
+  gaussian, and by that it stood: 1 475 pixels of the still frame seen through, the same 1 475 after
+  every round, with what was made behind them made again at every frame.
+
+**What is done.**
+- `repainted` (scene_frame.slang) asks, after the means, the frame's pixel against the range of the
+  scene's nine round it and the scene's pixel against the frame's nine, by the same share. An edge a
+  pixel aside is inside both ranges; a line in one and not in the other is outside one.
+- `discoverGone` keeps a gaussian for a tap only where the tap is another surface than the one seen past
+  the gaussian: nearer than that by the tolerance. A rim has its thing on one side and a step behind it.
+
+The stage that moves (24 frames, 960x540, Metal, `--repaint 0.3 --skip-held`):
+
+| | frames 6, 12, 18, 24 (dB) | a frame | a still frame after: made |
+|---|---|---|---|
+| before | 28.49, 27.94, 27.78, 27.58 | 1.26 s | 8 600 (1 475 pixels seen through) |
+| the repaint by the pixel | 28.58, 28.13, 27.95, 27.82 | 1.32 s | 8 600 |
+| and the rim by the step behind | 28.74, 28.41, 28.30, 28.28 | 1.20 s | 4 350 (721) |
+
+Every path traced, before either, it read 28.55, 28.05, 28.01, 27.69 at 2.53 s a frame. Sponza's two
+passes: 1 872 827 and 1 878 013 gaussians standing (1 877 973 before), the views not taken 27.51, 23.15,
+25.66, 23.95 dB for 27.51, 23.15, 25.66, 23.96; the second pass makes 12 195 for 12 389. The 53 tests
+matching the scene's, `refin`, `neural`, `gone`, `discover` and `held` pass.
+
+**Not done.**
+- A still frame still makes 4 350 gaussians and 721 of its pixels stay seen through: the cube's faces are
+  still not clean and a faint band is left on the floor. What is known of it: it is the repaint's (six
+  still views with `--repaint 0` make 73 gaussians a frame and flag none again; `--refine` changes
+  nothing); the pixels flagged again are the same number after every round (2 900 to 3 000 of them), and
+  lie along the joints between the rows of the floor's squares, over the cube's faces and round the two
+  balls; the pixels seen through are the rims of the cube and of the ball that rolled. Tried and without
+  effect on those numbers, so not kept: taking a gaussian behind the frame's surface where the colour
+  changed (faces a turning cube left inside itself); the pixel's test as a share of the brightest
+  channel; only the scene's pixel outside the frame's nine. The gaussians taken at a flagged pixel are
+  made again by the same frame and flagged again: which of the two tests flags them, and why what is
+  made does not hold, is the next thing to find.
+- The probes' tiles are still by means: a narrow change inside what the scene holds is seen only by a
+  frame that traces it.
+- No test of either rule alone; the stage that moves is what shows them.
+
+## A scene shot from one camera stands a part of a pixel aside of its frames (27 Dec)
+
+Looking for why the repaint's means flag the joints of a floor at every still frame: the scene, drawn
+from the camera that made it, is not on its frame. One frame of the stage of the time QA (960x540,
+Metal), the gaussians made off the middle of their pixel by (x, y) pixels, drawn and compared with the
+stage path traced:
+
+| made at | dB |
+|---|---|
+| (0, 0), as it is | 29.16 |
+| (-0.25, -0.25) | 31.45 |
+| (-0.25, -0.39) | 31.38 (31.47 with 16 paths for 32) |
+| (0, -0.5) | 30.43 |
+| (-0.5, -0.5) | 30.10 |
+| (0.25, -0.25) | 29.82 |
+| (0.25, 0.25) | 25.91 |
+
+**What it is not.** Not the path tracer's shift of the camera between passes: the best place is the same
+with two passes as with four, and with no shift at all (`setAntialias(false)`) the frame reads 28.27.
+Not the rasteriser drawing aside: a splat's centre moved by the same at the draw gives the stage 31.54
+and leaves Sponza's views not taken where they were or lower (27.31, 23.15, 25.49, 23.92 for 27.50,
+23.18, 25.66, 23.94).
+
+**What it is taken for**, not shown: discs a pixel apart and nearly opaque are composited in an order,
+and the one drawn first covers part of its neighbour; from the eye that made them, where they stand in a
+grid on its pixels, that is the whole picture a part of a pixel to one side. From another eye the order
+is another and there is no one side.
+
+**What was done, and taken away the same day** (the section after the next: the blend by the nearest
+cures it for every eye, and with it a gaussian made aside reads 32.86 and 29.91 dB for 35.01 in the
+middle). `shoot --aside X Y` (0 0): a gaussian made that far off its pixel's middle
+(`RenderLookSettings::asideX/Y`, scene_render.slang). Not the default:
+
+| | as it is | `--aside -0.25 -0.3` |
+|---|---|---|
+| the stage that moves, frames 1, 6, 12, 18, 24 (dB) | 29.10, 28.70, 28.40, 28.30, 28.25 | 31.35, 30.65, 30.03, 29.85, 29.63 |
+| a frame; given back by the probes | 1.22 s; 26.6 % | 1.18 s; 21.4 % |
+| Sponza's first pass, four views of its walk (dB) | 28.80, 26.26, 22.39, 24.41 | 28.62, 26.11, 22.32, 24.51 |
+| Sponza, four views not taken (dB) | 27.50, 23.18, 25.67, 23.94 | 27.34, 23.20, 25.53, 23.91 |
+
+A walk's view is covered by gaussians made from several cameras, and the shift is right for one. The 53
+tests matching the scene's pass with the option at nothing.
+
+**Not done.**
+- The cause is not shown, only what it is not. If it is the order of the blend, the cure is at the draw
+  and for every eye; this is a correction for one.
+- The best place was looked for on one stage, by quarters of a pixel.
+- No test of the option.
+- A still frame after the stage that moved makes 2 150 gaussians with `--aside -0.25 -0.3` for 4 150
+  without (1 200 pixels flagged again at every round for 3 000; 754 seen through for 716): the scene
+  off its frame was most of what the repaint's means flagged, not all.
+
+## The part of a pixel aside was the blend's order: one surface's gaussians by the nearest (27 Dec)
+
+**The cause, shown.** The place a gaussian is best made at goes with how wide its disc is. One frame of
+the stage of the time QA, discs made at three widths (`--spread`) and four places:
+
+| `--spread` | (0, 0) | (-0.12, -0.15) | (-0.25, -0.3) | (-0.37, -0.45) |
+|---|---|---|---|---|
+| 0.35 | 30.29 | 31.21 | 30.71 | 29.21 |
+| 0.5 | 29.27 | 30.85 | 31.54 | 30.77 |
+| 0.7 | 26.46 | 27.97 | 29.43 | 30.24 |
+
+So it is the overlap: discs a pixel apart, nearly opaque, blended front to back, and the one that comes
+first takes its neighbour's pixel as well as its own.
+
+**What is done.** `RenderSettings::surfaceNearest` (splat_blend.slang; 0 everywhere but here). The
+gaussians that follow one another within 5 % of a depth are one surface at a pixel. What they cover is
+what the blend took from the transmittance over them, unchanged; the colour is theirs weighed by opacity
+times exp(-k (d² - the least d²)), d a centre's distance from the pixel. Weights, depth, mattes and lifts
+stay the blend's. `neural-scene shoot` draws its scene so, and `render` a scene that a shoot made
+(`--surface-nearest`, 1; 0 is the order).
+
+**The weights tried**, at the draw alone, on scenes already made (the stage's first frame; Sponza's
+first pass, four views of its walk and four not taken; dB):
+
+| weight | stage | Sponza, taken | Sponza, not taken |
+|---|---|---|---|
+| the order, as it was | 29.27 | 28.80, 26.26, 22.38, 24.40 | 27.50, 23.18, 25.66, 23.94 |
+| opacity | 31.83 | 29.52, 26.56, 22.44, 24.49 | 27.96, 23.20, 25.43, 24.02 |
+| opacity squared | 34.93 | 29.61, 26.63, 22.44, 24.45 | 28.02, 23.13, 25.35, 23.98 |
+| opacity to the 4th | 35.84 | 29.49, 26.59, 22.39, 24.37 | 27.95, 23.05, 25.23, 23.91 |
+| opacity to the 8th | 35.70 | 29.25, 26.46, 22.32, 24.30 | 27.77, 22.99, 25.15, 23.83 |
+| nearest, k = 0.5 | 33.60 | 29.68, 26.67, 22.46, 24.44 | 28.08, 23.14, 25.48, 24.00 |
+| nearest, k = 1 (kept) | 35.01 | 29.73, 26.70, 22.44, 24.40 | 28.11, 23.10, 25.48, 23.98 |
+| nearest, k = 2 | 36.11 | 29.69, 26.69, 22.40, 24.36 | 28.09, 23.05, 25.46, 23.94 |
+| nearest, k = 4 | 35.87 | 29.53, 26.62, 22.32, 24.31 | 27.97, 23.00, 25.41, 23.90 |
+
+k = 1 for Sponza's sake: 2 gives the stage a decibel more and takes from every view of the walk.
+
+**Shot with it**, the looks comparing the scene so drawn (Metal, 960x540):
+
+| | by the order | by the nearest |
+|---|---|---|
+| the stage that moves, `--skip-held`, frames 1, 6, 12, 18, 24 (dB) | 29.10, 28.70, 28.40, 28.30, 28.25 | 34.85, 33.20, 32.00, 32.03, 31.29 |
+| a frame; its passes; given back by the probes | 1.22 s; 0.62 s; 26.6 % | 1.26 s; 0.54 s; 14.7 % |
+| Sponza's first pass, gaussians standing | 1 872 827 | 1 868 726 |
+| that scene, four views taken (dB) | 28.81, 26.27, 22.39, 24.43 (drawn by the order) | 29.74, 26.72, 22.46, 24.44 |
+| that scene, four not taken (dB) | 27.51, 23.20, 25.68, 23.99 (drawn by the order) | 28.12, 23.12, 25.50, 24.03 |
+| Sponza's second pass with `--skip-held`, gaussians made | 12 195 | 10 882 |
+
+**Not done.**
+- Two of Sponza's views not taken read lower (23.20 to 23.12, 25.68 to 25.50). No weight tried spared
+  them; why those two is not looked at -- a guess is gaussians of two sizes on one surface, where the
+  order let the nearer one rule.
+- The ray tracer's route has no such blend: a scene so drawn has no traced equal.
+- A scene that was fitted (`fit`) is drawn by the order, as it was fitted.
+- No test of its own; Metal only. The 53 tests matching the scene's and the render tests (87 cases) pass.
+
+### After it: the depth that makes one surface, the still frame, `--aside` gone (27 Dec)
+
+**The depth.** The scenes of the table above (shot by the order, drawn by the nearest, k = 1), the share
+of a depth within which gaussians are one surface; the stage reads 34.99 to 35.03 at every one:
+
+| share | Sponza, taken | Sponza, not taken |
+|---|---|---|
+| 0.5 % | 29.25, 26.48, 22.40, 24.38 | 27.79, 23.09, 25.77, 23.97 |
+| 1 % | 29.31, 26.50, 22.40, 24.40 | 27.82, 23.09, 25.79, 23.97 |
+| 2 % (as first written) | 29.73, 26.70, 22.44, 24.40 | 28.11, 23.10, 25.48, 23.98 |
+| 5 % (kept) | 29.75, 26.75, 22.46, 24.48 | 28.14, 23.15, 25.47, 23.98 |
+| 10 % | 29.72, 26.79, 22.50, 24.73 | 28.16, 23.33, 25.41, 23.97 |
+| 20 % | 29.56, 26.73, 22.52, 24.75 | 28.08, 23.32, 25.39, 23.97 |
+| 40 % | 29.38, 26.65, 22.51, 24.75 | 27.95, 23.32, 25.30, 23.97 |
+| 100 % | 28.88, 26.57, 22.53, 25.08 | 27.82, 23.43, 25.12, 23.90 |
+
+5 %: the last that takes from no view more than 0.01 dB of what 2 % gave. 10 % reads 0.05 dB more on
+the mean of the eight and is not taken, a share that wide joining things that are apart.
+
+**The still frame** after the stage that moved makes 1 470 gaussians again for 4 150 by the order (440
+pixels flagged again a round for 3 000). The 714 pixels seen through -- the rims of the cube and of the
+ball that rolled -- are as they were.
+
+**Shot with 5 %**, the stage that moves reads 34.85, 33.21, 31.99, 32.07, 31.29 dB (34.85, 33.20, 32.00,
+32.03, 31.29 with 2 %), its frames 0.9 to 1.5 s each as before; the 53 tests matching the scene's and the
+render tests (87 cases) pass.
+
+**`--aside` is taken away**: with the blend by the nearest a gaussian made at (-0.12, -0.15) reads 32.86
+dB and at (-0.25, -0.3) 29.91, for 35.01 in the middle.
+
+**Not done.**
+- The third view not taken reads best at 1 % (25.79) and lower the wider the share: two surfaces close
+  together there, by the look of it. One share for a whole scene cannot serve both; what would is a
+  surface's own mark on its gaussians (the piece, or the normal), not tried.
+- The 714 pixels seen through at every still frame.
+
+## A surface seen aslant was half covered: `--inside-turned` 0.25 by default (27 Dec)
+
+Looking at why the cube of the stage that moves is dirty: its side, its top and the floor are darker in
+the scene than in the stage from the first frame, by what their cover lacks. A disc is as long as its
+pixel lies on the surface, but no longer than one over `--turned` (0.5: twice); a surface met at less
+than a half has discs too short for their pixels, and the draw thins what is narrower than it was made.
+
+| the stage's first frame | dB | cover: floor, cube's side, cube's top | the floor, scene / stage (red) |
+|---|---|---|---|
+| as it was | 35.01 | 0.936, 0.672, 0.797 | 0.1445 / 0.1548 |
+| `--inside-turned 0.25` | 36.04 | 0.999, 0.907, 0.978 | |
+| `--inside-turned 0.1` | 35.97 | 0.999, 0.999, 0.999 | |
+| `--turned 0.25` | 36.04 | 0.999, 0.907, 0.978 | |
+| `--turned 0.1` | 35.78 | 0.999, 0.999, 0.999 | |
+
+`--inside-turned` is the length for a gaussian whose four neighbours show its own surface, a silhouette
+keeping `--turned`; it was off since 22 Nov, when 0.1 took 0.03 to 0.36 dB from a walk's held views
+(drawn by the order). Now, drawn by the nearest:
+
+| | 0 (off) | 0.25 | 0.1 |
+|---|---|---|---|
+| the stage that moves, frames 1, 6, 12, 18, 24 (dB) | 34.85, 33.21, 31.99, 32.07, 31.29 | 35.82, 33.60, 32.28, 32.37, 31.60 | 35.74, 33.55, 32.23, 32.33, 31.54 |
+| its frame after the first | 1.23 s | 1.20 s | 1.21 s |
+| Sponza's first pass, gaussians standing | 1 869 119 | 1 799 869 | 1 797 014 |
+| four views taken (dB) | 29.76, 26.76, 22.48, 24.51 | 29.84, 26.78, 22.47, 24.49 | 29.86, 26.80, 22.50, 24.45 |
+| four not taken (dB) | 28.16, 23.14, 25.48, 24.03 | 28.23, 23.08, 25.53, 24.00 | 28.23, 23.03, 25.55, 23.99 |
+| cover of two views taken | 0.972, 0.983 | 0.990, 0.991 | 0.991, 0.992 |
+
+0.25 is the default: the stage gains 0.3 to 1.0 dB, Sponza stands within 0.08 dB either way with 4 % fewer
+gaussians.
+
+**Not done.**
+- The cube's side at 0.25 is covered 0.907, not whole; 0.1 covers it and reads 0.05 dB lower everywhere.
+- Sponza's views are covered 0.99 and not 1: where, not looked at.
+- The cube's dirt after it turned and came back is still there (frame 24 reads 31.60 for the first's
+  35.82); a gaussian whose middle is on a repainted pixel at the frame's surface taken out whatever its
+  weight changed nothing (33.24, 31.21 dB for 33.21, 31.29) and is not kept.
+- `sponza_knight`, the scene 22 Nov measured, was not found again.
+
+## The repaint's share, now that the scene stands on its frames: 0.2 for the time QA (27 Dec)
+
+0.3 was "past what a found scene is off its own frame by" when the scene stood a part of a pixel aside
+and its floors were dark. The stage that moves, `--skip-held`, 960x540, Metal:
+
+| `--repaint` | frames 1, 6, 12, 18, 24 (dB) | a frame after the first | given back by the probes | gaussians made in the last frame |
+|---|---|---|---|---|
+| 0.3 | 35.82, 33.60, 32.28, 32.37, 31.60 | 1.20 s | 14.8 % | 20 927 |
+| 0.2 | 35.82, 34.46, 33.57, 33.57, 33.17 | 1.36 s | 24.2 % | 28 858 |
+| 0.1 | 35.82, 34.66, 34.09, 34.13, 33.75 | 2.34 s | 54.1 % | 56 013 |
+| 0.05 | 35.82, 34.80, 34.46, 34.70, 34.37 | 2.99 s | 93.7 % | 208 113 |
+
+0.2 is the QA's now (`qa_time.py --repaint`): 1.6 dB in the last frame for an eighth more time. Under it
+the paths are given back half the frame and more. `shoot --repaint` itself stays 0, a scene that does
+not move having nothing to repaint.
+
+**Not done.**
+- With every pixel all but made again (0.05) the last frame still reads 1.4 dB under the first: what a
+  frame's own making leaves when the scene under it is not empty, not looked at.
+- A still frame's gaussians made again at 0.2 were not counted; Sponza was not shot with a repaint.
+

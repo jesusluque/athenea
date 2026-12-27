@@ -6,6 +6,56 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
+## Unreleased
+
+The `neural` branch, not merged.
+
+- `neural-scene shoot`: a wall behind a disc that overhangs an edge is held where
+  the scene has it beside. A scene shot again over the same views with nothing
+  changed made 15 711 gaussians of 539 089 and now 5 834, and 971 the time after;
+  the views not taken read the same.
+- `neural-scene shoot`: a surface held too coarse was made again at every pass
+  where a wider gaussian stood in front of the finer ones laid over it. A pixel's
+  width is now how fine it is drawn, and a wide gaussian is taken out where finer
+  ones are or are about to be: Sponza shot again over the same views makes 26 351
+  gaussians for 182 550, and stands at 1 884 022 for 2 173 195 after one pass,
+  the views not taken within a tenth of a dB.
+- `neural-scene shoot`: nothing is made behind what the scene has in front of a
+  look's surface -- a sheet was made again at every pass where a fringe of
+  something nearer stood before it. Sponza's passes over the same views make
+  12 496 and 6 400 gaussians for 26 351 and 20 086, the views not taken the same.
+- `neural-scene shoot --skip-held`: no path is traced where the scene already
+  holds the view's surface -- the pixel is the scene's, and only what the scene
+  lacks or what moved is path traced (`StageRenderer::setPathHeld`). A view of
+  Sponza shot again takes 1.28 s for 3.42 s (its path passes 0.11 s for 2.36 s),
+  the views not taken the same. Off unless asked.
+- The time QA shoots with `--repaint 0.2` (0.3): its last frame reads 33.17 dB
+  for 31.60 at 1.36 s a frame for 1.20.
+- `neural-scene shoot --inside-turned` is 0.25 by default (off): a surface
+  seen aslant was half covered and dark (a floor 0.94, a cube's side 0.67).
+  The stage that moves reads 35.82 to 31.60 dB for 34.85 to 31.29.
+- `neural-scene shoot` and `render`: a surface's gaussians at a pixel share
+  its colour by how near their centres are and not by the order of the blend
+  (`--surface-nearest`, 1; `RenderSettings::surfaceNearest`). The stage that
+  moves reads 34.85 to 31.29 dB for 29.10 to 28.25; Sponza's views taken
+  29.74, 26.72, 22.46, 24.44 for 28.81, 26.27, 22.39, 24.43.
+- `neural-scene shoot --repaint`: a change narrower than five pixels is seen
+  (a pixel against the nine round it), and a gaussian left in the air where a
+  thing stood is taken out. The stage that moves reads 28.74 to 28.28 dB for
+  28.49 to 27.58.
+- `neural-scene shoot`: a look's rounds of taking out what is gone end when a
+  round takes under a twentieth of the first. The stage that moves: a frame
+  1.26 s for 1.80 s, within 0.06 dB.
+- `neural-scene shoot --skip-held` with `--repaint`, by probes (`--probe`, 4):
+  one held pixel in four each way is path traced, and where a tile of them reads
+  apart from the scene the tile is traced whole. The stage that moves: a frame's
+  path passes 0.62 s for 1.24 s, the frames within 0.2 dB.
+- A stage's texture files are read and decompressed by threads of their own
+  (four at most: `ATHENEA_TEXTURE_THREADS`, `ATHENEA_TEXTURE_AHEAD_MB`) and given
+  to the device in the order they were asked for. Sponza's materials are
+  prepared in 17 s for 37 s, its first path traced frame in 25 s for 46 s.
+- `ATHENEA_SHOOT_TIMES`: `neural-scene shoot` says where each look's time went.
+
 ## 0.8.4 — 2026-12-27
 
 The branches `sss-detail` and `vdb-tutorial`, on 0.8.3.

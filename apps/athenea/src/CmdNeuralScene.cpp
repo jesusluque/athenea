@@ -140,6 +140,7 @@ struct SceneOptions {
     std::vector<std::string> lightsOff;               // shoot: the stage's lights switched off
     bool                     antialias = false;       // shoot: a new scene drawn with the 2D filter's compensation
     float                    shootSpread = 0.5F;      // shoot's own default: half a cell
+    float                    nearest = 1.0F;          // shoot, render: RenderSettings::surfaceNearest for a scene shot
     float                    exposure = 0.0F;
     // shoot
     std::string              stage;
@@ -148,11 +149,13 @@ struct SceneOptions {
     unsigned                 bounces = 4;
     std::string              lightChoice;             // shoot: what a path's one light a vertex is chosen by (athenea:lightChoice); empty: the engine's
     bool                     denoise = true;
+    bool                     skipHeld = false;        // shoot: no path where the scene holds the view's surface
+    uint32_t                 probe = 4;               // shoot: with --skip-held and --repaint, one pixel in this many each way is traced to find a light that changed (0: --repaint traces everything)
     float                    rayMargin = 0.0F;
     unsigned                 coarsest = 8;
     float                    glassOpacity = 0.05F;
     float                    turned = 0.5F;
-    float                    insideTurned = 0.0F;     // the same for a look's own gaussian that lies inside its surface (0: `turned`)
+    float                    insideTurned = 0.25F;     // the same for a look's own gaussian that lies inside its surface (0: `turned`)
     float                    pyramidTurned = 0.1F;    // the same for a cell of the levels above that lies inside its surface
     std::vector<double>      times;
     double                   timeStep = 0.0;
@@ -2077,6 +2080,26 @@ int runShoot(const SceneOptions& all) {
     const auto takeLook = [&](const render::Camera& camera, const std::string& name, double time, uint32_t footprint,
                               uint32_t samples, bool last, uint32_t frameFirst) -> int {
         const auto began = std::chrono::steady_clock::now();
+        // Where a look's time goes, said after its line (ATHENEA_SHOOT_TIMES): each stage ends in a wait for the device.
+        const bool timed = std::getenv("ATHENEA_SHOOT_TIMES") != nullptr;
+        std::vector<std::pair<std::string, double>> laps;
+        uint32_t rounds = 0;   // of what is gone and refined
+        std::string roundsTook;
+        auto lapAt = began;
+        const auto lap = [&](const char* what) {
+            if (timed) {
+                const auto now = std::chrono::steady_clock::now();
+                const double seconds = std::chrono::duration<double>(now - lapAt).count();
+                lapAt = now;
+                for (auto& [name, total] : laps) {
+                    if (name == what) {
+                        total += seconds;
+                        return;
+                    }
+                }
+                laps.emplace_back(what, seconds);
+            }
+        };
         auto colourOf = stage.displaySource("color");
         auto depthOf = stage.displaySource("depth");
         auto planesOf = stage.displaySource("material");
@@ -2132,6 +2155,7 @@ int runShoot(const SceneOptions& all) {
 
         render::RenderSettings settings;
         settings.madeSpread = madeAs;
+        settings.surfaceNearest = all.nearest;
         settings.width = width;
         settings.height = height;
         settings.depth = render::RenderSettings::Depth::Threshold;
@@ -2297,6 +2321,7 @@ int runShoot(const SceneOptions& all) {
                 records[k] = *record;
                 return ok();
             };
+            lap("known drawn");
             // WHAT THE RENDER SEES THROUGH IS GONE, AND WHAT IT MAKES FINER IS REFINED. Two things a look
             // finds of what the scene held, kept apart: a surface that is no longer there or no longer that
             // colour went at a time, and is stamped gone; a surface that is there, held by coarser gaussians
@@ -2305,13 +2330,20 @@ int runShoot(const SceneOptions& all) {
             // the scene as a look knows it, which is the finest there is.
             std::vector<uint32_t> newlyGone(instances.size(), 0);
             std::vector<uint32_t> newlyRefined(instances.size(), 0);
+            // A round that takes under a twentieth of what the first took is the last. Where the scene
+            // holds still a round ends by taking nothing, in one to four; where a light moved over it the
+            // rounds went on to the eighth taking a hundredth each (17 230, 1 020, 425, 253, 180, 159,
+            // 140, 112 at a sixth frame), every one of them the scene drawn four times more.
+            uint32_t firstTook = 0;
             for (uint32_t pass = 0; pass < 8; ++pass) {
+                ++rounds;
                 uint32_t through = 0;
                 uint32_t again = 0;
                 auto mask = discovery->seenThrough(frameColour, frameDepth, width, height, known.colour, known.depth,
                                                    all.tolerance, through, all.repaint, &again, &knownSize.colour,
                                                    all.refine, &projection, disc);
                 if (!mask) return report(mask.error());
+                lap("its mask");
                 if (pass == 0) {
                     firstThrough = through;
                     firstAgain = again;
@@ -2337,7 +2369,14 @@ int runShoot(const SceneOptions& all) {
                     render::RenderTargets drawn;
                     auto lifted = raster->render(camera, judged, carrying, drawn);
                     if (!lifted) return std::move(lifted).error();
+                    lap("carried");
+                    // The pieces judged are one wait of the device, not one each: by a view's hundredth frame
+                    // they are a hundred, and a look spent its time waiting for them in turn.
+                    auto counts = discovery->zeroWords(static_cast<uint32_t>(judgedAt.size()));
+                    if (!counts) return std::move(counts).error();
+                    gpu::CommandBatch marking(device);
                     uint32_t base = 0;
+                    uint32_t slot = 0;
                     for (const size_t k : judgedAt) {
                         const io::NeuralScenePiece& piece = scene.pieces[pieceOf[k]];
                         const uint32_t count = clouds[k]->count;
@@ -2347,17 +2386,27 @@ int runShoot(const SceneOptions& all) {
                         auto marked = discovery->markGone(lift->sums, base, records[k], count, stamp, 0.05F,
                                                           clouds[k].get(), &projection, all.refine * disc, most,
                                                           &carried, width, height, &frameDepth, all.tolerance,
-                                                          refining, &frameColour, all.repaint);
+                                                          refining, &frameColour, all.repaint, &marking, &*counts,
+                                                          slot);
                         if (!marked) return std::move(marked).error();
-                        if (*marked > 0) {
+                        base += count;
+                        ++slot;
+                    }
+                    ATHENEA_TRY(marking.submit(true));
+                    auto stamped = counts->readAll<uint32_t>(device);
+                    if (!stamped) return std::move(stamped).error();
+                    slot = 0;
+                    for (const size_t k : judgedAt) {
+                        const uint32_t marked = (*stamped)[slot++];
+                        if (marked > 0) {
                             auto kept = discovery->without(*clouds[k], records[k]);
                             if (!kept) return std::move(kept).error();
                             *clouds[k] = std::move(*kept);
-                            (refining ? newlyRefined : newlyGone)[k] += *marked;
-                            now += *marked;
+                            (refining ? newlyRefined : newlyGone)[k] += marked;
+                            now += marked;
                         }
-                        base += count;
                     }
+                    lap("marked");
                     return ok();
                 };
                 std::vector<size_t> own;
@@ -2388,6 +2437,7 @@ int runShoot(const SceneOptions& all) {
                     if (!drawn) return report(drawn.error());
                     auto drawnSize = raster->render(camera, bySize, settings, aloneSize);
                     if (!drawnSize) return report(drawnSize.error());
+                    lap("older alone");
                     for (uint32_t reason = 1; reason <= 2; ++reason) {
                         uint32_t flagged = 0;
                         uint32_t flaggedAgain = 0;
@@ -2400,6 +2450,7 @@ int runShoot(const SceneOptions& all) {
                             continue;
                         }
                         if (auto spared = discovery->sparePanes(*only, planes, width, height); !spared) return report(spared.error());
+                        lap("its mask");
                         // Gone, by the rule there was. Refined, only where nine tenths of a gaussian lie under
                         // finer ones: a parent a look covered part of stays the surface's where it did not reach.
                         if (auto done = carry(*only, older, reason == 1 ? gone : refined, reason == 2,
@@ -2409,11 +2460,20 @@ int runShoot(const SceneOptions& all) {
                         }
                     }
                 }
+                roundsTook += " " + std::to_string(now) + " (of " + std::to_string(through) + " through, " +
+                              std::to_string(again) + " again)";
                 if (now == 0) {
                     break;
                 }
                 if (auto again2 = drawKnown(); !again2) return report(again2.error());
+                lap("drawn again");
+                if (pass == 0) {
+                    firstTook = now;
+                } else if (uint64_t{now} * 20 < firstTook) {
+                    break;
+                }
             }
+            lap("gone and refined");
             // THE LOOKS TAKEN WHILE THE FRAME GATHERED END WITH ITS LAST. They were there for something to
             // draw before the frame was whole, made of a sixty-fourth and a sixteenth of its paths; what is
             // left of their discs goes, and the levels above the last look are made of the whole frame
@@ -2530,6 +2590,7 @@ int runShoot(const SceneOptions& all) {
         }
         // A frame's gathering looks are no parents: what a gaussian is laid over is what earlier frames
         // left, and the levels above it are the pyramid's.
+        lap("levels kept");
         if (hasBefore) {
             held.beforeSize = &beforeSize.colour;
             held.beforeDepth = &before.depth;
@@ -2553,6 +2614,7 @@ int runShoot(const SceneOptions& all) {
         auto look = discovery->fromRender(frameColour, frameDepth, planes, width, height, projection, held, how,
                                           frameIds, idsAt);
         if (!look) return report(look.error());
+        lap("made");
         // THE FRAME'S PYRAMID. Where the whole frame found surface the scene did not hold, it also leaves
         // the levels above: cells of 2, 4, 8... pixels of the same frame, each the mean of its pixels that
         // show the one surface -- a gaussian the right width for an eye that far again, and that far again.
@@ -2615,6 +2677,7 @@ int runShoot(const SceneOptions& all) {
                 pyramidMade += cloud->count;
             }
         }
+        lap("pyramid");
         std::string id;
         if (look->made > 0) {
             char label[96];
@@ -2659,6 +2722,16 @@ int runShoot(const SceneOptions& all) {
         // is four hundred pieces long.
         if (last) {
             if (auto written = io::writeNeuralScene(directory, scene); !written) return report(written.error());
+        }
+        lap("written");
+        if (timed) {
+            std::string said;
+            for (const auto& [what, seconds] : laps) {
+                char part[64];
+                std::snprintf(part, sizeof(part), " %s %.3f", what.c_str(), seconds);
+                said += part;
+            }
+            out("  the look's time:%s; %u rounds, taking%s\n", said.c_str(), rounds, roundsTook.c_str());
         }
         out("  %s at %g, %u paths a pixel, cells of %u: %u hold a surface, the scene held %u (%.1f%%), %u let the eye "
             "through; %u gaussians made (%u of them behind glass), %u gone and %u refined (seen through at %u "
@@ -2866,6 +2939,56 @@ int runShoot(const SceneOptions& all) {
             stage.setSceneCache(*cells, discovery->cacheSide(), discovery->cachePlanes(), discovery->cacheMin(),
                                 discovery->cacheCell());
         }
+        // WHAT THE SCENE HOLDS OF THIS VIEW IS NOT PATH TRACED AGAIN (--skip-held). The scene is drawn as a
+        // look asks it -- where it is, where it begins, how fine -- and the path tracer is handed its colour
+        // and depth a pixel: where the first hit is at that depth the pixel is the scene's and no path is
+        // traced, and anywhere else -- something moved, came or went -- it is traced as ever. Not where the
+        // frame's colour is asked about (--repaint, --relight, the light groups): those read every pixel.
+        // WITH A REPAINT, BY PROBES (--probe). A light that changed with nothing moved is found by tracing one
+        // pixel in --probe each way of what is held, a different one each frame; where a tile of probes reads
+        // apart from the scene the tile and those around it are path traced whole, and the look that follows
+        // repaints what it always did. The frame is traced twice, its probes and then what they gave back.
+        // A tile is given back at half the repaint: its probes' mean is of the whole tile, and a shadow's
+        // edge crossing it moves the mean by less than it moves a pixel (at the repaint itself the stage
+        // that moves read 27.2 dB at its sixth frame for 28.5).
+        bool heldGiven = false;
+        const uint32_t probe = all.repaint > 0.0F ? all.probe : 0u;
+        gpu::Buffer heldPicture;
+        render::RenderTargets has;
+        if (all.skipHeld && !instances.empty() && levels.size() == 1 && (!(all.repaint > 0.0F) || probe > 0) &&
+            !all.relight && withinNames.empty()) {
+            render::RenderSettings asLook;
+            asLook.surfaceNearest = all.nearest;
+            asLook.madeSpread = madeAs;
+            asLook.width = width;
+            asLook.height = height;
+            asLook.depth = render::RenderSettings::Depth::Threshold;
+            asLook.depthThreshold = 0.5F;
+            render::RenderSettings beginning = asLook;
+            beginning.depthThreshold = 0.4F * all.glassOpacity;
+            render::RenderTargets begins;
+            render::RenderTargets sized;
+            if (auto drawn = raster->render(camera, instances, asLook, has); !drawn) return report(drawn.error());
+            if (auto drawn = raster->render(camera, instances, beginning, begins); !drawn) return report(drawn.error());
+            std::vector<render::SplatInstance> bySize;
+            for (size_t k = 0; k < clouds.size(); ++k) {
+                auto instance = bySizeOf(k);
+                if (!instance) return report(instance.error());
+                bySize.push_back(*instance);
+            }
+            if (auto drawn = raster->render(camera, bySize, asLook, sized); !drawn) return report(drawn.error());
+            const render::Projection projection = render::projectionFor(camera, width, height);
+            auto held = discovery->heldForPaths(has.colour, has.depth, begins.depth, sized.colour, width, height,
+                                                all.tolerance, all.refine, projection, all.shootSpread, probe,
+                                                static_cast<uint32_t>(scene.snapshots.size()));
+            if (!held) return report(held.error());
+            stage.setPathHeld(*held, all.tolerance);
+            heldPicture = *held;
+            heldGiven = true;
+        }
+        if (!heldGiven) {
+            stage.setPathHeld(gpu::Buffer{}, 0.0F);
+        }
         size_t next = 0;
         double firstAt = 0.0;
         // Where a view's time goes, said in its line: the scene brought and drawn for its cover, the frame's
@@ -2877,6 +3000,34 @@ int runShoot(const SceneOptions& all) {
         double pathSeconds = 0.0;
         double lookSeconds = 0.0;
         const uint32_t firstSnapshot = static_cast<uint32_t>(scene.snapshots.size()) + 1;
+        if (heldGiven && probe > 0) {
+            const auto probesBegan = std::chrono::steady_clock::now();
+            // Not denoised: a probe is one traced pixel among held ones, which a denoiser takes for noise.
+            stage.setDenoise(false);
+            for (uint32_t pass = 0; pass < 65536; ++pass) {
+                if (auto drawn = stage.draw(camera, time, width, height, "rt"); !drawn) return report(drawn.error());
+                if (stage.pathConverged()) {
+                    break;
+                }
+            }
+            auto colourOf = stage.displaySource("color");
+            auto depthOf = stage.displaySource("depth");
+            if (!colourOf) return report(colourOf.error());
+            if (!depthOf) return report(depthOf.error());
+            if (colourOf->buffer == nullptr || depthOf->buffer == nullptr) {
+                err("the render left no colour or depth for the probes\n");
+                return kExitFailure;
+            }
+            auto again = discovery->probed(*colourOf->buffer, *depthOf->buffer, has.colour, has.depth, heldPicture, width,
+                                           height, all.tolerance, 0.5F * all.repaint, probe,
+                                           static_cast<uint32_t>(scene.snapshots.size()));
+            if (!again) return report(again.error());
+            stage.setDenoise(all.denoise);
+            stage.setPathHeld(heldPicture, all.tolerance);
+            pathSeconds += seconds(probesBegan);
+            out("  %s at %g: the probes gave %u pixels back to the paths (%.1f%% of the frame) after %.2f s\n",
+                name.c_str(), time, *again, 100.0 * *again / (double(width) * height), seconds(probesBegan));
+        }
         for (uint32_t pass = 0; pass < 65536 && next < levels.size(); ++pass) {
             const auto passBegan = std::chrono::steady_clock::now();
             if (auto drawn = stage.draw(camera, time, width, height, "rt"); !drawn) return report(drawn.error());
@@ -3353,6 +3504,7 @@ int runRenderStored(const SceneOptions& o, const io::NeuralScene& scene) {
         }
         render::RenderSettings settings;
         settings.madeSpread = madeAs;
+        settings.surfaceNearest = o.nearest;
         settings.width = frame.width;
         settings.height = frame.height;
         settings.timeStages = true;
@@ -4432,6 +4584,9 @@ int runRender(const SceneOptions& given) {
     }
     render::RenderSettings settings;
     settings.madeSpread = madeAs;
+    // A scene a shoot made is a frame's pixels turned gaussians, a surface's side by side: theirs is the
+    // blend by the nearest (RenderSettings::surfaceNearest). A scene fitted is drawn as it was fitted.
+    if (!scene->snapshots.empty()) settings.surfaceNearest = o.nearest;
     if (o.noAntialias) settings.antialiasOverride = false;   // dilated and not thinned: a disc narrower than a pixel stays opaque
     if (o.madeSpread >= 0.0F) settings.madeSpread = o.madeSpread;
     settings.width = width;
@@ -4684,6 +4839,10 @@ void addNeuralScene(CLI::App& app) {
     render->add_option("--frame", o.storedFrame, "a frame the scene stored (neural-scene shoot), counted from one: its camera, its size, the scene as it stood then");
     render->add_option("--lod", o.lod, "levels of detail: a gaussian narrower than this many pixels on the screen is drawn in place of the finer ones laid over it (0: the finest everywhere)");
     render->add_option("--budget", o.budget, "levels of detail by a count: the finest threshold that draws no more than this many gaussians from the view, in place of --lod");
+    render->add_option("--surface-nearest", o.nearest,
+                      "a surface's gaussians at a pixel share its colour by how near their centres are, the "
+                      "nearest softly by this, and not by the order they are blended in (0: by the order)")
+        ->check(CLI::Range(0.0, 16.0));
     render->add_option("--made-spread", o.madeSpread, "a scene drawn without the compensation pays it under this width: the sigma in pixels its discs were made at (shoot's --spread)");
     render->add_flag("--no-antialias", o.noAntialias, "no Mip-Splatting 2D filter compensation: a gaussian is spread a third of a pixel and keeps its opacity");
     render->add_option("--group", o.groups, "a group of lights' level (shoot --light-group): NAME=LEVEL, or NAME=R,G,B for a tint; * names every group not named. A group not named is at 1");
@@ -4760,10 +4919,16 @@ void addNeuralScene(CLI::App& app) {
     shoot->add_option("--bounces", o.bounces, "bounces after the first hit");
     shoot->add_option("--light-choice", o.lightChoice, "what a path's one light a vertex is chosen by (athenea:lightChoice)")
         ->check(CLI::IsMember({"power", "reach", "seen"}));
+    shoot->add_flag("--skip-held,!--no-skip-held", o.skipHeld, "no path is traced where the scene already holds the view's surface: the pixel is the scene's, and only what the scene lacks, or what moved, is path traced (off; not with --relight or light groups; with --repaint, by --probe)");
+    shoot->add_option("--probe", o.probe, "with --skip-held and --repaint: one held pixel in this many each way is path traced, a different one each frame, and where a tile of them reads apart from the scene the tile is traced whole (4; 0: --repaint traces every pixel)")->check(CLI::Range(0, 16));
     shoot->add_flag("--denoise,!--no-denoise", o.denoise, "denoise the whole frame before its last look (on; --no-denoise leaves it as it gathered)");
     shoot->add_option("--ray-margin", o.rayMargin, "athenea:rayMargin");
     shoot->add_option("--coarsest", o.coarsest, "pixels a side of the first look's cells (a power of two; 1: one look, when the frame is whole)");
     shoot->add_option("--spread", o.shootSpread, "a gaussian's standard deviation, in cells at its depth");
+    shoot->add_option("--surface-nearest", o.nearest,
+                      "a surface's gaussians at a pixel share its colour by how near their centres are, the "
+                      "nearest softly by this, and not by the order they are blended in (0: by the order)")
+        ->check(CLI::Range(0.0, 16.0));
     shoot->add_option("--tolerance", o.tolerance, "a surface is already held where the scene's depth is within this share of the render's");
     shoot->add_option("--refine", o.refine, "a surface held with gaussians more than this many times as wide as this look's is made again, finer");
     shoot->add_option("--repaint", o.repaint, "a surface held whose colour is off the render's by more than this share is made again (0: held by its depth alone)");

@@ -4356,6 +4356,9 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             paths.cacheMin = sceneCacheMin_;
             paths.cacheCell = sceneCacheCell_;
             paths.cacheRevision = sceneCacheRevision_;
+            paths.held = pathHeld_.valid() && pathHeldTolerance_ > 0.0F ? &pathHeld_ : nullptr;
+            paths.heldTolerance = pathHeldTolerance_;
+            paths.heldRevision = pathHeldRevision_;
             paths.errorTarget = pathError_.load();
             paths.headlight = headlight_.load() && (frame.lights == nullptr || frame.lights->count() == 0);
             PathState now;
@@ -4387,6 +4390,7 @@ Result<void> Engine::render(const render::Projection& base, const render::Render
             now.cameraEnd = projection.viewToWorldEnd;
             now.error = paths.errorTarget;
             now.revision = revision_.load();
+            now.held = paths.held != nullptr ? pathHeldRevision_ : 0;
             if (renderTags != nullptr) {
                 // Which purposes are drawn is part of what a path finds.
                 uint64_t hash = 1469598103934665603ull;

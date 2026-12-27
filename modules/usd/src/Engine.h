@@ -676,6 +676,14 @@ public:
         sceneCacheCell_ = cell;
         ++sceneCacheRevision_;
     }
+    /// What the frame's owner holds a pixel (technique::PathSettings::held); an
+    /// invalid buffer or a tolerance of 0 for none. Set between frames, by the
+    /// thread that draws. Each call is a new revision, and starts the mean again.
+    void setPathHeld(const gpu::Buffer& held, float tolerance) {
+        pathHeld_ = held;
+        pathHeldTolerance_ = tolerance;
+        ++pathHeldRevision_;
+    }
     /// Whether a stage with no light is lit from the eye by the path tracer
     /// (technique::PathSettings::headlight). On by default; off, such a stage
     /// is dark but for what glows.
@@ -985,6 +993,9 @@ private:
     std::array<float, 3>                      sceneCacheMin_{0.0F, 0.0F, 0.0F};
     float                                     sceneCacheCell_ = 0.0F;
     uint64_t                                  sceneCacheRevision_ = 0;
+    gpu::Buffer                               pathHeld_;   ///< technique::PathSettings::held, set by whoever keeps it
+    float                                     pathHeldTolerance_ = 0.0F;
+    uint64_t                                  pathHeldRevision_ = 0;
     gpu::Buffer                               groupPlane_;   ///< one group's plane, while it is denoised
     bool                                      groupRestValid_ = false;   ///< the plane after the groups' holds this frame's rest
     std::optional<gpu::ComputeKernel>         groupsWhole_;  ///< a denoised frame's groups made to add up to it
@@ -1152,6 +1163,7 @@ private:
         float        error = 0.0F;
         uint64_t     revision = 0;
         uint64_t     tags = 0;         ///< a hash of the render tags drawn: purposes that change start the mean again
+        uint64_t     held = 0;         ///< which pixels its owner holds (setPathHeld): another set starts the mean again
         bool         traced = false;   ///< the last frame was path traced at all
         /// Mat4 has no comparison of its own, so the camera is compared
         /// element by element: identical bits are what "has not moved" means.
@@ -1173,7 +1185,7 @@ private:
                    distortionK1 == o.distortionK1 && distortionK2 == o.distortionK2 && width == o.width &&
                    height == o.height && samples == o.samples && bounces == o.bounces && adaptive == o.adaptive && mis == o.mis &&
                    glassShadows == o.glassShadows && headlight == o.headlight && rayMargin == o.rayMargin &&
-                   error == o.error && revision == o.revision && tags == o.tags && traced == o.traced;
+                   error == o.error && revision == o.revision && tags == o.tags && held == o.held && traced == o.traced;
         }
     };
     PathState                                 pathState_;

@@ -356,6 +356,18 @@ struct RenderSettings {
     enum class Depth { Mean, Threshold };
     Depth    depth = Depth::Mean;
     float    depthThreshold = 0.5F;
+    /// ONE SURFACE'S GAUSSIANS AT A PIXEL, BY HOW NEAR THEY ARE AND NOT BY
+    /// THEIR ORDER (over 0; splat_blend.slang). Discs a pixel apart and
+    /// nearly opaque are blended front to back, and the one that comes first
+    /// covers part of its neighbour: a scene made of a frame's pixels stands
+    /// a part of a pixel aside of that frame, and blurred. With this the
+    /// gaussians that follow one another within 5 % of a depth are one
+    /// surface: together they cover what the blend says they cover, and its
+    /// colour is theirs weighed by opacity times exp(-this * (d^2 - the
+    /// least d^2)), d a centre's distance from the pixel in pixels -- the
+    /// nearest centre's, softly. Only the colour: weights, depth, lifts and
+    /// mattes are the blend's own. 0: the blend as it always was.
+    float    surfaceNearest = 0.0F;
     /// CRYPTOMATTE. Keep, beside the colour, which prims covered each pixel
     /// and by how much: `RenderTargets::crypto`, the `CryptoObject` layers of
     /// the Cryptomatte specification. Only the clouds that carry per-gaussian

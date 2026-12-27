@@ -14,8 +14,10 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -156,6 +158,12 @@ private:
     /// A file under the search path whose name matches but for what a
     /// packager changes; empty if there is none.
     [[nodiscard]] std::filesystem::path besideByName(const std::string& name) const;
+    [[nodiscard]] std::filesystem::path besideByNameLocked(const std::string& name) const;
+    /// A file read and decompressed, nothing of the device touched: what
+    /// commit's threads do ahead of loadFile, which takes it from `fetched_`.
+    struct Fetched;
+    [[nodiscard]] Result<std::shared_ptr<Fetched>> fetch(const std::string& path,
+                                                         const std::function<void(uint64_t)>& admit = {}) const;
     [[nodiscard]] Result<void> writeRecords();
 
     gpu::Device*                                          device_ = nullptr;
@@ -173,6 +181,8 @@ private:
     /// asset's own packaging changed. Built once, on the first miss.
     mutable std::map<std::string, std::filesystem::path>  beside_;
     mutable bool                                          besideBuilt_ = false;
+    mutable std::mutex                                    besideGuard_;
+    std::map<std::string, Result<std::shared_ptr<Fetched>>> fetched_;   ///< read ahead by commit, a path
     std::vector<Entry>                                    entries_;
     std::map<std::pair<std::string, std::string>, uint32_t> ids_;
     std::vector<Slot>                                     slots_;

@@ -30,7 +30,8 @@ parser.add_argument("--samples", type=int, default=32)
 parser.add_argument("--bounces", type=int, default=3)
 # A stage that moves is asked about colour too: what stood where a surface of another colour now stands is
 # taken out, which depth alone does not say of a ball's foot on the floor it rolled over.
-parser.add_argument("--repaint", default="0.3")
+# 0.2: the scene stands on its frames now (docs/decisions.md, 27 Dec), and a third was what it took when it did not.
+parser.add_argument("--repaint", default="0.2")
 parser.add_argument("--shoot-options", default="", help="more options for shoot, as one string (--relight)")
 parser.add_argument("--skip-shoot", action="store_true")
 # `athenea compare` runs its kernels through gpe, which has Metal and CUDA and neither Vulkan nor D3D12: on a

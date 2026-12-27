@@ -180,10 +180,17 @@ stage or the device runs there between frames, and only the tools that queue
 
 ### 1.3.1 What a rasterised frame of splats can also keep, and be drawn by
 
-Three things ride on the splat rasteriser without changing a frame that asks
+Four things ride on the splat rasteriser without changing a frame that asks
 for none of them (the `neural` branch; `docs/decisions.md`, 11 Nov, has what
 each measured):
 
+- **One surface's gaussians by the nearest** (`RenderSettings::surfaceNearest`, in
+  `splat_blend.slang`): over 0, the gaussians that follow one another within
+  5 % of a depth are one surface at that pixel; what they cover is the
+  blend's, and the colour is theirs weighed by opacity and by how near each
+  centre is to the pixel. Only the colour changes -- weights, depth, mattes
+  and lifts are the blend's. `neural-scene shoot` and `render` set it for a
+  scene made of frames' pixels; nothing else does.
 - **The trace** (`RenderSettings::trace`, `shaders/athenea/splat/splat_trace.slang`):
   each pixel's four heaviest gaussians by slot, weight and depth, with what
   the list had no room for and what closed the walk. Kept by the blend's

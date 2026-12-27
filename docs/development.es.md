@@ -188,10 +188,18 @@ desde el hilo del servidor.
 
 ### 1.3.1 Lo que un frame rasterizado de splats puede además guardar, y con qué puede dibujarse
 
-Tres cosas van sobre el rasterizador de splats sin cambiar un frame que no pide
+Cuatro cosas van sobre el rasterizador de splats sin cambiar un frame que no pide
 ninguna (la rama `neural`; `docs/decisions.md`, 11 nov, tiene lo que midió
 cada una):
 
+- **Las gaussianas de una superficie, por la más cercana** (`RenderSettings::surfaceNearest`, en
+  `splat_blend.slang`): por encima de 0, las gaussianas que se siguen dentro
+  de un 5 % de una profundidad son una superficie en ese píxel; lo que cubren
+  es lo de la mezcla, y el color es el suyo pesado por la opacidad y por lo
+  cerca que queda cada centro del píxel. Solo cambia el color: los pesos, la
+  profundidad, los mattes y los lifts son los de la mezcla. `neural-scene
+  shoot` y `render` lo ponen para una escena hecha de los píxeles de unos
+  frames; nada más lo hace.
 - **La trace** (`RenderSettings::trace`, `shaders/athenea/splat/splat_trace.slang`):
   las cuatro gaussianas de más peso de cada píxel por slot, peso y profundidad, con lo
   que no cupo en la lista y lo que cerró el recorrido. La guardan los entry points
