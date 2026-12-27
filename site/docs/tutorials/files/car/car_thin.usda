@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    subLayers = [@car.usda@]
+    doc = """Copyright (c) 2026 jesus luque.
+    The car with its glass declared thin-walled, as mesh2splat reads its open sheet."""
+)
+
+over "World"
+{
+    over "Set"
+    {
+        over "Car"
+        {
+            over "_materials"
+            {
+                over "Glass"
+                {
+                    over "bnode__Principled_BSDF"
+                    {
+                        bool inputs:geometry_thin_walled = 1
+                    }
+                }
+            }
+        }
+    }
+}

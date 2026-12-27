@@ -914,6 +914,28 @@ reflection was an eighth of what it should be.
   first transfer does not draw it either. A slab still covers twice (about 1% of transmission). The lamps'
   lobe on a sheet (`specularLobe`) and a mesh light's keep Schlick's Fresnel.
 
+### An open sheet is thin to `mesh2splat` and one interface to the path tracer (27 Dec)
+
+Car Concept (Khronos glTF sample, CC BY 4.0) has every window as one open sheet: 1535 points and 2880
+triangles in the windshield, no face with an opposite normal near it. Its material carries
+`KHR_materials_transmission` and no `KHR_materials_volume`, which glTF reads as a thin wall.
+
+- **What each side reads.** `mesh2splat` finds the open sheet and bakes it as a thin wall (`2R/(1+R)`). The
+  path tracer reads only the material: `kMaterialThinGlass` comes from `transmission->thinWalled`, which this
+  file does not set, so the sheet is traced as one interface (`R`).
+- **Measured** (960 x 540, 256 paths, over the glass pixels): the path trace as authored 0.299 0.269 0.273;
+  the gaussians 0.400 0.416 0.440; the path trace with `inputs:geometry_thin_walled = 1` set on the glass
+  0.371 0.392 0.418. The car without its glass reads 0.042 there, so the glass's reflection is most of it.
+  The Glass validation goes from relMSE 1.264 to 0.492 with the flag set (the mesh on the raster route
+  0.495). It is a difference in reading, not in conversion.
+- **What the tutorial does.** Its stage sets the flag on the glass material, so the reference and the
+  gaussians read the same glass. With a cell of 960 pixels and at most a million gaussians a material, the
+  car is 4,390,410 gaussians: Glass 0.523, the body paint 0.179, the rims 0.092 (15,333,904 at a cell of
+  1920 pixels: 0.49, 0.178, 0.18), and on a box around the car the means are 1.00 1.03 0.98 of the path
+  trace's. A frame at 1920 x 1080 is 110.2 ms against 236.8 ms (release, median of 30 frames, M5 Pro).
+- **Not done.** The path tracer applying the same sheet detection, so a stage needs no flag. `--validate`
+  renders its reference before converting, which is why the detection is not handed to it from the bake.
+
 ### The splats by the device's rasteriser (`RenderSettings::quads`, `ATHENEA_SPLAT_QUADS`)
 - **Why.** On the town's flight the UE plugin draws the same cut in 6.4 to
   15.6 ms where athenea takes 43 to 66 (same RTX 3070 Laptop, D3D12, 1080p).
@@ -33776,11 +33798,40 @@ subsurface lobe as diffuse, so the solve is not expected to reach the solve-off 
 
 | part | before: relMSE, mean / path trace | after | the medium the solve took |
 |---|---|---|---|
-| marble bust (Poly Haven) | 2.50, 2.22 2.44 2.91 | 0.129, 1.05 1.06 1.05 | 2.8, 1.7, 1.7 cm; colour 0.36 0.32 0.27 |
+| marble bust (Poly Haven), its roughness map missing | 2.50, 2.22 2.44 2.91 | 0.129, 1.05 1.06 1.05 | 2.8, 1.7, 1.7 cm; colour 0.36 0.32 0.27 |
 | skin head | 1.38, 1.36 2.30 2.70 | 0.090, 0.92 1.01 1.05 | 1.0, 0.35, 0.2 cm; colour 0.53 0.33 0.28 |
 
 `mesh2splat_subsurface_graph` holds it: the energy test's cube with its colour and radius computed by a
 graph must print the cube's 3 mm radius and its colour, read back from the material.
+
+The bust's row was measured with its roughness EXR absent: the read failed and the whole material fell
+back to its defaults (white, glossy, no colour or normal map). With the file in place the solve washed the
+bust out -- no hair, no veins (relMSE 0.113, the mesh raster 0.084, the solve off 0.062). Two causes, both
+in `sssOut`:
+
+- **What leaves was divided by each gaussian's own base colour.** The frame multiplies the answer by that
+  colour again, so the texture cancelled: every gaussian came out in the grid's smooth colour. It is
+  divided now by the part's area-weighted mean base colour (a third `sssOut` phase sums it into `sums`
+  16-19), so the light that leaves takes the colour where it leaves, as a random walk takes the albedo
+  where it enters. A part of one colour gives what it gave.
+- **The grid spread what leaves close by over a cell and more.** The share of Burley's normalised profile
+  (2015) that leaves within half a cell of where it entered, 1 - e^(-r/d)/4 - 3 e^(-r/3d)/4 with d the
+  mean free path over 1.9 - A + 3.5 (A - 0.8)^2 (the host's inversion), stays with the gaussian's own
+  light, which carries the cavities and the normal map; the solve gives the rest. The bust's 8.6 mm cells
+  against its 2.8 cm red path keep about 15 % local.
+
+Same settings as the table (960x540, 600 000 gaussians, 256 paths, 64 bake samples), relMSE against the
+path trace, the mesh raster beside it:
+
+| part | the solve as it was | near share kept | and the mean colour | mesh raster | solve off |
+|---|---|---|---|---|---|
+| marble bust, all its maps | 0.113 | 0.092 | 0.080 | 0.084 | 0.062 |
+| skin head | -- | 0.066 | 0.054 | 0.053 | |
+
+Means of the bust with both: 0.191 0.197 0.161 against the path trace's 0.183 0.188 0.156. 1.5 M
+gaussians at 1920x1080 with the near share alone gave 0.099: resolution was not what was missing. The
+solve-off number stays lower because the reference takes the subsurface lobe as diffuse. The
+`mesh2splat_subsurface*` tests pass unchanged (3 of 3).
 
 Timings, release, this Mac (M-series), warm shader caches, medians of five runs alternating 0.8.2 and
 0.8.3 after a warm-up, the energy test's cube (24 960 gaussians, grid 32, 600 sweeps, 16 bake samples):

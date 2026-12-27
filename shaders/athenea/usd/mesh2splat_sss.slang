@@ -41,7 +41,7 @@ struct SssParams {
     float  omega;         ///< SOR's relaxation
     uint   parity;        ///< sssSweep: which of the red and black cells
     uint   zeroCount;     ///< sssZero: words
-    uint   phase;         ///< sssOut: 0 sums what it would give (sssBalance), 1 writes it
+    uint   phase;         ///< sssOut: 2 sums the base colour by area, 0 what it would give (sssBalance), 1 writes it
     uint   partials;      ///< sssBalance: the groups' partial sums to fold
 };
 
@@ -60,7 +60,7 @@ RWStructuredBuffer<float>   fluence;   // a cell: 3 x `coefficients`, the unknow
 RWStructuredBuffer<uint>    counters;  // [0] cells changed (sssFlood); [1], [2] residual and source (sssResidual)
 RWStructuredBuffer<uint>    zeroed;    // sssZero's target
 RWStructuredBuffer<float>   partial;   // six floats a group of 64: what sssOut and sssExit sum
-RWStructuredBuffer<float>   sums;      // [0..5] the gaussians' a E and a M, [6..11] the grid's in and out, [12..14] kappa
+RWStructuredBuffer<float>   sums;      // [0..5] the gaussians' a E and a M, [6..11] the grid's in and out, [12..14] kappa, [16..19] a times base colour and a
 // THE MEDIUM, per channel: [0] sigma_a (per unit length), [1] D, [2] the
 // colour that comes back out, [3] the mean free path and the area it was
 // averaged over (0: the stage's constants stood).
@@ -405,6 +405,28 @@ bool exitCell(int3 c) {
     return false;
 }
 
+/// THE SHARE THAT LEAVES WITHIN HALF A CELL OF WHERE IT ENTERED, per
+/// channel. A scattering profile is sharply peaked: much of what enters
+/// leaves close by, and a grid of cell h spreads that over a cell and more,
+/// which washes out what the surface's own light carries -- the cavities, a
+/// normal map's relief. That share stays with the gaussian's own light, and
+/// the rest is the solve's. Burley's normalised profile (2015),
+/// R(r) = (e^(-r/d) + e^(-r/3d)) / (8 pi d r), whose share within r is
+/// 1 - e^(-r/d)/4 - 3 e^(-r/3d)/4, with d the mean free path over
+/// s = 1.9 - A + 3.5 (A - 0.8)^2 (A the colour that comes back out), the
+/// searchlight fit the host's inversion takes.
+float3 nearShare(float h) {
+    float3 share;
+    [unroll] for (uint c = 0; c < 3u; ++c) {
+        const float a = clamp(medium[2][c], 0.0, 1.0);
+        const float s = 1.9 - a + 3.5 * (a - 0.8) * (a - 0.8);
+        const float d = max(medium[3][c] / s, 1e-9);
+        const float r = 0.5 * h;
+        share[c] = saturate(1.0 - 0.25 * exp(-r / d) - 0.75 * exp(-r / (3.0 * d)));
+    }
+    return share;
+}
+
 /// What leaves beside each gaussian, M = |n|_1 G phi / h -- phi taken
 /// trilinearly among the eight cell centres around it, over those that show
 /// a face outside, so that neighbours do not step at the cells' edges -- at
@@ -417,7 +439,7 @@ bool exitCell(int3 c) {
 void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV_GroupThreadID) {
     float zero6[6] = { 0, 0, 0, 0, 0, 0 };
     if (tid.x >= sss.count) {
-        if (sss.phase == 0u) groupSums(lid.x, gid.x, zero6);
+        if (sss.phase != 1u) groupSums(lid.x, gid.x, zero6);
         return;
     }
     const float4 f = frame[0];
@@ -446,12 +468,25 @@ void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV
     const float stairs = staircaseOf(tid.x);
     // The frame multiplies the body by the gaussian's own colour (its base
     // colour, records 11-13), not by the medium's: what leaves is divided by
-    // that, so a ketchup whose subsurface colour is far from its base colour
-    // comes back as the solve let it out.
+    // the part's mean of that colour (PHASE 2, sums 16-19), so a ketchup
+    // whose subsurface colour is far from its base colour comes back as the
+    // solve let it out, and a texture's veins still show over it -- the
+    // light that leaves takes the colour where it leaves, as a walk takes
+    // the albedo where it enters.
     const float3 albedo = max(albedoOf(tid.x), float3(1e-3));
+    if (sss.phase == 2u) {
+        const float a = areaOf(tid.x);
+        float v[6] = { a * albedo.x, a * albedo.y, a * albedo.z, a, 0.0, 0.0 };
+        groupSums(lid.x, gid.x, v);
+        return;
+    }
+    float3 meanAlbedo = albedo;
+    if (sums[19] > 0.0) {
+        meanAlbedo = max(float3(sums[16], sums[17], sums[18]) / sums[19], float3(1e-3));
+    }
     float3 leaves;
     [unroll] for (uint c = 0; c < 3u; ++c) {
-        leaves[c] = stairs * boundaryConductance(c) / f.w / albedo[c] / total;
+        leaves[c] = stairs * boundaryConductance(c) / f.w / meanAlbedo[c] / total;
     }
     // PHASE 0: what it would give for the constant harmonic, and what it
     // received, each by its share of the surface (sssBalance sums them).
@@ -471,8 +506,10 @@ void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV
         groupSums(lid.x, gid.x, v);
         return;
     }
+    const float3 near = nearShare(f.w);
     for (uint k = 0; k < sss.coefficients; ++k) {
-        direct[tid.x * sss.coefficients + k] *= keep;
+        const float d = direct[tid.x * sss.coefficients + k];
+        direct[tid.x * sss.coefficients + k] = keep * d;
         [unroll] for (uint c = 0; c < 3u; ++c) {
             float phi = 0.0;
             [unroll] for (uint q = 0; q < 8u; ++q) {
@@ -481,7 +518,9 @@ void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV
                 }
             }
             const uint at = tid.x * k3 + k * 3u + c;
-            bounced[at] = keep * bounced[at] + sss.weight * sums[12u + c] * leaves[c] * phi;
+            const float own = d + bounced[at];
+            bounced[at] = keep * bounced[at]
+                        + sss.weight * (near[c] * own + (1.0 - near[c]) * sums[12u + c] * leaves[c] * phi);
         }
     }
 }

@@ -1,0 +1,190 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = """Copyright (c) 2026 jesus luque.
+    The car's TX clouds and catcher, framed as the validation's path trace. Generated."""
+)
+
+def Xform "World"
+{
+    def "Brake" (
+        prepend references = @clouds/Brake.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Brakelight" (
+        prepend references = @clouds/Brakelight.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Dashboard" (
+        prepend references = @clouds/Dashboard.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Disc" (
+        prepend references = @clouds/Disc.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Floormat" (
+        prepend references = @clouds/Floormat.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Glass" (
+        prepend references = @clouds/Glass.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Hardware" (
+        prepend references = @clouds/Hardware.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Headlight" (
+        prepend references = @clouds/Headlight.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Interior_1" (
+        prepend references = @clouds/Interior_1.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Interior_2" (
+        prepend references = @clouds/Interior_2.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Interior_3_Carmine" (
+        prepend references = @clouds/Interior_3_Carmine.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "License" (
+        prepend references = @clouds/License.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Material_2" (
+        prepend references = @clouds/Material_2.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Mechanical" (
+        prepend references = @clouds/Mechanical.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Mirror" (
+        prepend references = @clouds/Mirror.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Paint_1_Carmine" (
+        prepend references = @clouds/Paint_1_Carmine.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Paint_2_Carmine" (
+        prepend references = @clouds/Paint_2_Carmine.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Panel_Sides" (
+        prepend references = @clouds/Panel_Sides.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Rim1" (
+        prepend references = @clouds/Rim1.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Rim2" (
+        prepend references = @clouds/Rim2.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Signallight" (
+        prepend references = @clouds/Signallight.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Tireside" (
+        prepend references = @clouds/Tireside.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Tiretread" (
+        prepend references = @clouds/Tiretread.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def "Catcher" (
+        prepend references = @clouds/car_catcher.usdc@</World/Splats>
+    )
+    {
+    }
+
+    def Camera "Cam"
+    {
+        float focalLength = 45.0
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float2 clippingRange = (0.01, 100.0)
+        matrix4d xformOp:transform = ( (0.735931, 0, -0.677057, 0), (-0.06939, 0.994734, -0.075424, 0), (0.673491, 0.102488, 0.732056, 0), (4.6, 1.25, 4.9, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1.0
+        asset inputs:texture:file = @autoshop_01_4k.hdr@
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Cam>
+        uniform int2 resolution = (960, 540)
+        rel products = </Render/Settings/Product>
+        def RenderProduct "Product"
+        {
+            uniform token productName = "car_gs.exr"
+            rel orderedVars = </Render/Settings/Product/Color>
+            def RenderVar "Color"
+            {
+                uniform string sourceName = "color"
+            }
+        }
+    }
+}
