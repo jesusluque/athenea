@@ -914,6 +914,28 @@ reflection was an eighth of what it should be.
   first transfer does not draw it either. A slab still covers twice (about 1% of transmission). The lamps'
   lobe on a sheet (`specularLobe`) and a mesh light's keep Schlick's Fresnel.
 
+### An open sheet is thin to `mesh2splat` and one interface to the path tracer (27 Dec)
+
+Car Concept (Khronos glTF sample, CC BY 4.0) has every window as one open sheet: 1535 points and 2880
+triangles in the windshield, no face with an opposite normal near it. Its material carries
+`KHR_materials_transmission` and no `KHR_materials_volume`, which glTF reads as a thin wall.
+
+- **What each side reads.** `mesh2splat` finds the open sheet and bakes it as a thin wall (`2R/(1+R)`). The
+  path tracer reads only the material: `kMaterialThinGlass` comes from `transmission->thinWalled`, which this
+  file does not set, so the sheet is traced as one interface (`R`).
+- **Measured** (960 x 540, 256 paths, over the glass pixels): the path trace as authored 0.299 0.269 0.273;
+  the gaussians 0.400 0.416 0.440; the path trace with `inputs:geometry_thin_walled = 1` set on the glass
+  0.371 0.392 0.418. The car without its glass reads 0.042 there, so the glass's reflection is most of it.
+  The Glass validation goes from relMSE 1.264 to 0.492 with the flag set (the mesh on the raster route
+  0.495). It is a difference in reading, not in conversion.
+- **What the tutorial does.** Its stage sets the flag on the glass material, so the reference and the
+  gaussians read the same glass. With a cell of 960 pixels and at most a million gaussians a material, the
+  car is 4,390,410 gaussians: Glass 0.523, the body paint 0.179, the rims 0.092 (15,333,904 at a cell of
+  1920 pixels: 0.49, 0.178, 0.18), and on a box around the car the means are 1.00 1.03 0.98 of the path
+  trace's. A frame at 1920 x 1080 is 110.2 ms against 236.8 ms (release, median of 30 frames, M5 Pro).
+- **Not done.** The path tracer applying the same sheet detection, so a stage needs no flag. `--validate`
+  renders its reference before converting, which is why the detection is not handed to it from the bake.
+
 ### The splats by the device's rasteriser (`RenderSettings::quads`, `ATHENEA_SPLAT_QUADS`)
 - **Why.** On the town's flight the UE plugin draws the same cut in 6.4 to
   15.6 ms where athenea takes 43 to 66 (same RTX 3070 Laptop, D3D12, 1080p).
