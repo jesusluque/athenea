@@ -34550,3 +34550,97 @@ not move having nothing to repaint.
   frame's own making leaves when the scene under it is not empty, not looked at.
 - A still frame's gaussians made again at 0.2 were not counted; Sponza was not shot with a repaint.
 
+
+## Light through glass counted once, and a smooth vertex's lights counted whole (27 Dec)
+
+**What was asked.** The fireflies of paths that cross glass and reach a lamp: k39 of the 4 Dec section --
+flat Sponza with its four lights and the glass knight (`flat_glass.usda`), the view from (887.1, 165.6,
+156.9) to (1150, 0, 80) -- whose relMSE at 16 paths stayed at 1.1 by any choice of light. The reference
+idea was MuTracer's partition (github.com/pissang/mutracer, `docs/technical/caustics.md`, MIT): a path is
+classified by the k smooth vertices between the light and its first rough receiver, k = 0 is path
+tracing's, k >= 1 a light tracer's or a photon map's, and each path is counted by exactly one estimator.
+
+**Where the error was.** The 16-path frame's squared relative error, a pixel at a time against 2048
+paths: three quarters of it on and around the knight, as single pixels, and the rest spread over the
+floor and the walls (k00, the knight small and far, read 0.18). The lamp over the knight (`Lamp2`, a
+sphere of 8 cm at 900 under a 28 degree cone) is what they are of. With glass shadows on (the default),
+next event estimation from a rough point reaches a light straight through a solid, tinted
+(`glassPasses`); the material's rays from the same point reach it bent, and were weighed against next
+event estimation's density for the direction they left by (`glassCarriesWeight`). For a flat plate that
+is the light's way and the two weights sum to one; for a lens it is not, the density is none and the
+weight one, and a chain with a reflection inside the glass was not weighed at all. So the light through
+the knight was counted twice: straight by the shadow rays, and again as the caustic its faces focus,
+that time by the few rays from a wall that found an 8 cm lamp through two refractions -- the fireflies,
+on the walls and the floor and seen in the knight. The 4 Dec experiment left out only the first face's
+bent rays and only where the shadow ray passed, and found 1.11 -> 1.02.
+
+**Counted once (`PathSettings::solidGlassOnce`, on; `ATHENEA_SOLID_GLASS_ONCE=0` for before).** The
+partition, with the shadow ray as the estimator of k >= 1 through solid glass: a light whose shadow ray
+went on through a solid's face (`gShadowSolid`, set by `glassPasses`) is next event estimation's at a
+weight of one, and a light the material's rays meet after leaving a rough vertex and then only through, in
+and off solid glass -- crossing it at least once (`solidChain`, `solidCrossed`, kept with a kept path in
+two bits of its word) -- adds nothing. What the camera sees through or in a glass before any rough vertex
+is not touched, nor a thin wall (it bends nothing; its weighing was right), nor mesh lights, nor media.
+It is the model glass shadows already were -- light through a solid arrives straight and tinted, no
+focus -- now without the second count; the bent caustic stays what glass shadows off draws.
+
+**A smooth vertex's lights counted whole (`PathSettings::smoothLightHits`, on; `ATHENEA_SMOOTH_HITS=0`).**
+Unbiased, and independent of the above: at a vertex with delta lobes each delta direction (a mirror, a
+glass's reflection and refraction, a thin wall's way through) is followed to its first surface and every
+light but a dome it meets is added at the lobe's weight times the chance of drawing that direction; the
+drawn ray leaves those lights out. Each direction goes on by the drawn ray's own tests (bounce limits,
+the triangle's side, where it leaves from), so the two count the same paths. A lamp a glass reflects was
+drawn as often as the glass reflects, four times in a hundred head on, at that many times its value.
+
+**Measured** (960x540, 3 bounces, the light by what was seen, 16 paths in passes of 4 and 64 in passes of
+8; references of 2048 paths for k39 and 1024 for k00, passes of 16, made by each binary; M5 Pro, release;
+a 16-path frame drawn three times gave the same numbers to the last figure, so one is given):
+
+| | before | lights whole | lights whole, glass once |
+|---|---|---|---|
+| k39 relMSE, 16 / 64 | 1.077 / 0.308 | 0.915 / 0.280 | 0.239 / 0.059 |
+| k00 relMSE, 16 / 64 | 0.176 / 0.0458 | 0.187 / 0.0443 | 0.043 / 0.0128 |
+| k39 display PSNR, 16 / 64 | 23.67 / 26.37 dB | 23.63 / 26.33 | 24.45 / 28.81 |
+| k00 display PSNR, 16 / 64 | 24.20 / 29.57 | 24.19 / 29.54 | 24.33 / 30.27 |
+| k39, ms a view, 16 / 64 | 1875 / 6204 | 1957 / 6461 | 1981-2376 / 6513 |
+
+(The ms are the second view of a run, medians of three where there are three; the 2376 was a first run
+after a compile.) Counted once, against the reference made before (2048 paths counting twice): k39 0.272
+and 0.065, k00 0.044 and 0.013 -- the difference between the two references is relMSE 0.0038 for k39 and
+0.0006 for k00. What the second count was in the mean: k39's reference falls by 1.9, 2.8 and 4.0% (r, g,
+b; the lamp is blue), k00's by 0.2, 0.3 and 0.5%. Four to five times less error at either count, for 4 to
+5% more time. The lights counted whole alone give 15% on k39 and nothing on k00: the lamp's images in the
+knight were not where the error was; on the test's ball under a small lamp (below; 384x288, glass counted
+as before, 16 paths against 2048 drawn) they take relMSE from 1.14 to 0.75, and 2048 paths each way
+agree within 0.05% a channel. The brightest pixel of the 16-path frame (177.6 in blue, the 4 Dec
+section's) is 156.6 with either; it is in the knight, a camera path's, and neither touches it.
+
+**Tried and not kept: smooth solids roughened past a rough vertex** (path-space regularisation, Kaplanyan
+and Dachsbacher 2013; the delta lobes of a path that had left a rough vertex given a roughness, solids'
+shadow rays stopped, so the light through glass came by next event estimation from the glass). At 0.1:
+relMSE 3.79 at 16 paths and the mean 5.5 to 9.5% under the reference; at 0.3: 1.11 and 0.65 at 16 and 64,
+the mean 5 to 9% under. Darker and no quieter: not kept.
+
+**Tests** (`tests/usd/test_smooth_hits.cpp`): a ball of smooth glass under a small lamp, a sun and a sky,
+the lights counted whole at 1024 paths against drawn at 2048 -- the same means within 1.5%; and a floor
+under a plate of solid glass 10 cm thick, counted once, reads the open floor times what the two faces pass
+(0.92) within 4%. Run with the change: the 34 path tracer tests the regex below picks (glass, mirrors,
+the raster's refraction against the path tracer, the repeat tests with and without a medium, the light
+choice, the furnace, one over root N) and the two new ones pass, but for a check first written into the
+plate's test -- that counting twice reads the same as once there, a flat plate's two weights being thought
+to sum to one -- which failed on all three channels and was taken out. Read after (green): the open floor
+0.1262, through the plate counted once 0.1181 (0.936 of open: the faces' 0.92 and what the plate's
+underside sends back), counted as before 0.1356 (1.075 of open, 15% over once): even for a flat plate the
+bent rays were weighed short of their share, and the chains with a reflection inside not at all. (`ctest -R "glass|mirror|refraction|same frame|same view|same paths|one over
+root|white furnace|choice of light|direct light|through a medium" -E "mesh2splat|sheet_glass|cloud|TX
+transfer|raster frame|sampled mesh lights|converted"`, Metal, release.)
+
+### Not done
+
+- The knight's focused caustic itself -- the bright blue at its foot in the reference made before, where
+  it was the second count -- is now only what glass shadows off draws, at the noise it always had: no light tracer nor photon map
+  was written (MuTracer's k >= 1 estimators). With glass shadows on it is now a tinted shadow, as the model
+  says, and no longer half a caustic on top of it.
+- Mesh lights behind a solid (a car's lamp behind its lens, as an emitting mesh) keep both counts: their
+  next event estimation is another path (`sampleEmissive`), not changed.
+- Vulkan and CUDA: not run. The slow tests and the whole suite: not run with this.

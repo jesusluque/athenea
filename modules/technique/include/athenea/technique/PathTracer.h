@@ -69,6 +69,22 @@ struct PathSettings {
     /// False: glass stops a shadow ray, and a lamp behind its lens lights
     /// only what the material's rays find through it.
     bool     glassShadows = true;
+    /// A vertex whose lobes include a delta -- a mirror, smooth glass, a thin
+    /// wall's way through -- follows each of its delta directions to the first
+    /// surface and adds every light but a dome it meets before it (a sphere,
+    /// a disk, a rectangle, a cylinder, a distant light), at the lobe's
+    /// weight times the chance of drawing that direction; the ray it draws
+    /// leaves those lights out. The same mean, without the lamp a glass
+    /// reflects drawn one path in twenty-five at twenty-five times its value.
+    /// Not in bakes, nor through media.
+    bool     smoothLightHits = true;
+    /// The light through a solid glass a shadow ray passes (glass shadows on)
+    /// is next event estimation's alone: its weight is one, and what the
+    /// material's rays meet after leaving a rough vertex and then only
+    /// through, in and off solid glass adds nothing. False: both count it, the
+    /// shadow ray straight and the material's rays bent, the second weighed
+    /// as if the way were straight -- at one, which counted it twice.
+    bool     solidGlassOnce = true;
     /// How far a ray that crosses nothing leaves its surface, as a share of
     /// the position's distance from the origin (`athenea:rayMargin`): along the
     /// normal and along the ray, with a TMin as long. A thousandth lets light
