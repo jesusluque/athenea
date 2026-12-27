@@ -141,6 +141,7 @@ struct SceneOptions {
     bool                     antialias = false;       // shoot: a new scene drawn with the 2D filter's compensation
     float                    shootSpread = 0.5F;      // shoot's own default: half a cell
     std::vector<float>       aside;                   // shoot: a gaussian made this far off its pixel's middle
+    float                    nearest = 1.0F;          // shoot, render: RenderSettings::surfaceNearest for a scene shot
     float                    exposure = 0.0F;
     // shoot
     std::string              stage;
@@ -2155,6 +2156,7 @@ int runShoot(const SceneOptions& all) {
 
         render::RenderSettings settings;
         settings.madeSpread = madeAs;
+        settings.surfaceNearest = all.nearest;
         settings.width = width;
         settings.height = height;
         settings.depth = render::RenderSettings::Depth::Threshold;
@@ -2961,6 +2963,7 @@ int runShoot(const SceneOptions& all) {
         if (all.skipHeld && !instances.empty() && levels.size() == 1 && (!(all.repaint > 0.0F) || probe > 0) &&
             !all.relight && withinNames.empty()) {
             render::RenderSettings asLook;
+            asLook.surfaceNearest = all.nearest;
             asLook.madeSpread = madeAs;
             asLook.width = width;
             asLook.height = height;
@@ -3506,6 +3509,7 @@ int runRenderStored(const SceneOptions& o, const io::NeuralScene& scene) {
         }
         render::RenderSettings settings;
         settings.madeSpread = madeAs;
+        settings.surfaceNearest = o.nearest;
         settings.width = frame.width;
         settings.height = frame.height;
         settings.timeStages = true;
@@ -4585,6 +4589,9 @@ int runRender(const SceneOptions& given) {
     }
     render::RenderSettings settings;
     settings.madeSpread = madeAs;
+    // A scene a shoot made is a frame's pixels turned gaussians, a surface's side by side: theirs is the
+    // blend by the nearest (RenderSettings::surfaceNearest). A scene fitted is drawn as it was fitted.
+    if (!scene->snapshots.empty()) settings.surfaceNearest = o.nearest;
     if (o.noAntialias) settings.antialiasOverride = false;   // dilated and not thinned: a disc narrower than a pixel stays opaque
     if (o.madeSpread >= 0.0F) settings.madeSpread = o.madeSpread;
     settings.width = width;
@@ -4837,6 +4844,10 @@ void addNeuralScene(CLI::App& app) {
     render->add_option("--frame", o.storedFrame, "a frame the scene stored (neural-scene shoot), counted from one: its camera, its size, the scene as it stood then");
     render->add_option("--lod", o.lod, "levels of detail: a gaussian narrower than this many pixels on the screen is drawn in place of the finer ones laid over it (0: the finest everywhere)");
     render->add_option("--budget", o.budget, "levels of detail by a count: the finest threshold that draws no more than this many gaussians from the view, in place of --lod");
+    render->add_option("--surface-nearest", o.nearest,
+                      "a surface's gaussians at a pixel share its colour by how near their centres are, the "
+                      "nearest softly by this, and not by the order they are blended in (0: by the order)")
+        ->check(CLI::Range(0.0, 16.0));
     render->add_option("--made-spread", o.madeSpread, "a scene drawn without the compensation pays it under this width: the sigma in pixels its discs were made at (shoot's --spread)");
     render->add_flag("--no-antialias", o.noAntialias, "no Mip-Splatting 2D filter compensation: a gaussian is spread a third of a pixel and keeps its opacity");
     render->add_option("--group", o.groups, "a group of lights' level (shoot --light-group): NAME=LEVEL, or NAME=R,G,B for a tint; * names every group not named. A group not named is at 1");
@@ -4919,6 +4930,10 @@ void addNeuralScene(CLI::App& app) {
     shoot->add_option("--ray-margin", o.rayMargin, "athenea:rayMargin");
     shoot->add_option("--coarsest", o.coarsest, "pixels a side of the first look's cells (a power of two; 1: one look, when the frame is whole)");
     shoot->add_option("--spread", o.shootSpread, "a gaussian's standard deviation, in cells at its depth");
+    shoot->add_option("--surface-nearest", o.nearest,
+                      "a surface's gaussians at a pixel share its colour by how near their centres are, the "
+                      "nearest softly by this, and not by the order they are blended in (0: by the order)")
+        ->check(CLI::Range(0.0, 16.0));
     shoot->add_option("--aside", o.aside,
                       "a gaussian made this far off the middle of its pixel, X Y in pixels: for a shot from one "
                       "camera, whose picture otherwise stands a part of a pixel aside of its frames (-0.25 -0.3)")

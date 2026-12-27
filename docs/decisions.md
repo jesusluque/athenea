@@ -34273,3 +34273,64 @@ tests matching the scene's pass with the option at nothing.
 - A still frame after the stage that moved makes 2 150 gaussians with `--aside -0.25 -0.3` for 4 150
   without (1 200 pixels flagged again at every round for 3 000; 754 seen through for 716): the scene
   off its frame was most of what the repaint's means flagged, not all.
+
+## The part of a pixel aside was the blend's order: one surface's gaussians by the nearest (27 Dec)
+
+**The cause, shown.** The place a gaussian is best made at goes with how wide its disc is. One frame of
+the stage of the time QA, discs made at three widths (`--spread`) and four places:
+
+| `--spread` | (0, 0) | (-0.12, -0.15) | (-0.25, -0.3) | (-0.37, -0.45) |
+|---|---|---|---|---|
+| 0.35 | 30.29 | 31.21 | 30.71 | 29.21 |
+| 0.5 | 29.27 | 30.85 | 31.54 | 30.77 |
+| 0.7 | 26.46 | 27.97 | 29.43 | 30.24 |
+
+So it is the overlap: discs a pixel apart, nearly opaque, blended front to back, and the one that comes
+first takes its neighbour's pixel as well as its own.
+
+**What is done.** `RenderSettings::surfaceNearest` (splat_blend.slang; 0 everywhere but here). The
+gaussians that follow one another within 2 % of a depth are one surface at a pixel. What they cover is
+what the blend took from the transmittance over them, unchanged; the colour is theirs weighed by opacity
+times exp(-k (d² - the least d²)), d a centre's distance from the pixel. Weights, depth, mattes and lifts
+stay the blend's. `neural-scene shoot` draws its scene so, and `render` a scene that a shoot made
+(`--surface-nearest`, 1; 0 is the order).
+
+**The weights tried**, at the draw alone, on scenes already made (the stage's first frame; Sponza's
+first pass, four views of its walk and four not taken; dB):
+
+| weight | stage | Sponza, taken | Sponza, not taken |
+|---|---|---|---|
+| the order, as it was | 29.27 | 28.80, 26.26, 22.38, 24.40 | 27.50, 23.18, 25.66, 23.94 |
+| opacity | 31.83 | 29.52, 26.56, 22.44, 24.49 | 27.96, 23.20, 25.43, 24.02 |
+| opacity squared | 34.93 | 29.61, 26.63, 22.44, 24.45 | 28.02, 23.13, 25.35, 23.98 |
+| opacity to the 4th | 35.84 | 29.49, 26.59, 22.39, 24.37 | 27.95, 23.05, 25.23, 23.91 |
+| opacity to the 8th | 35.70 | 29.25, 26.46, 22.32, 24.30 | 27.77, 22.99, 25.15, 23.83 |
+| nearest, k = 0.5 | 33.60 | 29.68, 26.67, 22.46, 24.44 | 28.08, 23.14, 25.48, 24.00 |
+| nearest, k = 1 (kept) | 35.01 | 29.73, 26.70, 22.44, 24.40 | 28.11, 23.10, 25.48, 23.98 |
+| nearest, k = 2 | 36.11 | 29.69, 26.69, 22.40, 24.36 | 28.09, 23.05, 25.46, 23.94 |
+| nearest, k = 4 | 35.87 | 29.53, 26.62, 22.32, 24.31 | 27.97, 23.00, 25.41, 23.90 |
+
+k = 1 for Sponza's sake: 2 gives the stage a decibel more and takes from every view of the walk.
+
+**Shot with it**, the looks comparing the scene so drawn (Metal, 960x540):
+
+| | by the order | by the nearest |
+|---|---|---|
+| the stage that moves, `--skip-held`, frames 1, 6, 12, 18, 24 (dB) | 29.10, 28.70, 28.40, 28.30, 28.25 | 34.85, 33.20, 32.00, 32.03, 31.29 |
+| a frame; its passes; given back by the probes | 1.22 s; 0.62 s; 26.6 % | 1.26 s; 0.54 s; 14.7 % |
+| Sponza's first pass, gaussians standing | 1 872 827 | 1 868 726 |
+| that scene, four views taken (dB) | 28.81, 26.27, 22.39, 24.43 (drawn by the order) | 29.74, 26.72, 22.46, 24.44 |
+| that scene, four not taken (dB) | 27.51, 23.20, 25.68, 23.99 (drawn by the order) | 28.12, 23.12, 25.50, 24.03 |
+| Sponza's second pass with `--skip-held`, gaussians made | 12 195 | 10 882 |
+
+**Not done.**
+- Two of Sponza's views not taken read lower (23.20 to 23.12, 25.68 to 25.50). No weight tried spared
+  them; why those two is not looked at -- a guess is gaussians of two sizes on one surface, where the
+  order let the nearer one rule.
+- 2 % of a depth is a guess, not measured; a surface seen at a slant and two surfaces close together
+  fall on either side of it.
+- `--aside` is kept, and was not measured together with this; it should now be worth nothing.
+- The ray tracer's route has no such blend: a scene so drawn has no traced equal.
+- A scene that was fitted (`fit`) is drawn by the order, as it was fitted.
+- No test of its own; Metal only. The 53 tests matching the scene's and the render tests (87 cases) pass.
+
