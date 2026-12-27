@@ -6,9 +6,9 @@ pass). The version lives in one place, the top-level `project()` line, and is
 what `athenea --version` and `athenea info` print. A minor version is a set of
 merged work; a patch version fixes what a minor one shipped.
 
-## Unreleased
+## 0.8.5 — 2026-12-27
 
-The `neural` branch, not merged.
+The branch `neural` (to 5157bd5a), on 0.8.4.
 
 - `neural-scene shoot`: a wall behind a disc that overhangs an edge is held where
   the scene has it beside. A scene shot again over the same views with nothing
