@@ -2082,6 +2082,8 @@ int runShoot(const SceneOptions& all) {
         // Where a look's time goes, said after its line (ATHENEA_SHOOT_TIMES): each stage ends in a wait for the device.
         const bool timed = std::getenv("ATHENEA_SHOOT_TIMES") != nullptr;
         std::vector<std::pair<std::string, double>> laps;
+        uint32_t rounds = 0;   // of what is gone and refined
+        std::string roundsTook;
         auto lapAt = began;
         const auto lap = [&](const char* what) {
             if (timed) {
@@ -2326,7 +2328,13 @@ int runShoot(const SceneOptions& all) {
             // the scene as a look knows it, which is the finest there is.
             std::vector<uint32_t> newlyGone(instances.size(), 0);
             std::vector<uint32_t> newlyRefined(instances.size(), 0);
+            // A round that takes under a twentieth of what the first took is the last. Where the scene
+            // holds still a round ends by taking nothing, in one to four; where a light moved over it the
+            // rounds went on to the eighth taking a hundredth each (17 230, 1 020, 425, 253, 180, 159,
+            // 140, 112 at a sixth frame), every one of them the scene drawn four times more.
+            uint32_t firstTook = 0;
             for (uint32_t pass = 0; pass < 8; ++pass) {
+                ++rounds;
                 uint32_t through = 0;
                 uint32_t again = 0;
                 auto mask = discovery->seenThrough(frameColour, frameDepth, width, height, known.colour, known.depth,
@@ -2450,11 +2458,17 @@ int runShoot(const SceneOptions& all) {
                         }
                     }
                 }
+                roundsTook += " " + std::to_string(now);
                 if (now == 0) {
                     break;
                 }
                 if (auto again2 = drawKnown(); !again2) return report(again2.error());
                 lap("drawn again");
+                if (pass == 0) {
+                    firstTook = now;
+                } else if (uint64_t{now} * 20 < firstTook) {
+                    break;
+                }
             }
             lap("gone and refined");
             // THE LOOKS TAKEN WHILE THE FRAME GATHERED END WITH ITS LAST. They were there for something to
@@ -2714,7 +2728,7 @@ int runShoot(const SceneOptions& all) {
                 std::snprintf(part, sizeof(part), " %s %.3f", what.c_str(), seconds);
                 said += part;
             }
-            out("  the look's time:%s\n", said.c_str());
+            out("  the look's time:%s; %u rounds, taking%s\n", said.c_str(), rounds, roundsTook.c_str());
         }
         out("  %s at %g, %u paths a pixel, cells of %u: %u hold a surface, the scene held %u (%.1f%%), %u let the eye "
             "through; %u gaussians made (%u of them behind glass), %u gone and %u refined (seen through at %u "

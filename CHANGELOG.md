@@ -29,6 +29,9 @@ The `neural` branch, not merged.
   lacks or what moved is path traced (`StageRenderer::setPathHeld`). A view of
   Sponza shot again takes 1.28 s for 3.42 s (its path passes 0.11 s for 2.36 s),
   the views not taken the same. Off unless asked.
+- `neural-scene shoot`: a look's rounds of taking out what is gone end when a
+  round takes under a twentieth of the first. The stage that moves: a frame
+  1.26 s for 1.80 s, within 0.06 dB.
 - `neural-scene shoot --skip-held` with `--repaint`, by probes (`--probe`, 4):
   one held pixel in four each way is path traced, and where a tile of them reads
   apart from the scene the tile is traced whole. The stage that moves: a frame's

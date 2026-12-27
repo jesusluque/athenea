@@ -34135,9 +34135,37 @@ the gaussian (534 516 standing, 29 347 made and 29 905 gone in the last frame; 2
 27.62 dB) and the 49 tests matching the scene's, `refin`, `neural`, `gone` and `discover` pass.
 
 **Not done.**
-- The draws still grow, and are most of a look: a round of the look draws the scene four times, the older
-  pieces twice and once more a mask carried, and a look here takes about five rounds where Sponza still
-  takes under two. Not looked into further; a frame's mean look is 1.2 s either way on a machine doing
-  other things.
+- The draws still grow with the pieces. What a look's rounds cost is the next section.
 - A piece's record made (`recordOf`) and its cloud made again without what went (`without`) are still a
   piece at a time.
+
+## A look's rounds end when a round takes little (27 Dec)
+
+A look takes out what is gone and refined in rounds, each one the scene drawn again, until a round takes
+nothing or the eighth. Where the scene holds still that is one to four rounds (Sponza's second pass:
+345, 25, 3, 0 at its longest; 105, 1, 0 as a rule). Over the stage that moves every look after the fourth
+frame went to the eighth: 17 230, 1 020, 425, 253, 180, 159, 140, 112 at the sixth frame and 23 891,
+3 197, 1 161, 747, 494, 369, 288, 206 at the 24th -- a round never takes nothing where a light moved.
+
+The stage that moves (24 frames, 960x540, Metal, `--repaint 0.3 --skip-held`), by the most rounds allowed:
+
+| rounds | a frame's looks | the frame | frames 6, 12, 18, 24 (dB) | standing |
+|---|---|---|---|---|
+| 8 (as it was) | 1.09 s | 1.80 s | 28.52, 27.97, 27.83, 27.62 | 534 516 |
+| 3 | 0.57 s | 1.28 s | 28.49, 27.94, 27.77, 27.56 | 538 602 |
+| 2 | 0.43 s | 1.13 s | 28.46, 27.90, 27.70, 27.52 | 541 950 |
+| 1 | 0.32 s | 1.03 s | 28.25, 27.74, 27.60, 27.33 | 553 012 |
+| under a twentieth of the first ends them (kept) | 0.57 s | 1.26 s | 28.49, 27.94, 27.78, 27.58 | 537 068 |
+
+**What is done.** A round after the first that takes under a twentieth of what the first took is the
+last (the scene is drawn again after it, as after any). The stage that moves takes 3 or 4 rounds a look;
+Sponza's second pass takes 1 to 4 as before less the round that took nothing, and stands at 1 877 973
+gaussians for 1 877 970. The 49 tests matching the scene's, `refin`, `neural`, `gone` and `discover`
+pass. `ATHENEA_SHOOT_TIMES` now says a look's rounds and what each took.
+
+**Not done.**
+- Sponza's held views and its pass's time were not measured again with the rule; three gaussians in
+  1.9 million differ.
+- Why a round goes on taking a hundredth where a light moved -- whether they are repaints that the next
+  frame would take anyway -- is not looked into.
+- The rule is a constant, not an option.
