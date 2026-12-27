@@ -2787,7 +2787,10 @@ public:
         for (size_t i = 0; i < cryptoIds_.size(); ++i) {
             auto& [sum, n] = sums[cryptoIds_[i]];
             const int32_t part = sssPartOf_[i];
-            sum += part >= 0 ? double(sssParts_[size_t(part)].material->subsurfaceWeight) : 0.0;
+            if (part >= 0) {
+                const SssPart& p = sssParts_[size_t(part)];
+                sum += double(p.weight >= 0.0F ? p.weight : p.material->subsurfaceWeight);
+            }
             ++n;
         }
         std::vector<std::pair<uint32_t, float>> out;
@@ -2834,6 +2837,10 @@ private:
     } sss_;
     struct SssPart {
         const usd::StageMaterial* material = nullptr;
+        /// The weight the solve took: the material's, or the part's mean the
+        /// device read back (StageMaterial::kSampleSubsurfaceWeight); what the
+        /// cloud's subsurface table says of the prims it covers.
+        float weight = -1.0F;
     };
     std::vector<SssPart>                     sssParts_;
     std::vector<int32_t>                     sssPartOf_;   ///< a gaussian: its index in sssParts_, or -1
@@ -3494,8 +3501,8 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         auto fluenceB = buffer(uint64_t{cellCount} * k3, "sss.fluence");
         auto countersB = buffer(4, "sss.counters");
         const uint32_t groups = (std::max(n, cellCount) + 63) / 64;
-        // Six floats a group for what sssOut and sssExit sum, seven for sssMediumSum.
-        auto partialB = buffer(uint64_t{groups} * 7, "sss.partial");
+        // Six floats a group for what sssOut and sssExit sum, eight for sssMediumSum.
+        auto partialB = buffer(uint64_t{groups} * 8, "sss.partial");
         auto sumsB = buffer(24, "sss.sums");
         if (!idsB || !directB || !bouncedB || !boxB || !frameB || !stateB || !sourceB || !hitsB || !slantB || !rhsB ||
             !fluenceB || !countersB || !partialB || !sumsB) {
@@ -3506,7 +3513,8 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         // the stage's constants here, which sssMedium replaces with the
         // part's mean of what the material gave where a graph or a map gives
         // them (StageMaterial::kSampleSubsurface).
-        float mediumInit[16] = {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
+        float mediumInit[20] = {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+        mediumInit[16] = std::clamp(m.subsurfaceWeight, 0.0F, 1.0F);
         for (int c = 0; c < 3; ++c) {
             const float a = std::clamp(m.subsurfaceColour[c], 0.001F, 0.999F);
             const float alpha = 1.0F - std::exp(a * (-5.09406F + a * (2.61188F - a * 4.31805F)));
@@ -3518,6 +3526,7 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
             mediumInit[12 + c] = m.subsurfaceRadius[c];
         }
         const bool readMedium = sssSampled_ && (m.sampled & usd::StageMaterial::kSampleSubsurface) != 0;
+        const bool readWeight = readMedium && (m.sampled & usd::StageMaterial::kSampleSubsurfaceWeight) != 0;
         gpu::BufferDesc mediumDesc;
         mediumDesc.bytes = sizeof(mediumInit);
         mediumDesc.elementBytes = 16;
@@ -3560,6 +3569,7 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
             cursor["medium"].setBinding(mediumB->rhi());
             cursor["sssSampled"].setBinding(readMedium ? sssSampled_->rhi() : sampledNone->rhi());
             cursor["sss"]["weight"].setData(std::clamp(m.subsurfaceWeight, 0.0F, 1.0F));
+            cursor["sss"]["weightRead"].setData(readWeight ? 1u : 0u);
             cursor["sss"]["boundary"].setData(boundary);
             cursor["sss"]["omega"].setData(1.9F);
             cursor["sss"]["parity"].setData(parity);
@@ -3645,8 +3655,9 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         ATHENEA_TRY(frameB->read(device, 0, sizeof(cell), cell));
         float balance[16] = {};
         ATHENEA_TRY(sumsB->read(device, 0, sizeof(balance), balance));
-        float medium[16] = {};
+        float medium[20] = {};
         ATHENEA_TRY(mediumB->read(device, 0, sizeof(medium), medium));
+        sssParts_[partIndex].weight = medium[16];
         ATHENEA_TRY(directB->read(device, 0, direct.size() * sizeof(float), direct.data()));
         ATHENEA_TRY(bouncedB->read(device, 0, bounced.size() * sizeof(float), bounced.data()));
         for (uint32_t i = 0; i < n; ++i) {
@@ -3656,10 +3667,11 @@ Result<void> Converter::subsurfaceTransfer(usd::TransferArrays& out, uint32_t co
         }
         const double ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-        cli::out("mesh2splat: subsurface %s: %u gaussians, grid %u (cell %.4g), mean free path %.4g %.4g %.4g "
+        cli::out("mesh2splat: subsurface %s: %u gaussians, grid %u (cell %.4g), weight %.3g%s, mean free path %.4g %.4g %.4g "
                  "and colour %.3g %.3g %.3g %s, %u flood passes, %u sweeps, residual %.3g of the source, out of in %.3f %.3f %.3f, hand-back "
                  "scaled by %.3f %.3f %.3f, %.0f ms\n",
-                 path.c_str(), n, grid, static_cast<double>(cell[3]),
+                 path.c_str(), n, grid, static_cast<double>(cell[3]), static_cast<double>(medium[16]),
+                 medium[17] > 0.0F ? " (read back)" : "",
                  static_cast<double>(medium[12]), static_cast<double>(medium[13]), static_cast<double>(medium[14]),
                  static_cast<double>(medium[8]), static_cast<double>(medium[9]), static_cast<double>(medium[10]),
                  medium[15] > 0.0F ? "(read back from the material)" : "(the stage's)", floods, sweeps,

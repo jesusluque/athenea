@@ -224,6 +224,11 @@ struct StageMaterial {
         /// device (`subsurfaceColour` and `subsurfaceRadius` stand where
         /// this bit is clear).
         kSampleSubsurface = 32,
+        /// The subsurface's weight too: a graph or a map computes it, so the
+        /// solve runs (`subsurfaceWeight` stands at one until then) and takes
+        /// the part's mean of the share of the diffuse that scatters inside,
+        /// as the device read it back.
+        kSampleSubsurfaceWeight = 64,
     };
     uint32_t               sampled = 0;
     /// The base layer's weight (`base`, OpenPBR's `base_weight`), which a

@@ -33856,12 +33856,34 @@ the change is slower (the full ctest took the long material tests 2.7 to 3.7 tim
 because every material's shading module compiles again; the ctest in all was 10 848 s against 0.8.2's
 11 254 s.
 
+**The weight from the material (0.8.4).** A `subsurface` (OpenPBR `subsurface_weight`) that a graph or a
+map computes read as its constant, 0, and the part had no solve at all. `MeshStage` now marks such a part
+`kSampleSubsurfaceWeight` with a weight of one, so it is a part the solve runs on; the bake's read-back
+(`material_sample.slang`) carries the subsurface lobes' share of every diffuse lobe's heft, the weight as
+the lobes hold it, in the mean free path plane's fourth channel; `sssMediumSum` sums it by area with the
+colour and the radius, and `sssMedium` puts the part's mean in `medium[4]`, which `sssOut` takes in place
+of the host's constant. The host reads it back for the log ("weight 0.6 (read back)") and for the cloud's
+subsurface table, so the frame leaves out of a sun that share and not one. `mesh2splat_subsurface_weight_graph`
+holds it: the graph cube with its weight `1.2 x 0.5` must print 0.6 read back; it prints 0.6, and the
+solve's ratios are the graph cube's (0.911 0.834 0.683). A part of constants keeps its constant.
+
+**The rings, tried and not kept (27 Dec).** The exit stepped with the staircase, which shows as bands on the
+pawn's turned stem at 64 cells. Weighting each of the eight exit cells by its own count of open faces over
+its staircase, instead of the gaussian's, was measured against Cycles on the pawn (64 bake samples, grid
+64): relMSE back 0.098 to 0.122, side 0.041 to 0.086, and the ring measure (RMS of luminance minus a
+vertical gaussian blur of 6 px, 8-bit, inside the mask) 10.3 to 12.6 and 5.8 to 11.6, against Cycles' own
+9.6 and 7.7 from its texture. The frame shows the cells as blocks. It was put back. On that measure the
+solve as it stands is within Cycles' own texture.
+
+**A decimated cloud keeps the table (checked 27 Dec).** `decimate` writes a copy of the source stage with the
+arrays replaced, so the constant `subsurfaceIds` and `subsurfaceWeights` stay, and each merged gaussian keeps
+a Cryptomatte id the table names: the pawn halved (2 132 458 to 1 061 243 gaussians, `--ratio 2`) carries
+its one id and weight 1, and `cryptoObject` holds that id throughout.
+
 **Not done.**
-- A `subsurface` weight computed by a graph still reads as its constant (0: no solve).
 - The medium is one per part, the mean: a map that varies the radius across a part is averaged.
-- A decimated cloud does not carry the subsurface table yet.
 - A `.athc` does not carry it either: the Unreal plugin takes a weight a cloud from its samples manifest.
-- The grid's 64 cells show as rings on the stem.
+- The grid's 64 cells still show as faint bands on the stem, within what Cycles' texture gives on the measure above.
 - Backlit the marble stays about 0.63 of Cycles: diffusion is not the walk within a few free paths of the
   surface.
 - The ctest is the energy check (`mesh2splat_subsurface_energy`, a marble cube under a uniform sky); a slab whose reflectance the dipole gives is not done.

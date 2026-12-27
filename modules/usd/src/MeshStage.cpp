@@ -793,6 +793,12 @@ void warnOnce(const std::string& material, const std::string& topic, std::format
             // part's area-weighted mean of what the device reads back, not
             // the defaults read here. A metre where a bust's marble said
             // five centimetres lit it two and a half times too bright.
+            // A WEIGHT A GRAPH OR A MAP COMPUTES read 0 here, and no solve
+            // ran: the part's mean is read back too, and the solve runs on it.
+            if (!preview && connected(openPbr ? "subsurface_weight" : "subsurface")) {
+                out.subsurfaceWeight = 1.0F;
+                out.sampled |= M::kSampleSubsurface | M::kSampleSubsurfaceWeight;
+            }
             if (!preview && out.subsurfaceWeight > 0.0F &&
                 (connected("subsurface_color") || connected("subsurface_radius") ||
                  connected(openPbr ? "subsurface_radius_scale" : "subsurface_scale"))) {

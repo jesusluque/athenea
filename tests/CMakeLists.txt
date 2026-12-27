@@ -380,6 +380,18 @@ set_tests_properties(mesh2splat_subsurface_graph PROPERTIES
     PASS_REGULAR_EXPRESSION "mean free path 0[.]00(3|29)[0-9]* 0[.]001[78][0-9]* 0[.]001[01][0-9]* and colour 0[.]8[0-9]* 0[.]7[78][0-9]* 0[.]7[34][0-9]* [(]read back from the material[)]"
     FAIL_REGULAR_EXPRESSION "[(]the stage's[)]|nan|inf "
     LABELS gpe)
+# And with its weight computed by a graph: the solve runs on the part's mean
+# share of the diffuse that scatters inside, read back (0.6), and the cloud's
+# subsurface table says that weight.
+add_test(NAME mesh2splat_subsurface_weight_graph
+    COMMAND athenea mesh2splat ${CMAKE_CURRENT_SOURCE_DIR}/data/marble_cube_weight.usda --transfer --bake-samples 16
+            --bake-extra 0 --no-camera --resolution 64 --subsurface-grid 32 --subsurface-sweeps 600
+            -o ${CMAKE_CURRENT_BINARY_DIR}/marble_cube_weight.usdc)
+set_tests_properties(mesh2splat_subsurface_weight_graph PROPERTIES
+    ENVIRONMENT "ATHENEA_SHADER_DIR=${ATHENEA_SHADER_OUTPUT_DIR}"
+    PASS_REGULAR_EXPRESSION "subsurface /World/Looks/Marble: [0-9]+ gaussians, grid [0-9]+ [(]cell [0-9.e-]+[)], weight 0[.]5[5-9][0-9]* [(]read back[)]|weight 0[.]6[0-5]?[0-9]* [(]read back[)]"
+    FAIL_REGULAR_EXPRESSION "nan|inf "
+    LABELS gpe)
 # The same cube under a sun, with its subsurface table and with it emptied:
 # the raster's kept terms take the sun down by the table's weight too.
 add_test(NAME stage_subsurface_sun_once

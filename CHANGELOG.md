@@ -19,6 +19,11 @@ The branches `sss-detail`, `vdb-tutorial` and `neural` (to 5157bd5a), on 0.8.3.
   maps went from relMSE 0.113 to 0.080 against the path trace (the mesh on
   the raster route: 0.084); a skin head from 0.066 to 0.054 (mesh 0.053).
   0.8.3's bust figures were measured with its roughness map missing.
+- **A subsurface weight a graph computes is read**: it read as its constant,
+  0, and such a part had no solve. The bake now reads the weight back from
+  the material with the colour and the radius, the solve takes the part's
+  mean, and the cloud's subsurface table says it
+  (`mesh2splat_subsurface_weight_graph`).
 - **Tutorials**: a marble bust (Poly Haven, CC0) and its subsurface solve; a
   concept car (Khronos glTF sample, CC BY 4.0), 23 materials in 4.4 million
   gaussians, 110 ms a frame at 1920 x 1080; an OpenVDB cloud (JangaFX, CC0)

@@ -61,6 +61,10 @@ public struct MaterialSample {
     public float3 subsurfaceColour;
     public float3 subsurfaceRadius;
     public float  subsurfaceSeen;
+    /// And the share of the diffuse it is -- the subsurface weight, where a
+    /// graph or a map computes it (the scattering lobe's heft over every
+    /// diffuse lobe's).
+    public float  subsurfaceShare;
 };
 
 float sampleHeft(float3 weight) { return dot(max(weight, float3(0.0)), kSampleLuminance) + 1.0e-6; }
@@ -107,6 +111,7 @@ public MaterialSample materialSampleOf(__constref LobeStack stack, bool saidMeta
     out.subsurfaceColour = float3(0.0);
     out.subsurfaceRadius = float3(0.0);
     out.subsurfaceSeen = 0.0;
+    out.subsurfaceShare = 0.0;
     float subsurfaceHeft = 0.0;
     bool conductor = false;
     for (uint k = 0; k < stack.count; ++k) {
@@ -214,6 +219,7 @@ public MaterialSample materialSampleOf(__constref LobeStack stack, bool saidMeta
         out.subsurfaceColour /= subsurfaceHeft;
         out.subsurfaceRadius /= subsurfaceHeft;
         out.subsurfaceSeen = 1.0;
+        out.subsurfaceShare = diffuseHeft > 1.0e-5 ? saturate(subsurfaceHeft / diffuseHeft) : 0.0;
     }
     return out;
 }
@@ -231,6 +237,7 @@ public struct MaterialSums {
     public float4 reflectionTint;   ///< rgb summed where seen, w the count
     public float4 subsurfaceColour; ///< rgb summed where seen, w the count
     public float3 subsurfaceRadius; ///< summed where the colour was seen
+    public float  subsurfaceShare;  ///< summed where the colour was seen
 };
 
 public MaterialSums materialSumsZero() {
@@ -245,6 +252,7 @@ public MaterialSums materialSumsZero() {
     s.reflectionTint = float4(0.0);
     s.subsurfaceColour = float4(0.0);
     s.subsurfaceRadius = float3(0.0);
+    s.subsurfaceShare = 0.0;
     return s;
 }
 
@@ -259,12 +267,13 @@ public void materialSumsAdd(inout MaterialSums sums, MaterialSample m) {
     sums.reflectionTint += float4(m.reflectionTint * m.reflectionTintSeen, m.reflectionTintSeen);
     sums.subsurfaceColour += float4(m.subsurfaceColour * m.subsurfaceSeen, m.subsurfaceSeen);
     sums.subsurfaceRadius += m.subsurfaceRadius * m.subsurfaceSeen;
+    sums.subsurfaceShare += m.subsurfaceShare * m.subsurfaceSeen;
 }
 
 /// The planes, as means: (albedo, diffuse share), (roughness or -1, metallic,
 /// coat roughness or -1, 0), (emission, samples), (the reflection's tint or
 /// -1, 0), (the subsurface's colour or -1, the share of samples that met
-/// one), (its mean free path or -1, 0). -1: never seen.
+/// one), (its mean free path or -1, its share of the diffuse). -1: never seen.
 public void materialSumsPlanes(MaterialSums sums, out float4 p0, out float4 p1, out float4 p2, out float4 p3,
                                out float4 p4, out float4 p5) {
     const float n = max(sums.samples, 1.0);
@@ -277,5 +286,5 @@ public void materialSumsPlanes(MaterialSums sums, out float4 p0, out float4 p1, 
                                      : float4(-1.0, -1.0, -1.0, 0.0);
     const float sss = sums.subsurfaceColour.w;
     p4 = sss > 0.0 ? float4(sums.subsurfaceColour.xyz / sss, sss / n) : float4(-1.0, -1.0, -1.0, 0.0);
-    p5 = sss > 0.0 ? float4(sums.subsurfaceRadius / sss, 0.0) : float4(-1.0, -1.0, -1.0, 0.0);
+    p5 = sss > 0.0 ? float4(sums.subsurfaceRadius / sss, sums.subsurfaceShare / sss) : float4(-1.0, -1.0, -1.0, 0.0);
 }

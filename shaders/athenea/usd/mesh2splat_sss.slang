@@ -43,6 +43,7 @@ struct SssParams {
     uint   zeroCount;     ///< sssZero: words
     uint   phase;         ///< sssOut: 2 sums the base colour by area, 0 what it would give (sssBalance), 1 writes it
     uint   partials;      ///< sssBalance: the groups' partial sums to fold
+    uint   weightRead;    ///< sssMedium: the weight is the part's mean of what the material gave (medium[4])
 };
 
 StructuredBuffer<float>     records;   // the cloud's records (mesh2splat_gather)
@@ -63,7 +64,9 @@ RWStructuredBuffer<float>   partial;   // six floats a group of 64: what sssOut 
 RWStructuredBuffer<float>   sums;      // [0..5] the gaussians' a E and a M, [6..11] the grid's in and out, [12..14] kappa, [16..19] a times base colour and a
 // THE MEDIUM, per channel: [0] sigma_a (per unit length), [1] D, [2] the
 // colour that comes back out, [3] the mean free path and the area it was
-// averaged over (0: the stage's constants stood).
+// averaged over (0: the stage's constants stood); [4].x the weight, the share
+// of the diffuse that scatters inside (the material's constant, or the part's
+// mean where a graph computes it), [4].y 1 where it was read back.
 RWStructuredBuffer<float4>  medium;
 StructuredBuffer<float4>    sssSampled;   // two a gaussian of the cloud (mesh2splat_bake's `sssSampled`)
 ConstantBuffer<SssParams>   sss;
@@ -464,7 +467,8 @@ void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV
         [unroll] for (uint q = 1; q < 8u; ++q) weight[q] = 0.0;
     }
     const uint k3 = sss.coefficients * 3u;
-    const float keep = 1.0 - sss.weight;
+    const float share = saturate(medium[4].x);
+    const float keep = 1.0 - share;
     const float stairs = staircaseOf(tid.x);
     // The frame multiplies the body by the gaussian's own colour (its base
     // colour, records 11-13), not by the medium's: what leaves is divided by
@@ -520,7 +524,7 @@ void sssOut(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV
             const uint at = tid.x * k3 + k * 3u + c;
             const float own = d + bounced[at];
             bounced[at] = keep * bounced[at]
-                        + sss.weight * (near[c] * own + (1.0 - near[c]) * sums[12u + c] * leaves[c] * phi);
+                        + share * (near[c] * own + (1.0 - near[c]) * sums[12u + c] * leaves[c] * phi);
         }
     }
 }
@@ -576,17 +580,17 @@ void sssBalance(uint3 tid: SV_DispatchThreadID) {
     }
 }
 
-groupshared float gMedium[64 * 7];
+groupshared float gMedium[64 * 8];
 
 /// THE MEDIUM FROM THE MATERIAL ITSELF (StageMaterial::kSampleSubsurface):
 /// each gaussian's colour and mean free path as the bake read them back,
 /// weighed by its share of the surface and by the share of its samples that
-/// met a subsurface -- seven sums a group of 64 into `partial`, a*colour,
-/// a*radius, a.
+/// met a subsurface -- eight sums a group of 64 into `partial`, a*colour,
+/// a*radius, a, and a times its share of the diffuse (the weight).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void sssMediumSum(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 lid: SV_GroupThreadID) {
-    float v[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    float v[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
     if (tid.x < sss.count) {
         const uint g = ids[tid.x];
         const float4 colour = sssSampled[g * 2u];
@@ -599,17 +603,18 @@ void sssMediumSum(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 l
         v[4] = a * radius.y;
         v[5] = a * radius.z;
         v[6] = a;
+        v[7] = a * radius.w;
     }
-    [unroll] for (uint q = 0; q < 7u; ++q) gMedium[lid.x * 7u + q] = v[q];
+    [unroll] for (uint q = 0; q < 8u; ++q) gMedium[lid.x * 8u + q] = v[q];
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 32u; stride > 0u; stride >>= 1) {
         if (lid.x < stride) {
-            [unroll] for (uint q = 0; q < 7u; ++q) gMedium[lid.x * 7u + q] += gMedium[(lid.x + stride) * 7u + q];
+            [unroll] for (uint q = 0; q < 8u; ++q) gMedium[lid.x * 8u + q] += gMedium[(lid.x + stride) * 8u + q];
         }
         GroupMemoryBarrierWithGroupSync();
     }
     if (lid.x == 0u) {
-        [unroll] for (uint q = 0; q < 7u; ++q) partial[gid.x * 7u + q] = gMedium[q];
+        [unroll] for (uint q = 0; q < 8u; ++q) partial[gid.x * 8u + q] = gMedium[q];
     }
 }
 
@@ -620,9 +625,9 @@ void sssMediumSum(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint3 l
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void sssMedium(uint3 tid: SV_DispatchThreadID) {
-    float total[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    float total[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
     for (uint g = 0; g < sss.partials; ++g) {
-        [unroll] for (uint q = 0; q < 7u; ++q) total[q] += partial[g * 7u + q];
+        [unroll] for (uint q = 0; q < 8u; ++q) total[q] += partial[g * 8u + q];
     }
     if (!(total[6] > 0.0)) {
         return;
@@ -644,4 +649,7 @@ void sssMedium(uint3 tid: SV_DispatchThreadID) {
     medium[1] = diffusion;
     medium[2] = colour;
     medium[3] = float4(radius, total[6]);
+    if (sss.weightRead != 0u) {
+        medium[4] = float4(saturate(total[7] / total[6]), 1.0, 0.0, 0.0);
+    }
 }

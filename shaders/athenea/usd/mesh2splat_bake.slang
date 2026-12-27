@@ -64,7 +64,7 @@ RWStructuredBuffer<uint>     counts;
 StructuredBuffer<uint4>      samplings;  // m2sTransferInto, one a gaussian of the whole cloud (mesh2splat_gather)
 // m2sTransferInto, with `subsurface`: two a gaussian of the whole cloud --
 // (the subsurface's colour, the share of samples that met one), (its mean
-// free path, 0) -- zero where the material had none or was not read back.
+// free path, its share of the diffuse: the weight) -- zero where the material had none or was not read back.
 // What mesh2splat_sss's sssMediumSum averages over a part.
 RWStructuredBuffer<float4>   sssSampled;
 ConstantBuffer<BakeParams>   bake;
@@ -169,7 +169,7 @@ void m2sTransferInto(uint3 tid: SV_DispatchThreadID) {
         const float4 radius = bake.material != 0 ? baked[first + entries - 1u] : float4(-1.0);
         const bool seen = found && colour.x >= 0.0 && radius.x >= 0.0 && colour.w > 0.0;
         sssSampled[(bake.first + k) * 2u] = seen ? float4(max(colour.xyz, float3(0.0)), colour.w) : float4(0.0);
-        sssSampled[(bake.first + k) * 2u + 1u] = seen ? float4(max(radius.xyz, float3(0.0)), 0.0) : float4(0.0);
+        sssSampled[(bake.first + k) * 2u + 1u] = seen ? float4(max(radius.xyz, float3(0.0)), saturate(radius.w)) : float4(0.0);
     }
 }
 
