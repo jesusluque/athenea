@@ -34657,6 +34657,16 @@ bent rays were weighed short of their share, and the chains with a reflection in
 root|white furnace|choice of light|direct light|through a medium" -E "mesh2splat|sheet_glass|cloud|TX
 transfer|raster frame|sampled mesh lights|converted"`, Metal, release.)
 
+**The matx gate's glass, rebaselined (28 Dec).** The whole `ctest` at 0.8.4 failed `matx_gate` and
+`matx_sampled` on one row, OpenPBR's glass ball under the autoshop sky: relMSE 3.499 -> 3.719, x1.06
+against the gate's slack of 1.05 (under goegap 2.279 -> 2.311, within it). The bake did not move: the mesh
+raster's relMSE against the same GT moved by the same ratio (3.910 -> 4.185; goegap 0.958 -> 0.970), and
+the mesh raster is not touched by the change; every other row of both gates read as before to the last
+figure. The GT is re-traced when the path tracer's shaders change, and counted once it is the darker
+straight-shadow model above, which neither the cloud nor the mesh raster draws differently. The two glass
+rows of `bench/matx/baseline.csv` now hold the new GT's figures. A run of the glass alone with
+`ATHENEA_SOLID_GLASS_ONCE=0` and a fresh GT cache was queued to show the old figures come back.
+
 ### Not done
 
 - The knight's focused caustic itself -- the bright blue at its foot in the reference made before, where

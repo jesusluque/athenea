@@ -34,6 +34,8 @@ The branches `sss-detail`, `vdb-tutorial`, `neural` (to 5157bd5a) and `caustics`
   1.08 to 0.24 at 16 paths, 0.31 to 0.06 at 64; the view without the knight
   0.18 to 0.04; 4-5 % more time. With glass shadows on, the knight's focused
   caustic is now the straight tinted shadow that model draws.
+  `matx_gate`'s glass row was measured again against the new path trace
+  (relMSE 3.50 to 3.72; the mesh raster's moved by as much).
 - **Tutorials**: a marble bust (Poly Haven, CC0) and its subsurface solve; a
   concept car (Khronos glTF sample, CC BY 4.0), 23 materials in 4.4 million
   gaussians, 110 ms a frame at 1920 x 1080; an OpenVDB cloud (JangaFX, CC0)
