@@ -34664,8 +34664,10 @@ raster's relMSE against the same GT moved by the same ratio (3.910 -> 4.185; goe
 the mesh raster is not touched by the change; every other row of both gates read as before to the last
 figure. The GT is re-traced when the path tracer's shaders change, and counted once it is the darker
 straight-shadow model above, which neither the cloud nor the mesh raster draws differently. The two glass
-rows of `bench/matx/baseline.csv` now hold the new GT's figures. A run of the glass alone with
-`ATHENEA_SOLID_GLASS_ONCE=0` and a fresh GT cache was queued to show the old figures come back.
+rows of `bench/matx/baseline.csv` now hold the new GT's figures. The glass alone run again with
+`ATHENEA_SOLID_GLASS_ONCE=0` and a fresh GT cache gave the old figures back: the mesh raster 3.9103 and
+0.9584 (3.9104 and 0.9584 in the old baseline), the cloud 3.542 and 2.281 (3.499 and 2.279; the bake's
+own spread between runs).
 
 ### Not done
 
