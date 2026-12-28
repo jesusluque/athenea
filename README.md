@@ -156,10 +156,10 @@ down. Render Engine: Athenea.*
   rendered from it and brought in with the rest of the scene.
 - **Compare with Cycles** from the panel, measured on the GPU, and the AOFX
   effects run over the last render.
-- **Download** (0.8.1, Blender 5.3):
-  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-macos-arm64.zip),
-  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-windows-x64.zip),
-  [Linux x64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-linux-x64.zip),
+- **Download** (0.8.4, Blender 5.3):
+  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea_hydra-0.8.4-macos-arm64.zip),
+  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea_hydra-0.8.4-windows-x64.zip),
+  [Linux x64](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea_hydra-0.8.4-linux-x64.zip),
   installed from *Edit > Preferences > Get Extensions > Install from Disk*.
 - [Install](https://jesusluque.github.io/athenea/install/),
   [tutorial](https://jesusluque.github.io/athenea/tutorials/blender/).
@@ -188,10 +188,10 @@ down. [OpenFX node](https://jesusluque.github.io/athenea/ofx/).*
   render when one is wired to the node's input.
 - **Shoot to .aths**: a neural scene made from the node's view.
 - **Athenea Effect**: a second node that runs an AOFX effect as a filter.
-- **Download** (0.8.1, `Athenea.ofx.bundle`):
-  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-macos-arm64.zip),
-  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-windows-x86_64.zip),
-  [Linux x86_64](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-linux-x86_64.tar.gz).
+- **Download** (0.8.4, `Athenea.ofx.bundle`):
+  [macOS, Apple silicon](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-ofx-0.8.4-macos-arm64.zip),
+  [Windows x64](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-ofx-0.8.4-windows-x86_64.zip),
+  [Linux x86_64](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-ofx-0.8.4-linux-x86_64.tar.gz).
 
 ### Every parameter a Gaussian carries, seen from the camera
 
@@ -274,7 +274,7 @@ primvars and the commands that make each.
 | | macOS (Apple silicon) | Linux (x86_64) | Windows (x64) |
 |---|---|---|---|
 | Engine and CLI | Metal | CUDA, Vulkan | Vulkan, CUDA, D3D12 (native MSVC build) |
-| Tested for 0.8.1 | the whole `ctest` and the slow gates (701 tests) | the whole `ctest` without the slow gates, on CUDA under WSL (699 of 699) | the whole `ctest` without the slow gates (699 of 699, 11 skipped) |
+| Tested for 0.8.4 | the whole `ctest` and the slow gates (710 tests; 705 pass and 5 skip, the matx glass row measured again against the new path trace) | the whole `ctest` without the slow gates, on CUDA under WSL (482 pass, 224 skipped for rasterisation and ray queries, none failed) | the whole `ctest` without the slow gates, on Vulkan (still running at release: 506 of the first 508 passed, 2 skipped, the denoiser's four among them) |
 | Blender add-on (5.3) | yes | yes (an F12 opens a new engine: seconds before its frame on CUDA, [#42](https://github.com/jesusluque/athenea/issues/42)) | yes (the same, [#42](https://github.com/jesusluque/athenea/issues/42)) |
 | OpenFX node | yes; its frame equal to `athenea stage`'s, and run in Natron | yes; its frame equal to `athenea stage`'s, not run in Natron | yes; its frame equal to `athenea stage`'s, and run in Natron |
 
@@ -301,19 +301,19 @@ everything builds except `athenea live`.
 
 ## Downloads
 
-[Release 0.8.1](https://github.com/jesusluque/athenea/releases/tag/v0.8.1)
+[Release 0.8.4](https://github.com/jesusluque/athenea/releases/tag/v0.8.4)
 carries archives, not installers: each is unpacked and run from where it is.
 `SHA256SUMS` checks them (`shasum -a 256 -c SHA256SUMS`).
 
 | | macOS (Apple silicon, Metal) | Windows (x64, NVIDIA) | Linux (x86_64, NVIDIA) |
 |---|---|---|---|
-| The programs (`athenea`, `athenea-mcp`), the Hydra plugin, the AOFX bundles, shaders and libraries | [athenea-0.8.1-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-macos-arm64.zip) | [athenea-0.8.1-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-windows-x64.zip) | [athenea-0.8.1-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-linux-x86_64.tar.gz) |
-| The OpenFX bundle | [athenea-ofx-0.8.1-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-macos-arm64.zip) | [athenea-ofx-0.8.1-windows-x86_64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-windows-x86_64.zip) | [athenea-ofx-0.8.1-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-ofx-0.8.1-linux-x86_64.tar.gz) |
-| The Blender 5.3 add-on | [athenea_hydra-0.8.1-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-macos-arm64.zip) | [athenea_hydra-0.8.1-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-windows-x64.zip) | [athenea_hydra-0.8.1-linux-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea_hydra-0.8.1-linux-x64.zip) |
+| The programs (`athenea`, `athenea-mcp`), the Hydra plugin, the AOFX bundles, shaders and libraries | [athenea-0.8.4-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-0.8.4-macos-arm64.zip) | [athenea-0.8.4-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-0.8.4-windows-x64.zip) | [athenea-0.8.4-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-0.8.4-linux-x86_64.tar.gz) |
+| The OpenFX bundle | [athenea-ofx-0.8.4-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-ofx-0.8.4-macos-arm64.zip) | [athenea-ofx-0.8.4-windows-x86_64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-ofx-0.8.4-windows-x86_64.zip) | [athenea-ofx-0.8.4-linux-x86_64.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-ofx-0.8.4-linux-x86_64.tar.gz) |
+| The Blender 5.3 add-on | [athenea_hydra-0.8.4-macos-arm64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea_hydra-0.8.4-macos-arm64.zip) | [athenea_hydra-0.8.4-windows-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea_hydra-0.8.4-windows-x64.zip) | [athenea_hydra-0.8.4-linux-x64.zip](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea_hydra-0.8.4-linux-x64.zip) |
 
 The source of the tag, without its submodules, is
-[athenea-0.8.1-src.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.1/athenea-0.8.1-src.tar.gz), and the checksums are
-[SHA256SUMS](https://github.com/jesusluque/athenea/releases/download/v0.8.1/SHA256SUMS). The
+[athenea-0.8.4-src.tar.gz](https://github.com/jesusluque/athenea/releases/download/v0.8.4/athenea-0.8.4-src.tar.gz), and the checksums are
+[SHA256SUMS](https://github.com/jesusluque/athenea/releases/download/v0.8.4/SHA256SUMS). The
 [installation page](https://jesusluque.github.io/athenea/install/) says where
 each goes.
 

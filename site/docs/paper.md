@@ -17,8 +17,8 @@ where a button on each page hides or shows the notes, or download it as a PDF.
 
 | Download | Language |
 |---|---|
-| [gaussian-splat-relight-transfer-baking.en.pdf](https://github.com/jesusluque/athenea/releases/download/v0.8.1/gaussian-splat-relight-transfer-baking.en.pdf) | English |
-| [gaussian-splat-relight-transfer-baking.es.pdf](https://github.com/jesusluque/athenea/releases/download/v0.8.1/gaussian-splat-relight-transfer-baking.es.pdf) | Spanish |
+| [gaussian-splat-relight-transfer-baking.en.pdf](https://github.com/jesusluque/athenea/releases/download/v0.8.4/gaussian-splat-relight-transfer-baking.en.pdf) | English |
+| [gaussian-splat-relight-transfer-baking.es.pdf](https://github.com/jesusluque/athenea/releases/download/v0.8.4/gaussian-splat-relight-transfer-baking.es.pdf) | Spanish |
 
 !!! example "Live"
     Part II's web format, live: [sparkwebgpu.lucab.co.uk](https://sparkwebgpu.lucab.co.uk).
