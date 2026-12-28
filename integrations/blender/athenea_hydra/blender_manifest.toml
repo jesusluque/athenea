@@ -2,7 +2,7 @@
 schema_version = "1.0.0"
 
 id = "athenea_hydra"
-version = "0.8.1"
+version = "0.8.4"
 name = "Athenea"
 tagline = "Meshes into gaussian splats relit by any sky, and their renderer"
 maintainer = "jesus luque <jesusluquemuriel@gmail.com>"
