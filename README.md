@@ -274,7 +274,7 @@ primvars and the commands that make each.
 | | macOS (Apple silicon) | Linux (x86_64) | Windows (x64) |
 |---|---|---|---|
 | Engine and CLI | Metal | CUDA, Vulkan | Vulkan, CUDA, D3D12 (native MSVC build) |
-| Tested for 0.8.4 | the whole `ctest` and the slow gates (710 tests; 705 pass and 5 skip, the matx glass row measured again against the new path trace) | the whole `ctest` without the slow gates, on CUDA under WSL (482 pass, 224 skipped for rasterisation and ray queries, none failed) | the whole `ctest` without the slow gates, on Vulkan (still running at release: 506 of the first 508 passed, 2 skipped, the denoiser's four among them) |
+| Tested for 0.8.4 | the whole `ctest` and the slow gates (710 tests; 705 pass and 5 skip, the matx glass row measured again against the new path trace) | the whole `ctest` without the slow gates, on CUDA under WSL (482 pass, 224 skipped for rasterisation and ray queries, none failed) | the whole `ctest` without the slow gates, on Vulkan (695 of 706 pass, 11 skipped, none failed; the denoiser's four among the passes) |
 | Blender add-on (5.3) | yes | yes (an F12 opens a new engine: seconds before its frame on CUDA, [#42](https://github.com/jesusluque/athenea/issues/42)) | yes (the same, [#42](https://github.com/jesusluque/athenea/issues/42)) |
 | OpenFX node | yes; its frame equal to `athenea stage`'s, and run in Natron | yes; its frame equal to `athenea stage`'s, not run in Natron | yes; its frame equal to `athenea stage`'s, and run in Natron |
 
